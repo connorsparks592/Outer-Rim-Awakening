@@ -10,6 +10,7 @@ import {
 } from './uvTiling';
 import { buildExteriorBlastDoor, buildSpeederModel } from './architecture';
 import { buildCitizenNPC, createStarWarsCharacter, type CitizenActor } from './actors';
+import { buildStarWarsAircraft, type StarWarsAircraftKind } from './starWarsAircraft';
 import type { BoxCollider, CircleCollider } from './wastesAndArena';
 
 // ============================================================================
@@ -755,55 +756,13 @@ function buildExteriorStairMesh(ramp: StairRamp, tex: TextureLibrary): THREE.Gro
 }
 
 /**
- * Low-altitude Outer Rim cargo transport / shuttle silhouette for overhead traffic.
+ * Iconic Star Wars air traffic craft for overhead Mos Eisley flight lanes.
  */
 function buildTrafficShip(variant: number, tex: TextureLibrary): THREE.Group {
-  const g = new THREE.Group();
-  const hullColors = [0xd6cfc2, 0x9ca3af, 0xb88f64, 0x7a8594];
-  const hullMat = new THREE.MeshPhongMaterial({
-    map: tex.metalPlating,
-    color: hullColors[variant % hullColors.length],
-    shininess: 40,
-  });
-  const darkMat = new THREE.MeshPhongMaterial({ color: 0x2f3640, shininess: 30 });
-  const glowColor = variant % 2 === 0 ? 0x38bdf8 : 0xfb923c;
-  const glowMat = new THREE.MeshBasicMaterial({ color: glowColor });
-
-  if (variant % 2 === 0) {
-    // Broad bulk freighter
-    const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.35, 8.2), hullMat);
-    g.add(body);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.7, 3.0, 4), hullMat);
-    nose.rotation.x = Math.PI * 0.5;
-    nose.rotation.y = Math.PI * 0.25;
-    nose.position.z = 5.4;
-    g.add(nose);
-    for (const sx of [-1, 1]) {
-      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 5.2, 8), darkMat);
-      pod.rotation.x = Math.PI * 0.5;
-      pod.position.set(sx * 2.55, -0.1, -0.8);
-      g.add(pod);
-      const thr = new THREE.Mesh(new THREE.CircleGeometry(0.54, 8), glowMat);
-      thr.rotation.y = Math.PI;
-      thr.position.set(sx * 2.55, -0.1, -3.45);
-      g.add(thr);
-    }
-  } else {
-    // Sleek wing-shuttle
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.25, 6.4), hullMat);
-    g.add(body);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.22, 2.4), darkMat);
-    wing.position.set(0, -0.25, -0.6);
-    g.add(wing);
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.4, 2.8), hullMat);
-    fin.position.set(0, 1.45, -1.2);
-    g.add(fin);
-    const thr = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.45, 0.2), glowMat);
-    thr.position.set(0, 0, -3.28);
-    g.add(thr);
-  }
-  g.userData.dynamic = true;
-  return g;
+  const kinds: StarWarsAircraftKind[] = ['yt_freighter', 'lambda_shuttle', 'xwing', 'tie_fighter'];
+  const scales = [1.22, 1.15, 1.08, 1.18];
+  const idx = variant % kinds.length;
+  return buildStarWarsAircraft(kinds[idx], tex, scales[idx]);
 }
 
 // ============================================================================
@@ -1371,10 +1330,12 @@ export function buildMosEisleyDetails(
   // I. AMBIENT MOTION: BANKING FREIGHTERS, DUST DEVILS, STEAM VENTS & SPARKS
   // --------------------------------------------------------------------------
   [
-    { cx: 6, cz: 18, rx: 64, rz: 46, y: 34, yAmp: 3.5, speed: 0.14, phase: 0.2 },
-    { cx: -12, cz: 48, rx: 72, rz: 52, y: 42, yAmp: 4.0, speed: -0.11, phase: 2.1 },
-    { cx: 20, cz: 62, rx: 56, rz: 40, y: 29, yAmp: 2.8, speed: 0.17, phase: 4.0 },
-    { cx: 0, cz: 26, rx: 82, rz: 58, y: 48, yAmp: 4.5, speed: 0.085, phase: 5.2 },
+    // 0: Corellian YT-1300 Light Freighter (high majestic wide sweep)
+    { cx: 8, cz: 20, rx: 92, rz: 68, y: 42, yAmp: 1.8, speed: 0.085, phase: 0.2 },
+    // 1: Imperial Lambda-Class Shuttle (opposite slow sweeping approach)
+    { cx: -10, cz: 34, rx: 86, rz: 64, y: 35, yAmp: 2.0, speed: -0.075, phase: 2.3 },
+    // 2: T-65B X-Wing Starfighter (crisp solo crossing patrol)
+    { cx: 4, cz: 14, rx: 78, rz: 58, y: 28, yAmp: 2.4, speed: 0.16, phase: 4.4 },
   ].forEach((cfg, idx) => {
     const ship = buildTrafficShip(idx, tex);
     const sx = cfg.cx + Math.cos(cfg.phase) * cfg.rx;
@@ -1594,10 +1555,10 @@ export function buildMosEisleyDetails(
   // --------------------------------------------------------------------------
   // K. SECTOR VISIBILITY CULLING (DISTANCE + GENEROUS HYSTERESIS)
   // --------------------------------------------------------------------------
-  const updateSectorCulling = (camX: number, camZ: number, maxDist = 64) => {
+  const updateSectorCulling = (camX: number, camZ: number, maxDist = 38) => {
     for (const sec of sectors) {
       const d = Math.hypot(camX - sec.cx, camZ - sec.cz) - sec.radius;
-      const show = sec.group.visible ? d <= maxDist + 14 : d <= maxDist;
+      const show = sec.group.visible ? d <= maxDist + 10 : d <= maxDist;
       if (sec.group.visible !== show) {
         sec.group.visible = show;
       }

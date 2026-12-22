@@ -1,0 +1,186 @@
+{
+  "entities": {
+    "CharacterProfile": {
+      "title": "CharacterProfile",
+      "description": "Persistent Outer Rim spacer profile, vitals, credits, quest progression, companion droid, and inventory.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID owning this spacer profile."
+        },
+        "callsign": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _'\\-]+$",
+          "description": "In-world display callsign shown to squadmates."
+        },
+        "classId": {
+          "type": "string",
+          "enum": ["bounty_hunter", "smuggler", "heavy_trooper", "shadow_scout"],
+          "description": "Active playable Outer Rim class."
+        },
+        "zone": {
+          "type": "string",
+          "enum": ["cantina", "spaceport", "jundland", "mos_espa", "casino"],
+          "description": "Last saved planetary zone."
+        },
+        "playerPos": {
+          "type": "array",
+          "description": "Last saved 3D coordinates [x, y, z]."
+        },
+        "playerYaw": {
+          "type": "number",
+          "description": "Last saved facing yaw in radians."
+        },
+        "hp": {
+          "type": "number",
+          "description": "Current health points."
+        },
+        "maxHp": {
+          "type": "number",
+          "description": "Maximum health points."
+        },
+        "energy": {
+          "type": "number",
+          "description": "Current blaster capacitor energy."
+        },
+        "maxEnergy": {
+          "type": "number",
+          "description": "Maximum blaster capacitor energy."
+        },
+        "energyRegenBonus": {
+          "type": "number",
+          "description": "Bonus capacitor recharge rate."
+        },
+        "credits": {
+          "type": "number",
+          "description": "Current Galactic Credits balance."
+        },
+        "questStage": {
+          "type": "number",
+          "description": "Main bounty contract progression stage."
+        },
+        "droidQuestStage": {
+          "type": "number",
+          "description": "Companion droid quest progression stage."
+        },
+        "companionDroid": {
+          "type": "object",
+          "description": "Active companion droid configuration or null."
+        },
+        "discoveredMosEspa": {
+          "type": "boolean",
+          "description": "Whether the player unlocked Mos Espa fast travel."
+        },
+        "discoveredDistricts": {
+          "type": "array",
+          "description": "Unlocked Mos Eisley district IDs."
+        },
+        "dayTime": {
+          "type": "number",
+          "description": "Normalized Tatooine sun cycle (0..1)."
+        },
+        "inventory": {
+          "type": "array",
+          "description": "Carried inventory entries [{ id, qty }]."
+        },
+        "defeatedEnemies": {
+          "type": "array",
+          "description": "IDs of defeated named enemies."
+        },
+        "lootedCrates": {
+          "type": "array",
+          "description": "IDs of looted supply crates."
+        },
+        "factionStanding": {
+          "type": "object",
+          "description": "Faction reputation scores across Guild, Syndicate, and Spacers."
+        },
+        "clientSavedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Human-readable save timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "callsign",
+        "classId",
+        "zone",
+        "playerPos",
+        "playerYaw",
+        "hp",
+        "maxHp",
+        "energy",
+        "maxEnergy",
+        "energyRegenBonus",
+        "credits",
+        "questStage",
+        "droidQuestStage",
+        "discoveredMosEspa",
+        "discoveredDistricts",
+        "dayTime",
+        "inventory",
+        "defeatedEnemies",
+        "lootedCrates",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserAccountPrivate": {
+      "title": "UserAccountPrivate",
+      "description": "Isolated PII metadata strictly accessible only to the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/CharacterProfile" },
+      "description": "Cloud character save profile owned exclusively by userId."
+    },
+    "/users/{userId}/private/account": {
+      "schema": { "$ref": "#/entities/UserAccountPrivate" },
+      "description": "Private PII document isolated from the main character save."
+    }
+  }
+}

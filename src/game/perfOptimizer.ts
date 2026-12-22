@@ -12,34 +12,34 @@ export interface PerfConfig {
 export const PERF_CONFIGS: Record<PerfTier, PerfConfig> = {
   high: {
     tier: 'high',
-    pixelRatioCap: 0.85,
-    shadowMapInterval: 6,
+    pixelRatioCap: 2.0,
+    shadowMapInterval: 20,
     broadcastIntervalSec: 0.05,
-    hudIntervalSec: 0.22,
+    hudIntervalSec: 0.28,
     ambientParticlesEnabled: true,
   },
   balanced: {
     tier: 'balanced',
-    pixelRatioCap: 0.75,
-    shadowMapInterval: 8,
+    pixelRatioCap: 2.0,
+    shadowMapInterval: 26,
     broadcastIntervalSec: 0.066,
-    hudIntervalSec: 0.25,
+    hudIntervalSec: 0.34,
     ambientParticlesEnabled: true,
   },
   performance: {
     tier: 'performance',
-    pixelRatioCap: 0.65,
-    shadowMapInterval: 10,
+    pixelRatioCap: 1.5,
+    shadowMapInterval: 32,
     broadcastIntervalSec: 0.085,
-    hudIntervalSec: 0.30,
+    hudIntervalSec: 0.42,
     ambientParticlesEnabled: true,
   },
   eco: {
     tier: 'eco',
-    pixelRatioCap: 0.55,
-    shadowMapInterval: 14,
+    pixelRatioCap: 1.25,
+    shadowMapInterval: 40,
     broadcastIntervalSec: 0.12,
-    hudIntervalSec: 0.35,
+    hudIntervalSec: 0.50,
     ambientParticlesEnabled: false,
   },
 };
@@ -57,7 +57,7 @@ export interface PerfGovernor {
 
 /**
  * Picks an initial per-player quality tier based on device hints so
- * phones and lower-core laptops start smooth right on frame 1.
+ * desktop and mobile GPUs render crisp native resolution without blur.
  */
 export function selectInitialPerfTier(opts: {
   isSoftwareGl?: boolean;
@@ -69,7 +69,6 @@ export function selectInitialPerfTier(opts: {
   if (opts.isTouchDevice) {
     return cores <= 4 ? 'performance' : 'balanced';
   }
-  if (cores <= 4) return 'balanced';
   return 'high';
 }
 
@@ -85,8 +84,8 @@ export function createPerfGovernor(initialTier: PerfTier = 'high'): PerfGovernor
 }
 
 /**
- * Feeds one raw frame duration (in ms) and adapts the player's local quality tier
- * with hysteresis so resolution/shadows stay steady and never strobe.
+ * Feeds one raw frame duration (in ms) and adapts non-resolution budgets
+ * (shadows, particles, broadcast/HUD intervals) without causing blurry DPR drops.
  * Returns `true` if the tier changed.
  */
 export function recordPerfSample(
@@ -95,24 +94,21 @@ export function recordPerfSample(
   elapsedSec: number
 ): boolean {
   if (!Number.isFinite(rawFrameMs) || rawFrameMs <= 0) return false;
-  // Clamp huge pause/tab-switch spikes so switching tabs never tanks quality.
-  const clampedMs = Math.min(rawFrameMs, 120);
+  const clampedMs = Math.min(rawFrameMs, 100);
   gov.sampleCount += 1;
-  const alpha = gov.sampleCount <= 10 ? 0.25 : 0.08;
+  const alpha = gov.sampleCount <= 16 ? 0.2 : 0.08;
   gov.emaFrameMs = gov.emaFrameMs + (clampedMs - gov.emaFrameMs) * alpha;
 
-  // Give the scene a brief warmup before adapting.
-  if (gov.sampleCount < 24 || elapsedSec - gov.lastChangeElapsed < 2.0) {
+  if (gov.sampleCount < 35 || elapsedSec - gov.lastChangeElapsed < 3.0) {
     return false;
   }
 
   const idx = TIER_ORDER.indexOf(gov.tier);
 
-  // Drop a tier if average frame time stays above ~24ms (<~41 FPS).
-  if (gov.emaFrameMs > 24.5 && idx < TIER_ORDER.length - 1) {
+  if (gov.emaFrameMs > 20.5 && idx < TIER_ORDER.length - 1) {
     gov.stableSlowSamples += 1;
     gov.stableGoodSamples = 0;
-    if (gov.stableSlowSamples >= 18) {
+    if (gov.stableSlowSamples >= 24) {
       gov.tier = TIER_ORDER[idx + 1];
       gov.stableSlowSamples = 0;
       gov.lastChangeElapsed = elapsedSec;
@@ -121,11 +117,10 @@ export function recordPerfSample(
     return false;
   }
 
-  // Climb back up gently only when comfortably locked near 60 FPS (<15.5ms).
-  if (gov.emaFrameMs < 15.5 && idx > 0) {
+  if (gov.emaFrameMs < 15.0 && idx > 0) {
     gov.stableGoodSamples += 1;
     gov.stableSlowSamples = 0;
-    if (gov.stableGoodSamples >= 90) {
+    if (gov.stableGoodSamples >= 75) {
       gov.tier = TIER_ORDER[idx - 1];
       gov.stableGoodSamples = 0;
       gov.lastChangeElapsed = elapsedSec;

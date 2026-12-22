@@ -24,6 +24,26 @@ import type {
   ServerBetSettlement,
   ServerRaceSnapshotDTO,
 } from './serverRaceSim';
+import type {
+  ChatChannel,
+  ChatMessagePayload,
+  EmoteEventPayload,
+  EmoteId,
+  TradeCommittedPayload,
+  TradeItemEntry,
+  TradeSessionDTO,
+} from './socialTypes';
+
+import type {
+  CombatAoeBurstEvent,
+  CombatCrateBrokenEvent,
+  CombatDamageEvent,
+  CombatEnemyDefeatedEvent,
+  CombatLootClaimedEvent,
+  CombatRevivedEvent,
+  CombatSnapshotDTO,
+  EnemyShotEvent,
+} from './combatTypes';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 export type MpHostMode = 'host' | 'client' | 'solo';
@@ -39,6 +59,8 @@ export interface MultiplayerCallbacks {
     dayTime?: number;
     raceSnapshot?: ServerRaceSnapshotDTO;
     sabaccOccupancy?: Record<string, number>;
+    recentChat?: ChatMessagePayload[];
+    combatSnapshot?: CombatSnapshotDTO;
   }) => void;
   onPlayerJoined?: (player: RemotePlayerState) => void;
   onPlayerUpdated?: (player: RemotePlayerState) => void;
@@ -47,6 +69,7 @@ export interface MultiplayerCallbacks {
   onSeatResult?: (res: { ok: boolean; seatId: string; seatSlot?: 0 | 1; message?: string }) => void;
   onRaceSync?: (snapshot: ServerRaceSnapshotDTO) => void;
   onRaceBetResult?: (res: { ok: boolean; bet?: Omit<ServerActiveBet, 'playerId'>; message?: string }) => void;
+  onRaceCancelResult?: (res: { ok: boolean; refundAmount?: number; message?: string }) => void;
   onRaceBetSettled?: (settlement: ServerBetSettlement) => void;
   onSabaccSync?: (table: SabaccTableDTO) => void;
   onSabaccOccupancy?: (counts: Record<string, number>) => void;
@@ -61,6 +84,24 @@ export interface MultiplayerCallbacks {
     rewardCredits: number;
   }) => void;
   onPartyError?: (message: string) => void;
+  onChatMessage?: (message: ChatMessagePayload) => void;
+  onChatError?: (message: string) => void;
+  onPlayerEmoted?: (event: EmoteEventPayload) => void;
+  onTradeInvited?: (payload: { tradeId: string; fromId: string; fromName: string }) => void;
+  onTradeSync?: (session: TradeSessionDTO) => void;
+  onTradeCommitted?: (payload: TradeCommittedPayload) => void;
+  onTradeClosed?: (payload: { tradeId: string; reason: string }) => void;
+  onTradeError?: (message: string) => void;
+  onCombatSync?: (snapshot: CombatSnapshotDTO) => void;
+  onCombatDamage?: (event: CombatDamageEvent) => void;
+  onEnemyShot?: (shot: EnemyShotEvent) => void;
+  onCombatAoeBurst?: (burst: CombatAoeBurstEvent) => void;
+  onCombatEnemyDefeated?: (event: CombatEnemyDefeatedEvent) => void;
+  onCombatCrateBroken?: (event: CombatCrateBrokenEvent) => void;
+  onCombatLootClaimed?: (event: CombatLootClaimedEvent) => void;
+  onCombatRevived?: (event: CombatRevivedEvent) => void;
+  onCombatBossRespawned?: () => void;
+  onCombatError?: (message: string) => void;
   onError?: (message: string) => void;
 }
 
@@ -77,7 +118,10 @@ export interface LocalSyncSnapshot {
   gunDrawn: boolean;
   hp: number;
   maxHp: number;
+  downed?: boolean;
   companion?: CompanionDroidConfig | null;
+  credits?: number;
+  questStage?: number;
 }
 
 type BcEnvelope =
@@ -312,6 +356,8 @@ export class MultiplayerClient {
         dayTime: msg.dayTime,
         raceSnapshot: msg.raceSnapshot,
         sabaccOccupancy: msg.sabaccOccupancy,
+        recentChat: msg.recentChat,
+        combatSnapshot: msg.combatSnapshot,
       });
     } else if (msg.type === 'player:joined') {
       this.callbacks.onPlayerJoined?.(msg.player);
@@ -334,6 +380,12 @@ export class MultiplayerClient {
       this.callbacks.onRaceBetResult?.({
         ok: msg.ok,
         bet: msg.bet,
+        message: msg.message,
+      });
+    } else if (msg.type === 'race:cancelResult') {
+      this.callbacks.onRaceCancelResult?.({
+        ok: msg.ok,
+        refundAmount: msg.refundAmount,
         message: msg.message,
       });
     } else if (msg.type === 'race:betSettled') {
@@ -359,6 +411,46 @@ export class MultiplayerClient {
       });
     } else if (msg.type === 'party:error') {
       this.callbacks.onPartyError?.(msg.message);
+    } else if (msg.type === 'chat:message') {
+      this.callbacks.onChatMessage?.(msg.message);
+    } else if (msg.type === 'chat:error') {
+      this.callbacks.onChatError?.(msg.message);
+    } else if (msg.type === 'player:emoted') {
+      this.callbacks.onPlayerEmoted?.(msg.event);
+    } else if (msg.type === 'trade:invited') {
+      this.callbacks.onTradeInvited?.({
+        tradeId: msg.tradeId,
+        fromId: msg.fromId,
+        fromName: msg.fromName,
+      });
+    } else if (msg.type === 'trade:sync') {
+      this.callbacks.onTradeSync?.(msg.session);
+    } else if (msg.type === 'trade:committed') {
+      this.callbacks.onTradeCommitted?.(msg.payload);
+    } else if (msg.type === 'trade:closed') {
+      this.callbacks.onTradeClosed?.({ tradeId: msg.tradeId, reason: msg.reason });
+    } else if (msg.type === 'trade:error') {
+      this.callbacks.onTradeError?.(msg.message);
+    } else if (msg.type === 'combat:sync') {
+      this.callbacks.onCombatSync?.(msg.snapshot);
+    } else if (msg.type === 'combat:damage') {
+      this.callbacks.onCombatDamage?.(msg.event);
+    } else if (msg.type === 'combat:enemyShot') {
+      this.callbacks.onEnemyShot?.(msg.shot);
+    } else if (msg.type === 'combat:aoeBurst') {
+      this.callbacks.onCombatAoeBurst?.(msg.burst);
+    } else if (msg.type === 'combat:enemyDefeated') {
+      this.callbacks.onCombatEnemyDefeated?.(msg.event);
+    } else if (msg.type === 'combat:crateBroken') {
+      this.callbacks.onCombatCrateBroken?.(msg.event);
+    } else if (msg.type === 'combat:lootClaimed') {
+      this.callbacks.onCombatLootClaimed?.(msg.event);
+    } else if (msg.type === 'combat:revived') {
+      this.callbacks.onCombatRevived?.(msg.event);
+    } else if (msg.type === 'combat:bossRespawned') {
+      this.callbacks.onCombatBossRespawned?.();
+    } else if (msg.type === 'combat:error') {
+      this.callbacks.onCombatError?.(msg.message);
     } else if (msg.type === 'room:error') {
       this.callbacks.onError?.(msg.message);
     }
@@ -397,6 +489,8 @@ export class MultiplayerClient {
         yaw: snap.yaw,
         hp: snap.hp,
         maxHp: snap.maxHp,
+        credits: snap.credits,
+        questStage: snap.questStage,
       },
     });
     if (snap.companion) {
@@ -406,10 +500,14 @@ export class MultiplayerClient {
       });
     }
 
-    // 2. Step authoritative podraces & twin-sun clock at 10 Hz and push to local + connected peers
+    // 2. Step authoritative podraces & twin-sun clock at 10 Hz using real elapsed time
+    let lastHostTickAt = performance.now();
     this.hostStepTimer = window.setInterval(() => {
       if (this.disposed || this.sessionSeq !== seq || !this.hostRegistry) return;
-      const updates = this.hostRegistry.stepRooms(0.1);
+      const nowTick = performance.now();
+      const dtSec = Math.max(0.01, Math.min(0.25, (nowTick - lastHostTickAt) / 1000));
+      lastHostTickAt = nowTick;
+      const updates = this.hostRegistry.stepRooms(dtSec);
       for (const u of updates) {
         this.broadcastServerToRoom(u.roomCode, {
           type: 'race:sync',
@@ -424,6 +522,33 @@ export class MultiplayerClient {
         }
         for (const bundle of u.sabaccUpdates) {
           dispatchSabaccBundle(bundle, this.dispatchServerToPlayer, this.broadcastServerToRoom);
+        }
+        if (u.combatUpdate) {
+          this.broadcastServerToRoom(u.roomCode, {
+            type: 'combat:sync',
+            roomCode: u.roomCode,
+            snapshot: u.combatUpdate.snapshot,
+          });
+          for (const shot of u.combatUpdate.shots) {
+            this.broadcastServerToRoom(u.roomCode, {
+              type: 'combat:enemyShot',
+              roomCode: u.roomCode,
+              shot,
+            });
+          }
+          for (const burst of u.combatUpdate.aoeBursts) {
+            this.broadcastServerToRoom(u.roomCode, {
+              type: 'combat:aoeBurst',
+              roomCode: u.roomCode,
+              burst,
+            });
+          }
+          if (u.combatUpdate.respawnedBoss) {
+            this.broadcastServerToRoom(u.roomCode, {
+              type: 'combat:bossRespawned',
+              roomCode: u.roomCode,
+            });
+          }
         }
       }
     }, 100);
@@ -541,6 +666,8 @@ export class MultiplayerClient {
         yaw: snap.yaw,
         hp: snap.hp,
         maxHp: snap.maxHp,
+        credits: snap.credits,
+        questStage: snap.questStage,
       },
     };
 
@@ -681,7 +808,7 @@ export class MultiplayerClient {
 
     const now = performance.now();
     const companionKey = snap.companion ? `${snap.companion.type}:${snap.companion.colorId}` : 'none';
-    const importantKey = `${snap.zone}|${snap.classId}|${snap.name}|${snap.gunDrawn ? 1 : 0}|${Math.round(snap.hp)}/${Math.round(snap.maxHp)}|${companionKey}`;
+    const importantKey = `${snap.zone}|${snap.classId}|${snap.name}|${snap.gunDrawn ? 1 : 0}|${snap.downed ? 1 : 0}|${Math.round(snap.hp)}/${Math.round(snap.maxHp)}|${Math.round(snap.credits ?? 0)}|${snap.questStage ?? 0}|${companionKey}`;
     const poseKey = `${snap.x.toFixed(2)},${snap.y.toFixed(2)},${snap.z.toFixed(2)},${snap.yaw.toFixed(2)},${snap.moving ? 1 : 0},${snap.sprinting ? 1 : 0}`;
     const importantChanged = importantKey !== this.lastSentKey.split('#')[0];
 
@@ -707,7 +834,10 @@ export class MultiplayerClient {
         gunDrawn: snap.gunDrawn,
         hp: Math.round(snap.hp),
         maxHp: Math.round(snap.maxHp),
+        downed: Boolean(snap.downed),
         companion: snap.companion ?? null,
+        credits: typeof snap.credits === 'number' ? Math.round(snap.credits) : undefined,
+        questStage: typeof snap.questStage === 'number' ? snap.questStage : undefined,
       },
     });
   }
@@ -743,6 +873,12 @@ export class MultiplayerClient {
   public placeRaceBet(racerId: string, amount: number): boolean {
     if (!this.isConnected()) return false;
     this.sendRaw({ type: 'race:bet', racerId, amount });
+    return true;
+  }
+
+  public cancelRaceBet(): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'race:cancelBet' });
     return true;
   }
 
@@ -811,6 +947,71 @@ export class MultiplayerClient {
   public sendPartyMissionProgress(questKey: PartyQuestKey, stage: number, rewardCredits = 0) {
     if (!this.isConnected()) return;
     this.sendRaw({ type: 'party:missionProgress', questKey, stage, rewardCredits });
+  }
+
+  public sendChat(channel: ChatChannel, text: string): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'chat:send', channel, text });
+    return true;
+  }
+
+  public sendEmote(emoteId: EmoteId): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'player:emote', emoteId });
+    return true;
+  }
+
+  public requestTrade(targetId: string, credits: number, items: TradeItemEntry[]): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'trade:request', targetId, credits, items });
+    return true;
+  }
+
+  public respondTrade(tradeId: string, accept: boolean, credits = 0, items: TradeItemEntry[] = []) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'trade:respond', tradeId, accept, credits, items });
+  }
+
+  public updateTradeOffer(tradeId: string, credits: number, items: TradeItemEntry[]) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'trade:updateOffer', tradeId, credits, items });
+  }
+
+  public setTradeLocked(tradeId: string, locked: boolean) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'trade:setLocked', tradeId, locked });
+  }
+
+  public confirmTrade(tradeId: string) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'trade:confirm', tradeId });
+  }
+
+  public cancelTrade(tradeId: string) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'trade:cancel', tradeId });
+  }
+
+  public sendCombatHitEnemy(enemyId: string, damage: number, hitPos?: [number, number, number]) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'combat:hitEnemy', enemyId, damage, hitPos });
+  }
+
+  public sendCombatHitCrate(crateId: string, damage: number) {
+    if (!this.isConnected()) return;
+    this.sendRaw({ type: 'combat:hitCrate', crateId, damage });
+  }
+
+  public claimCombatLoot(dropId: string): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'combat:claimLoot', dropId });
+    return true;
+  }
+
+  public revivePlayer(targetId: string): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'combat:revive', targetId });
+    return true;
   }
 
   public leaveRoom() {

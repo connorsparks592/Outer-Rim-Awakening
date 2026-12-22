@@ -1,0 +1,232 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isValidClass(cls) {
+      return cls in ['bounty_hunter', 'smuggler', 'heavy_trooper', 'shadow_scout'];
+    }
+
+    function isValidZone(z) {
+      return z in ['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino'];
+    }
+
+    function isValidProfile(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'callsign',
+          'classId',
+          'zone',
+          'playerPos',
+          'playerYaw',
+          'hp',
+          'maxHp',
+          'energy',
+          'maxEnergy',
+          'energyRegenBonus',
+          'credits',
+          'questStage',
+          'droidQuestStage',
+          'discoveredMosEspa',
+          'discoveredDistricts',
+          'dayTime',
+          'inventory',
+          'defeatedEnemies',
+          'lootedCrates',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'callsign',
+          'classId',
+          'zone',
+          'playerPos',
+          'playerYaw',
+          'hp',
+          'maxHp',
+          'energy',
+          'maxEnergy',
+          'energyRegenBonus',
+          'credits',
+          'questStage',
+          'droidQuestStage',
+          'companionDroid',
+          'discoveredMosEspa',
+          'discoveredDistricts',
+          'dayTime',
+          'inventory',
+          'defeatedEnemies',
+          'lootedCrates',
+          'factionStanding',
+          'clientSavedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.callsign is string
+        && data.callsign.size() >= 1
+        && data.callsign.size() <= 16
+        && data.callsign.matches("^[a-zA-Z0-9 _'\\-]+$")
+        && data.classId is string
+        && isValidClass(data.classId)
+        && data.zone is string
+        && isValidZone(data.zone)
+        && data.playerPos is list
+        && data.playerPos.size() == 3
+        && data.playerPos[0] is number
+        && data.playerPos[1] is number
+        && data.playerPos[2] is number
+        && data.playerYaw is number
+        && data.hp is number
+        && data.hp >= 0
+        && data.hp <= 500
+        && data.maxHp is number
+        && data.maxHp >= 50
+        && data.maxHp <= 500
+        && data.energy is number
+        && data.energy >= 0
+        && data.energy <= 500
+        && data.maxEnergy is number
+        && data.maxEnergy >= 50
+        && data.maxEnergy <= 500
+        && data.energyRegenBonus is number
+        && data.energyRegenBonus >= 0
+        && data.energyRegenBonus <= 50
+        && data.credits is number
+        && data.credits >= 0
+        && data.credits <= 100000000
+        && data.questStage is number
+        && data.questStage >= 0
+        && data.questStage <= 10
+        && data.droidQuestStage is number
+        && data.droidQuestStage >= 0
+        && data.droidQuestStage <= 10
+        && (!('companionDroid' in data) || data.companionDroid == null || (data.companionDroid is map && data.companionDroid.keys().size() <= 8))
+        && data.discoveredMosEspa is bool
+        && data.discoveredDistricts is list
+        && data.discoveredDistricts.size() <= 24
+        && (data.discoveredDistricts.size() == 0 || data.discoveredDistricts[0] is string)
+        && data.dayTime is number
+        && data.dayTime >= 0
+        && data.dayTime <= 1
+        && data.inventory is list
+        && data.inventory.size() <= 64
+        && (data.inventory.size() == 0 || data.inventory[0] is map)
+        && data.defeatedEnemies is list
+        && data.defeatedEnemies.size() <= 64
+        && (data.defeatedEnemies.size() == 0 || data.defeatedEnemies[0] is string)
+        && data.lootedCrates is list
+        && data.lootedCrates.size() <= 64
+        && (data.lootedCrates.size() == 0 || data.lootedCrates[0] is string)
+        && (!('factionStanding' in data) || (data.factionStanding is map && data.factionStanding.keys().size() <= 8))
+        && (!('clientSavedAt' in data) || (data.clientSavedAt is string && data.clientSavedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data) {
+      return data.keys().hasAll(['ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 256))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign',
+          'classId',
+          'zone',
+          'playerPos',
+          'playerYaw',
+          'hp',
+          'maxHp',
+          'energy',
+          'maxEnergy',
+          'energyRegenBonus',
+          'credits',
+          'questStage',
+          'droidQuestStage',
+          'companionDroid',
+          'discoveredMosEspa',
+          'discoveredDistricts',
+          'dayTime',
+          'inventory',
+          'defeatedEnemies',
+          'lootedCrates',
+          'factionStanding',
+          'clientSavedAt',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId);
+
+      match /private/{docId} {
+        allow get: if isOwner(userId) && docId == 'account';
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && docId == 'account'
+          && isValidPrivateAccount(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && docId == 'account'
+          && isValidPrivateAccount(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'displayName',
+            'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && docId == 'account';
+      }
+    }
+  }
+}

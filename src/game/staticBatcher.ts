@@ -114,7 +114,8 @@ function normalizeGeometry(raw: THREE.BufferGeometry, worldMatrix: THREE.Matrix4
 export function batchStaticGroup(
   root: THREE.Group,
   excludeSet: Set<THREE.Object3D>,
-  minShadowRadius = 0.55
+  minShadowRadius = 0.55,
+  spatialCellSize = 0
 ): BatchStats {
   root.updateMatrixWorld(true);
   const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
@@ -179,12 +180,34 @@ export function batchStaticGroup(
       matsAfter.set(matKey, sharedMat);
     }
 
-    const hasColor = Boolean(geo.getAttribute('color')) && sharedMat.vertexColors;
-    const bucketKey = `${matKey}#${castShadow ? 1 : 0}#${receiveShadow ? 1 : 0}#${hasColor ? 1 : 0}`;
+    const geoHasColor = Boolean(geo.getAttribute('color'));
+    const hasColor = geoHasColor && sharedMat.vertexColors;
+    if (sharedMat.vertexColors && !geoHasColor) {
+      const safeKey = `${matKey}#nocolor`;
+      let safeMat = matsAfter.get(safeKey);
+      if (!safeMat) {
+        safeMat = sharedMat.clone();
+        safeMat.vertexColors = false;
+        matsAfter.set(safeKey, safeMat);
+      }
+      sharedMat = safeMat;
+    }
 
     const relMatrix = new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld);
     const normalized = normalizeGeometry(geo, relMatrix, hasColor);
     if (!normalized) return;
+
+    let cellSuffix = '';
+    if (spatialCellSize > 0) {
+      normalized.computeBoundingBox();
+      const bb = normalized.boundingBox;
+      if (bb) {
+        const cx = Math.floor(((bb.min.x + bb.max.x) * 0.5) / spatialCellSize);
+        const cz = Math.floor(((bb.min.z + bb.max.z) * 0.5) / spatialCellSize);
+        cellSuffix = `#c${cx},${cz}`;
+      }
+    }
+    const bucketKey = `${matKey}#${castShadow ? 1 : 0}#${receiveShadow ? 1 : 0}#${hasColor ? 1 : 0}#${sharedMat.vertexColors ? 1 : 0}${cellSuffix}`;
 
     let bucket = buckets.get(bucketKey);
     if (!bucket) {

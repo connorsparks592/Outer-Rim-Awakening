@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { SabaccCard, SabaccSeatDTO, SabaccTableDTO } from '../game/sabaccEngine';
+import { getSuitVisualMeta, type SabaccCameraMode } from '../game/sabaccPresentation';
 
 export interface Sabacc3DSceneProps {
   table: SabaccTableDTO;
@@ -10,11 +11,21 @@ export interface Sabacc3DSceneProps {
   selectedCardIdx: number | null;
   onSelectCard: (idx: number) => void;
   shiftFlashSeq: number;
+  cameraMode?: SabaccCameraMode;
+  victoryBurstSeq?: number;
 }
 
 // ============================================================================
-// Procedural 512px PBR CanvasTexture Factories
+// Procedural Art Deco CanvasTexture Factories (Canto Bight Obsidian & Brass)
 // ============================================================================
+
+function makeRand(seedInit: number): () => number {
+  let seed = seedInit;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
 
 function makeFeltTextures(maxAniso: number): {
   map: THREE.CanvasTexture;
@@ -26,20 +37,18 @@ function makeFeltTextures(maxAniso: number): {
   colorCanvas.width = size;
   colorCanvas.height = size;
   const ctx = colorCanvas.getContext('2d')!;
-
   const cx = size / 2;
   const cy = size / 2;
 
-  // Deep radial emerald baize felt
-  const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, size * 0.52);
-  grad.addColorStop(0, '#0f5c43');
-  grad.addColorStop(0.55, '#0a4332');
-  grad.addColorStop(0.88, '#062c22');
-  grad.addColorStop(1, '#041c16');
+  // Deep emerald-teal casino baize matching the redesigned Art Deco hall
+  const grad = ctx.createRadialGradient(cx, cy, 14, cx, cy, size * 0.52);
+  grad.addColorStop(0, '#165245');
+  grad.addColorStop(0.5, '#0f3d33');
+  grad.addColorStop(0.86, '#092821');
+  grad.addColorStop(1, '#051914');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle woven noise micro-grain
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = 256;
   bumpCanvas.height = 256;
@@ -51,106 +60,118 @@ function makeFeltTextures(maxAniso: number): {
   roughCanvas.width = 256;
   roughCanvas.height = 256;
   const rCtx = roughCanvas.getContext('2d')!;
-  rCtx.fillStyle = '#d8d8d8';
+  rCtx.fillStyle = '#dedede';
   rCtx.fillRect(0, 0, 256, 256);
 
-  let seed = 4219;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let i = 0; i < 4200; i++) {
+  const rand = makeRand(9143);
+  for (let i = 0; i < 4800; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(232,216,180,0.025)' : 'rgba(0,0,0,0.055)';
     ctx.fillRect(x, y, 2, 1);
   }
-  for (let i = 0; i < 5000; i++) {
+  for (let i = 0; i < 5400; i++) {
     const x = rand() * 256;
     const y = rand() * 256;
-    const g = 110 + Math.floor(rand() * 38);
+    const g = 112 + Math.floor(rand() * 34);
     bCtx.fillStyle = `rgb(${g},${g},${g})`;
     bCtx.fillRect(x, y, 2, 2);
-    const rg = 198 + Math.floor(rand() * 40);
+    const rg = 205 + Math.floor(rand() * 34);
     rCtx.fillStyle = `rgb(${rg},${rg},${rg})`;
     rCtx.fillRect(x, y, 2, 2);
   }
 
-  // Ornate brass geometric Sabacc inlay lines
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Outer octagon hairline
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-    const rx = Math.cos(a) * 236;
-    const ry = Math.sin(a) * 236;
-    if (i === 0) ctx.moveTo(rx, ry);
-    else ctx.lineTo(rx, ry);
-  }
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(217, 173, 74, 0.55)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  // Inner playing ring
-  ctx.beginPath();
-  ctx.arc(0, 0, 174, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(245, 200, 96, 0.42)';
-  ctx.lineWidth = 2.5;
-  ctx.stroke();
-
-  // Center stasis vault ring
-  ctx.beginPath();
-  ctx.arc(0, 0, 74, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  // Outer brass compass ticks
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2;
-    const inner = i % 3 === 0 ? 156 : 166;
+  // Outer stepped octagon brass inlays
+  for (const [radius, lw, alpha] of [
+    [238, 3, 0.55],
+    [228, 1.2, 0.3],
+  ] as const) {
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
-    ctx.lineTo(Math.cos(a) * 174, Math.sin(a) * 174);
-    ctx.strokeStyle = i % 3 === 0 ? 'rgba(245, 200, 96, 0.6)' : 'rgba(245, 200, 96, 0.28)';
-    ctx.lineWidth = i % 3 === 0 ? 2 : 1;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const rx = Math.cos(a) * radius;
+      const ry = Math.sin(a) * radius;
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = `rgba(218, 184, 112, ${alpha})`;
+    ctx.lineWidth = lw;
     ctx.stroke();
   }
 
-  // Stylized radial card mat arcs for 4 player stations
-  for (let s = 0; s < 4; s++) {
-    const baseAngle = Math.PI / 2 + s * (Math.PI / 2);
-    ctx.beginPath();
-    ctx.arc(0, 0, 146, baseAngle - 0.58, baseAngle + 0.58);
-    ctx.strokeStyle = 'rgba(245, 200, 96, 0.34)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
-
-  // Center emblem star
+  // Playing ellipse ring & inner filigree
   ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
-    const r = 46;
-    if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-    else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-  }
-  ctx.closePath();
-  ctx.strokeStyle = 'rgba(110, 231, 183, 0.45)';
+  ctx.arc(0, 0, 178, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(218, 184, 112, 0.45)';
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  ctx.fillStyle = 'rgba(245, 208, 120, 0.42)';
-  ctx.font = 'bold 14px monospace';
+  ctx.beginPath();
+  ctx.arc(0, 0, 166, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(218, 184, 112, 0.2)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Art Deco starburst lines radiating from stasis vault
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2;
+    const isMajor = i % 4 === 0;
+    const inner = isMajor ? 82 : 168;
+    const outer = isMajor ? 178 : 178;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+    ctx.strokeStyle = isMajor ? 'rgba(222, 188, 114, 0.42)' : 'rgba(222, 188, 114, 0.22)';
+    ctx.lineWidth = isMajor ? 1.6 : 1;
+    ctx.stroke();
+  }
+
+  // Corner Art Deco seat arcs
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.arc(0, 152, 42, Math.PI * 1.16, Math.PI * 1.84);
+    ctx.strokeStyle = 'rgba(225, 192, 120, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Small diamond crest
+    ctx.translate(0, 108);
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = 'rgba(225, 192, 120, 0.4)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(-5, -5, 10, 10);
+    ctx.restore();
+  }
+
+  // Center stasis vault rings
+  ctx.beginPath();
+  ctx.arc(0, 0, 74, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(218, 184, 112, 0.72)';
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 62, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(84, 196, 166, 0.5)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Subtle brass typography
+  ctx.font = '600 13px Georgia, serif';
+  ctx.fillStyle = 'rgba(232, 200, 126, 0.52)';
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('SABACC', 0, -24);
-  ctx.font = '10px monospace';
-  ctx.fillStyle = 'rgba(167, 243, 208, 0.55)';
-  ctx.fillText('ZERO WINS ALL', 0, 24);
+  ctx.fillText('K R A Y T \u2019 S   L U C K', 0, -90);
+  ctx.font = '500 10px Georgia, serif';
+  ctx.fillStyle = 'rgba(232, 200, 126, 0.36)';
+  ctx.fillText('C O R E L L I A N   S P I K E', 0, 99);
+
   ctx.restore();
 
   const map = new THREE.CanvasTexture(colorCanvas);
@@ -158,19 +179,106 @@ function makeFeltTextures(maxAniso: number): {
   map.anisotropy = maxAniso;
 
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(3, 3);
+  bumpMap.anisotropy = maxAniso;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(3, 3);
+  roughnessMap.anisotropy = maxAniso;
 
   return { map, bumpMap, roughnessMap };
 }
 
-function makeWoodTexture(maxAniso: number): {
+function makeMarbleFloorTexture(maxAniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#121419';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Subtle geometric Nero Marquina tile grid with brass grout
+  ctx.strokeStyle = 'rgba(201, 163, 90, 0.24)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 4; i++) {
+    const p = i * 128;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 512);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(512, p);
+    ctx.stroke();
+  }
+
+  // Diagonal Art Deco brass diamond inlays
+  ctx.strokeStyle = 'rgba(201, 163, 90, 0.14)';
+  ctx.lineWidth = 1.2;
+  for (let r = 0; r < 4; r++) {
+    for (let col = 0; col < 4; col++) {
+      const cx = col * 128 + 64;
+      const cy = r * 128 + 64;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 38);
+      ctx.lineTo(cx + 38, cy);
+      ctx.lineTo(cx, cy + 38);
+      ctx.lineTo(cx - 38, cy);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  // Veining
+  const rand = makeRand(3117);
+  for (let v = 0; v < 26; v++) {
+    ctx.beginPath();
+    let x = rand() * 512;
+    let y = rand() * 512;
+    ctx.moveTo(x, y);
+    for (let s = 0; s < 10; s++) {
+      x += (rand() - 0.35) * 48;
+      y += (rand() - 0.45) * 42;
+      ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle =
+      v % 3 === 0 ? 'rgba(201, 163, 90, 0.16)' : 'rgba(180, 190, 200, 0.08)';
+    ctx.lineWidth = v % 3 === 0 ? 1.1 : 0.8;
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function makeWalnutTexture(maxAniso: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#261710';
+  ctx.fillRect(0, 0, 256, 256);
+
+  const rand = makeRand(1993);
+  for (let y = 0; y < 256; y += 2) {
+    const shade = 20 + Math.floor(Math.sin(y * 0.14) * 10 + rand() * 14);
+    ctx.fillStyle = `rgb(${shade + 22}, ${Math.floor(shade * 0.66)}, ${Math.floor(shade * 0.42)})`;
+    ctx.fillRect(0, y, 256, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function makeQuiltedLeatherTexture(maxAniso: number): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
@@ -178,312 +286,480 @@ function makeWoodTexture(maxAniso: number): {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#3c1e12';
+  ctx.fillStyle = '#43151d';
   ctx.fillRect(0, 0, 256, 256);
-  const bc = document.createElement('canvas');
-  bc.width = 256;
-  bc.height = 256;
-  const bCtx = bc.getContext('2d')!;
-  bCtx.fillStyle = '#808080';
+
+  const b = document.createElement('canvas');
+  b.width = 256;
+  b.height = 256;
+  const bCtx = b.getContext('2d')!;
+  bCtx.fillStyle = '#a0a0a0';
   bCtx.fillRect(0, 0, 256, 256);
 
-  for (let y = 0; y < 256; y++) {
-    const wave = Math.sin(y * 0.14) * 10 + Math.sin(y * 0.05) * 18;
-    const tone = Math.max(0, Math.min(255, Math.floor(48 + wave + ((y * 37) % 13))));
-    ctx.fillStyle = `rgb(${tone + 20}, ${Math.floor(tone * 0.56)}, ${Math.floor(tone * 0.34)})`;
-    ctx.fillRect(0, y, 256, 1);
-    const b = 116 + Math.floor((wave + 28) * 0.6);
-    bCtx.fillStyle = `rgb(${b},${b},${b})`;
-    bCtx.fillRect(0, y, 256, 1);
+  const step = 32;
+  ctx.strokeStyle = 'rgba(20, 4, 8, 0.55)';
+  ctx.lineWidth = 2;
+  bCtx.strokeStyle = '#383838';
+  bCtx.lineWidth = 3;
+
+  for (let i = -256; i <= 512; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 256, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(i, 256);
+    ctx.lineTo(i + 256, 0);
+    ctx.stroke();
+
+    bCtx.beginPath();
+    bCtx.moveTo(i, 0);
+    bCtx.lineTo(i + 256, 256);
+    bCtx.stroke();
+    bCtx.beginPath();
+    bCtx.moveTo(i, 256);
+    bCtx.lineTo(i + 256, 0);
+    bCtx.stroke();
   }
+
+  // Subtle brass tufting pins at intersections
+  for (let y = 0; y <= 256; y += step) {
+    for (let x = 0; x <= 256; x += step) {
+      ctx.beginPath();
+      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(218, 184, 112, 0.25)';
+      ctx.fill();
+    }
+  }
+
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(3, 1);
+  map.repeat.set(5, 1);
   map.anisotropy = maxAniso;
 
-  const bumpMap = new THREE.CanvasTexture(bc);
+  const bumpMap = new THREE.CanvasTexture(b);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(3, 1);
+  bumpMap.repeat.set(5, 1);
+  bumpMap.anisotropy = maxAniso;
+
   return { map, bumpMap };
 }
 
-function makeCardBackTexture(maxAniso: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 384;
-  const ctx = c.getContext('2d')!;
-
-  const g = ctx.createLinearGradient(0, 0, 256, 384);
-  g.addColorStop(0, '#0f3329');
-  g.addColorStop(0.5, '#071b16');
-  g.addColorStop(1, '#102f25');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 256, 384);
-
-  // Outer brass frame
-  ctx.strokeStyle = '#d9a441';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(10, 10, 236, 364);
-
-  ctx.strokeStyle = '#34d399';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(24, 24, 208, 336);
-
-  // Ornamental diagonal diamond lattice
-  ctx.strokeStyle = 'rgba(217, 164, 65, 0.22)';
-  ctx.lineWidth = 2;
-  for (let i = -256; i < 640; i += 28) {
-    ctx.beginPath();
-    ctx.moveTo(i, 24);
-    ctx.lineTo(i + 208, 360);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(i + 208, 24);
-    ctx.lineTo(i, 360);
-    ctx.stroke();
-  }
-
-  // Center crest medallion
-  ctx.save();
-  ctx.translate(128, 192);
-  ctx.fillStyle = '#071915';
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
-    const x = Math.cos(a) * 62;
-    const y = Math.sin(a) * 62;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#fbbf24';
-  ctx.lineWidth = 4;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(0, 0, 26, 0, Math.PI * 2);
-  ctx.strokeStyle = '#34d399';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  ctx.fillStyle = '#fbbf24';
-  ctx.font = 'bold 20px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('0', 0, 1);
-  ctx.restore();
-
-  ctx.fillStyle = '#fde68a';
-  ctx.font = 'bold 14px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('KRAYT\'S LUCK', 128, 62);
-  ctx.fillText('SABACC', 128, 326);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  return tex;
-}
-
-function drawSuitIcon(ctx: CanvasRenderingContext2D, suit: SabaccCard['suit'], r: number) {
-  ctx.beginPath();
-  switch (suit) {
-    case 'Sand':
-      ctx.moveTo(0, -r);
-      ctx.lineTo(r * 0.85, 0);
-      ctx.lineTo(0, r);
-      ctx.lineTo(-r * 0.85, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.42)';
-      ctx.beginPath();
-      ctx.moveTo(0, -r * 0.45);
-      ctx.lineTo(r * 0.38, 0);
-      ctx.lineTo(0, r * 0.45);
-      ctx.lineTo(-r * 0.38, 0);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    case 'Flask':
-      ctx.moveTo(-r * 0.25, -r * 0.9);
-      ctx.lineTo(r * 0.25, -r * 0.9);
-      ctx.lineTo(r * 0.25, -r * 0.35);
-      ctx.lineTo(r * 0.78, r * 0.78);
-      ctx.lineTo(-r * 0.78, r * 0.78);
-      ctx.lineTo(-r * 0.25, -r * 0.35);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    case 'Saber':
-      ctx.moveTo(0, -r);
-      ctx.lineTo(r * 0.26, -r * 0.26);
-      ctx.lineTo(r, 0);
-      ctx.lineTo(r * 0.26, r * 0.26);
-      ctx.lineTo(0, r);
-      ctx.lineTo(-r * 0.26, r * 0.26);
-      ctx.lineTo(-r, 0);
-      ctx.lineTo(-r * 0.26, -r * 0.26);
-      ctx.closePath();
-      ctx.fill();
-      break;
-    case 'Stave':
-      ctx.fillRect(-r * 0.2, -r * 0.92, r * 0.4, r * 1.84);
-      ctx.fillRect(-r * 0.58, -r * 0.48, r * 1.16, r * 0.22);
-      ctx.fillRect(-r * 0.58, r * 0.26, r * 1.16, r * 0.22);
-      break;
-    case 'Coin':
-      ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    default: // Sylop
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
-        const rad = i % 2 === 0 ? r : r * 0.48;
-        if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
-        else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.42)';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.25, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-  }
-}
-
-function makeCardFaceTexture(card: SabaccCard, maxAniso: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 384;
-  const ctx = c.getContext('2d')!;
-
-  const isSylop = card.value === 0;
-  const isPos = card.value > 0;
-
-  const grad = ctx.createLinearGradient(0, 0, 256, 384);
-  if (isSylop) {
-    grad.addColorStop(0, '#0f5c43');
-    grad.addColorStop(0.5, '#133d38');
-    grad.addColorStop(1, '#1d2738');
-  } else if (isPos) {
-    grad.addColorStop(0, '#44260a');
-    grad.addColorStop(0.5, '#2b1607');
-    grad.addColorStop(1, '#1c0e05');
-  } else {
-    grad.addColorStop(0, '#0d2c42');
-    grad.addColorStop(0.5, '#0b1e2e');
-    grad.addColorStop(1, '#08121c');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 384);
-
-  // Subtle metallic vignette border
-  const borderCol = isSylop ? '#6ee7b7' : isPos ? '#fbbf24' : '#38bdf8';
-  ctx.strokeStyle = borderCol;
-  ctx.lineWidth = 10;
-  ctx.strokeRect(8, 8, 240, 368);
-  ctx.strokeStyle = 'rgba(255, 232, 165, 0.55)';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(20, 20, 216, 344);
-
-  // Center hexagonal emblem plate
-  ctx.save();
-  ctx.translate(128, 198);
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
-    const x = Math.cos(a) * 68;
-    const y = Math.sin(a) * 68;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(0,0,0,0.48)';
-  ctx.fill();
-  ctx.strokeStyle = borderCol;
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  ctx.save();
-  ctx.translate(0, -10);
-  ctx.fillStyle = isSylop ? '#a7f3d0' : isPos ? '#fde68a' : '#bae6fd';
-  drawSuitIcon(ctx, card.suit, 36);
-  ctx.restore();
-
-  ctx.font = 'bold 17px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = borderCol;
-  ctx.fillText(isSylop ? 'SYLOP' : card.suit.toUpperCase(), 0, 42);
-  ctx.restore();
-
-  // Top big value
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '900 58px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(card.label, 128, 82);
-
-  // Corners
-  ctx.fillStyle = borderCol;
-  ctx.font = 'bold 30px monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText(card.label, 30, 50);
-  ctx.textAlign = 'right';
-  ctx.fillText(card.label, 226, 336);
-
-  // Footer
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.52)';
-  ctx.font = '12px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText(isSylop ? 'WILD ZERO' : isPos ? 'POSITIVE' : 'NEGATIVE', 128, 302);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAniso;
-  return tex;
-}
-
-function makeDieFaceTexture(pips: number, maxAniso: number): THREE.CanvasTexture {
+function makeChipTexture(maxAniso: number, baseColor: string, accentColor: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 128;
   c.height = 128;
   const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(64, 52, 8, 64, 64, 86);
-  g.addColorStop(0, '#fde68a');
-  g.addColorStop(0.7, '#d99e26');
-  g.addColorStop(1, '#925d08');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
-  ctx.strokeStyle = '#783f04';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(5, 5, 118, 118);
+  const cx = 64;
+  const cy = 64;
 
-  const spots: Record<number, [number, number][]> = {
-    1: [[64, 64]],
-    2: [[36, 36], [92, 92]],
-    3: [[36, 36], [64, 64], [92, 92]],
-    4: [[36, 36], [92, 36], [36, 92], [92, 92]],
-    5: [[36, 36], [92, 36], [64, 64], [36, 92], [92, 92]],
-    6: [[36, 32], [92, 32], [36, 64], [92, 64], [36, 96], [92, 96]],
-  };
-  for (const [x, y] of spots[pips] || spots[1]) {
+  ctx.fillStyle = baseColor;
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Edge ceramic notches
+  ctx.fillStyle = accentColor;
+  for (let i = 0; i < 8; i++) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((i / 8) * Math.PI * 2);
+    ctx.fillRect(-6, -64, 12, 16);
+    ctx.restore();
+  }
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Center diamond mark
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = accentColor;
+  ctx.fillRect(-8, -8, 16, 16);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function drawSuitEmblem(
+  ctx: CanvasRenderingContext2D,
+  suit: SabaccCard['suit'],
+  x: number,
+  y: number,
+  size: number,
+  stroke: string,
+  fill: string
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = stroke;
+  ctx.fillStyle = fill;
+  ctx.lineWidth = Math.max(2, size * 0.065);
+  ctx.lineJoin = 'round';
+
+  if (suit === 'Sand') {
+    // Ornate crystalline hourglass / double diamond
     ctx.beginPath();
-    ctx.arc(x, y, 11, 0, Math.PI * 2);
-    ctx.fillStyle = '#291504';
+    ctx.moveTo(0, -size);
+    ctx.lineTo(size * 0.68, 0);
+    ctx.lineTo(0, size);
+    ctx.lineTo(-size * 0.68, 0);
+    ctx.closePath();
     ctx.fill();
+    ctx.stroke();
+
     ctx.beginPath();
-    ctx.arc(x - 2, y - 2, 4, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.moveTo(0, -size * 0.56);
+    ctx.lineTo(size * 0.34, 0);
+    ctx.lineTo(0, size * 0.56);
+    ctx.lineTo(-size * 0.34, 0);
+    ctx.closePath();
+    ctx.stroke();
+  } else if (suit === 'Flask') {
+    // Ceremonial decanter chalice
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.24, -size);
+    ctx.lineTo(size * 0.24, -size);
+    ctx.lineTo(size * 0.2, -size * 0.42);
+    ctx.lineTo(size * 0.68, size * 0.5);
+    ctx.quadraticCurveTo(size * 0.7, size * 0.94, 0, size * 0.96);
+    ctx.quadraticCurveTo(-size * 0.7, size * 0.94, -size * 0.68, size * 0.5);
+    ctx.lineTo(-size * 0.2, -size * 0.42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.4, size * 0.35);
+    ctx.lineTo(size * 0.4, size * 0.35);
+    ctx.stroke();
+  } else if (suit === 'Saber') {
+    // Twin-guard starblade
+    ctx.beginPath();
+    ctx.moveTo(0, -size);
+    ctx.lineTo(size * 0.16, -size * 0.12);
+    ctx.lineTo(size * 0.56, -size * 0.12);
+    ctx.lineTo(size * 0.16, size * 0.14);
+    ctx.lineTo(size * 0.16, size * 0.92);
+    ctx.lineTo(-size * 0.16, size * 0.92);
+    ctx.lineTo(-size * 0.16, size * 0.14);
+    ctx.lineTo(-size * 0.56, -size * 0.12);
+    ctx.lineTo(-size * 0.16, -size * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (suit === 'Stave') {
+    // Imperial crescent staff spire
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.98);
+    ctx.lineTo(size * 0.32, -size * 0.48);
+    ctx.lineTo(size * 0.12, -size * 0.16);
+    ctx.lineTo(size * 0.14, size * 0.92);
+    ctx.lineTo(-size * 0.14, size * 0.92);
+    ctx.lineTo(-size * 0.12, -size * 0.16);
+    ctx.lineTo(-size * 0.32, -size * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, -size * 0.48, size * 0.48, Math.PI * 0.12, Math.PI * 0.88, true);
+    ctx.stroke();
+  } else if (suit === 'Coin') {
+    // Notched imperial credit medallion
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.3, 0);
+    ctx.lineTo(size * 0.3, 0);
+    ctx.moveTo(0, -size * 0.3);
+    ctx.lineTo(0, size * 0.3);
+    ctx.stroke();
+  } else {
+    // Sylop: radiant 8-point wild star
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const r = i % 2 === 0 ? size : size * 0.38;
+      const a = (i / 16) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.22, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function makeCardBackTexture(maxAniso: number): THREE.CanvasTexture {
+  const w = 384;
+  const h = 576;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#0f161b');
+  grad.addColorStop(0.5, '#0b2a24');
+  grad.addColorStop(1, '#0d1217');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Double stepped champagne-brass border
+  ctx.strokeStyle = '#c9a35a';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(18, 18, w - 36, h - 36);
+  ctx.strokeStyle = 'rgba(232, 200, 126, 0.52)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(34, 34, w - 68, h - 68);
+
+  // Corner Art Deco brackets
+  ctx.strokeStyle = '#e5c16c';
+  ctx.lineWidth = 3;
+  for (const [cx, cy, sx, sy] of [
+    [34, 34, 1, 1],
+    [w - 34, 34, -1, 1],
+    [34, h - 34, 1, -1],
+    [w - 34, h - 34, -1, -1],
+  ]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + sx * 26, cy);
+    ctx.lineTo(cx, cy + sy * 26);
+    ctx.stroke();
+  }
+
+  // Geometric sunburst & lattice
+  ctx.save();
+  ctx.translate(w / 2, h / 2);
+
+  for (let i = 0; i < 12; i++) {
+    ctx.save();
+    ctx.rotate((i / 12) * Math.PI * 2);
+    ctx.strokeStyle = 'rgba(201, 163, 90, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -172);
+    ctx.lineTo(24, -120);
+    ctx.lineTo(0, -68);
+    ctx.lineTo(-24, -120);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 96, 0, Math.PI * 2);
+  ctx.strokeStyle = '#d4af65';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 74, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(78, 155, 134, 0.72)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Center Sylop-inspired emblem
+  drawSuitEmblem(ctx, 'Sylop', 0, 0, 52, '#e8c87e', 'rgba(201, 163, 90, 0.2)');
+
+  ctx.restore();
+
+  ctx.font = '600 18px Georgia, serif';
+  ctx.fillStyle = 'rgba(232, 200, 126, 0.85)';
+  ctx.textAlign = 'center';
+  ctx.fillText('S A B A C C', w / 2, 82);
+  ctx.fillText('K R A Y T', w / 2, h - 66);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function makeCardFaceTexture(card: SabaccCard, maxAniso: number): THREE.CanvasTexture {
+  const w = 384;
+  const h = 576;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  const meta = getSuitVisualMeta(card.suit);
+
+  // Lacquered Art Deco card surface
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, meta.bgTop);
+  grad.addColorStop(1, meta.bgBottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle foil diagonal sheen
+  const sheen = ctx.createLinearGradient(0, 0, w, h);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.08)');
+  sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
+  sheen.addColorStop(0.6, 'rgba(232,200,126,0.08)');
+  sheen.addColorStop(1, 'rgba(0,0,0,0.08)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, w, h);
+
+  // Double stepped Art Deco brass frame
+  ctx.strokeStyle = meta.frame;
+  ctx.lineWidth = 11;
+  ctx.strokeRect(16, 16, w - 32, h - 32);
+
+  ctx.strokeStyle = meta.polarity === 'positive' ? 'rgba(45, 28, 12, 0.28)' : 'rgba(232, 200, 126, 0.48)';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(32, 32, w - 64, h - 64);
+
+  // Corner Art Deco diamonds
+  for (const [cx, cy] of [
+    [32, 32],
+    [w - 32, 32],
+    [32, h - 32],
+    [w - 32, h - 32],
+  ]) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = meta.frame;
+    ctx.fillRect(-7, -7, 14, 14);
+    ctx.restore();
+  }
+
+  // Subtle center medallion ring
+  ctx.save();
+  ctx.translate(w / 2, h / 2 + 12);
+  ctx.beginPath();
+  ctx.arc(0, 0, 118, 0, Math.PI * 2);
+  ctx.strokeStyle =
+    meta.polarity === 'positive' ? 'rgba(181, 141, 70, 0.35)' : 'rgba(229, 193, 108, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  const emblemFill =
+    meta.polarity === 'positive'
+      ? 'rgba(181, 141, 70, 0.22)'
+      : meta.polarity === 'wild'
+      ? 'rgba(232, 200, 126, 0.26)'
+      : 'rgba(130, 175, 200, 0.2)';
+  drawSuitEmblem(ctx, card.suit, 0, -28, 72, meta.frame, emblemFill);
+  ctx.restore();
+
+  // Corner labels (upright top-left, inverted bottom-right like real playing cards)
+  ctx.fillStyle = meta.ink;
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 58px Georgia, serif';
+  ctx.fillText(card.label, 48, 96);
+  drawSuitEmblem(ctx, card.suit, 74, 134, 18, meta.frame, emblemFill);
+
+  ctx.save();
+  ctx.translate(w, h);
+  ctx.rotate(Math.PI);
+  ctx.fillStyle = meta.ink;
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 58px Georgia, serif';
+  ctx.fillText(card.label, 48, 96);
+  drawSuitEmblem(ctx, card.suit, 74, 134, 18, meta.frame, emblemFill);
+  ctx.restore();
+
+  // Bold center serif numeral
+  ctx.fillStyle = meta.ink;
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 116px Georgia, serif';
+  ctx.fillText(card.label, w / 2, h / 2 + 124);
+
+  // Suit title
+  ctx.font = '600 22px Georgia, serif';
+  ctx.fillStyle = meta.frame;
+  ctx.fillText(card.suit.toUpperCase(), w / 2, h - 78);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+function makeDieFaceTexture(n: number, maxAniso: number): THREE.CanvasTexture {
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#d4b36d';
+  ctx.fillRect(0, 0, s, s);
+  ctx.fillStyle = '#1b1610';
+  ctx.fillRect(8, 8, s - 16, s - 16);
+  ctx.strokeStyle = '#e8c87e';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(12, 12, s - 24, s - 24);
+
+  const pips: Record<number, [number, number][]> = {
+    1: [[64, 64]],
+    2: [
+      [38, 38],
+      [90, 90],
+    ],
+    3: [
+      [38, 38],
+      [64, 64],
+      [90, 90],
+    ],
+    4: [
+      [38, 38],
+      [90, 38],
+      [38, 90],
+      [90, 90],
+    ],
+    5: [
+      [38, 38],
+      [90, 38],
+      [64, 64],
+      [38, 90],
+      [90, 90],
+    ],
+    6: [
+      [38, 34],
+      [90, 34],
+      [38, 64],
+      [90, 64],
+      [38, 94],
+      [90, 94],
+    ],
+  };
+
+  ctx.fillStyle = '#f2d99a';
+  for (const [px, py] of pips[n] || pips[1]) {
+    ctx.beginPath();
+    ctx.arc(px, py, 10, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -497,1362 +773,1502 @@ function makeNameplateTexture(
   name: string,
   subtitle: string,
   accent: string,
-  isTurn: boolean
+  isTurn: boolean,
+  isWinner: boolean,
+  maxAniso: number
 ): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
-  c.height = 84;
+  c.height = 68;
   const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 256, 84);
 
-  // Dark rounded plaque
-  ctx.fillStyle = isTurn ? 'rgba(42, 24, 6, 0.94)' : 'rgba(14, 18, 16, 0.88)';
-  ctx.strokeStyle = isTurn ? '#fbbf24' : accent;
-  ctx.lineWidth = isTurn ? 5 : 3;
-  ctx.beginPath();
-  ctx.roundRect(6, 6, 244, 72, 12);
-  ctx.fill();
-  ctx.stroke();
+  ctx.fillStyle = isWinner ? '#0d3127' : isTurn ? '#2a1d0b' : '#141519';
+  ctx.fillRect(0, 0, 256, 68);
+  ctx.strokeStyle = isWinner ? '#60c7a8' : isTurn ? '#e8c87e' : accent;
+  ctx.lineWidth = isTurn || isWinner ? 4 : 2.5;
+  ctx.strokeRect(3, 3, 250, 62);
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 26px monospace';
+  ctx.fillStyle = '#f3ead8';
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(name.slice(0, 14), 128, 32);
+  ctx.font = 'bold 21px Georgia, serif';
+  ctx.fillText(name.slice(0, 18), 128, 30);
 
-  ctx.fillStyle = isTurn ? '#fde68a' : '#cbd5e1';
-  ctx.font = 'bold 17px monospace';
-  ctx.fillText(subtitle.slice(0, 22), 128, 60);
+  ctx.fillStyle = isWinner ? '#8ce0c5' : '#c9a35a';
+  ctx.font = '600 13px system-ui, sans-serif';
+  ctx.fillText(subtitle.slice(0, 24).toUpperCase(), 128, 52);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
   return tex;
 }
 
-// ============================================================================
-// Composite 3D Character Builders
-// ============================================================================
-
-function buildDealerBust(kind: 'noble' | 'pilot' | 'droid', accentHex: string): THREE.Group {
-  const g = new THREE.Group();
-  const accent = new THREE.Color(accentHex);
-
-  const torsoMat = new THREE.MeshStandardMaterial({
-    color: kind === 'droid' ? 0x22302d : kind === 'pilot' ? 0x3a261c : 0x2d1424,
-    roughness: kind === 'droid' ? 0.3 : 0.72,
-    metalness: kind === 'droid' ? 0.82 : 0.14,
-  });
-  const capeMat = new THREE.MeshStandardMaterial({
-    color: kind === 'noble' ? 0x45121d : kind === 'pilot' ? 0x1e293b : 0x1c2524,
-    roughness: 0.82,
-    metalness: 0.06,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: accent,
-    roughness: 0.24,
-    metalness: 0.88,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: kind === 'droid' ? 0x51635f : kind === 'pilot' ? 0xcf9b72 : 0x8f9aa8,
-    roughness: kind === 'droid' ? 0.28 : 0.62,
-    metalness: kind === 'droid' ? 0.84 : 0.06,
-  });
-  const darkMetalMat = new THREE.MeshStandardMaterial({
-    color: 0x181c22,
-    roughness: 0.32,
-    metalness: 0.85,
-  });
-
-  // High-backed dealer chair silhouette behind bust
-  const chairBack = new THREE.Mesh(
-    new THREE.BoxGeometry(1.18, 1.85, 0.16),
-    new THREE.MeshStandardMaterial({ color: 0x291114, roughness: 0.82 })
-  );
-  chairBack.position.set(0, 0.92, -0.45);
-  g.add(chairBack);
-  const chairTrim = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.08, 0.2), trimMat);
-  chairTrim.position.set(0, 1.84, -0.45);
-  g.add(chairTrim);
-
-  // Chest / tailored tunic & outer cloak mantle
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.54, 1.05, 12), torsoMat);
-  torso.position.y = 0.52;
-  g.add(torso);
-
-  const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.42, 0.32), capeMat);
-  chestPlate.position.set(0, 0.72, 0.28);
-  g.add(chestPlate);
-
-  // Glowing chest emblem / syndicate medallion
-  const emblem = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.09, 0),
-    new THREE.MeshBasicMaterial({ color: kind === 'droid' ? 0x34d399 : accentHex })
-  );
-  emblem.position.set(0, 0.78, 0.46);
-  g.add(emblem);
-
-  // Ornate swept shoulder mantle & collar
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.075, 8, 16), trimMat);
-  collar.rotation.x = Math.PI / 2;
-  collar.position.y = 1.02;
-  g.add(collar);
-
-  for (const side of [-1, 1]) {
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), trimMat);
-    pad.scale.set(1.15, 0.62, 0.92);
-    pad.position.set(side * 0.48, 0.92, 0.02);
-    g.add(pad);
-    const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.56, 0.14), trimMat);
-    lapel.position.set(side * 0.18, 0.7, 0.38);
-    lapel.rotation.z = side * -0.22;
-    g.add(lapel);
+function dieRotationForValue(value: number): { x: number; z: number } {
+  // BoxGeometry materials: 0:+X(3), 1:-X(4), 2:+Y(1), 3:-Y(6), 4:+Z(2), 5:-Z(5)
+  switch (value) {
+    case 1:
+      return { x: 0, z: 0 };
+    case 2:
+      return { x: -Math.PI / 2, z: 0 };
+    case 3:
+      return { x: 0, z: Math.PI / 2 };
+    case 4:
+      return { x: 0, z: -Math.PI / 2 };
+    case 5:
+      return { x: Math.PI / 2, z: 0 };
+    case 6:
+      return { x: Math.PI, z: 0 };
+    default:
+      return { x: 0, z: 0 };
   }
+}
 
-  // Neck stalk
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.24, 10), kind === 'droid' ? darkMetalMat : skinMat);
-  neck.position.y = 1.12;
-  g.add(neck);
+// ============================================================================
+// Sculpted Bust & Furniture Builders
+// ============================================================================
 
-  // Head pivot
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 1.4, 0);
-  headPivot.name = 'headPivot';
-  const head = new THREE.Mesh(
-    kind === 'droid'
-      ? new THREE.CylinderGeometry(0.2, 0.24, 0.46, 8)
-      : new THREE.SphereGeometry(0.28, 16, 14),
-    skinMat
-  );
-  head.scale.set(0.95, 1.08, 1.0);
-  headPivot.add(head);
+function buildCharacterBust(
+  kind: 'noble' | 'pilot' | 'droid',
+  coatHex: number,
+  brassMat: THREE.MeshStandardMaterial
+): { root: THREE.Group; head: THREE.Group } {
+  const root = new THREE.Group();
+  const head = new THREE.Group();
+  head.position.set(0, 1.38, 0);
 
   if (kind === 'noble') {
-    // Sculpted syndicate nobleman crest, cybernetic monocle & jaw beard
-    const helmBand = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.27, 0.14, 12), darkMetalMat);
-    helmBand.position.y = 0.2;
-    headPivot.add(helmBand);
-    const crest = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.04, 8, 16), trimMat);
-    crest.rotation.x = Math.PI / 2;
-    crest.position.y = 0.18;
-    headPivot.add(crest);
-    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.24), darkMetalMat);
-    jaw.position.set(0, -0.17, 0.12);
-    headPivot.add(jaw);
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.042, 8, 8), new THREE.MeshBasicMaterial({ color: 0xfde68a }));
-    eyeL.position.set(-0.1, 0.04, 0.25);
-    headPivot.add(eyeL);
-    const monocle = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.018, 8, 12), trimMat);
-    monocle.position.set(0.1, 0.04, 0.255);
-    headPivot.add(monocle);
-    const eyeR = new THREE.Mesh(new THREE.CircleGeometry(0.052, 12), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
-    eyeR.position.set(0.1, 0.04, 0.256);
-    headPivot.add(eyeR);
-  } else if (kind === 'pilot') {
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.13, 0.22), darkMetalMat);
-    visor.position.set(0, 0.09, 0.2);
-    headPivot.add(visor);
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.295, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), capeMat);
-    cap.position.y = 0.04;
-    headPivot.add(cap);
-    const smile = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.05), darkMetalMat);
-    smile.position.set(0, -0.1, 0.25);
-    headPivot.add(smile);
-  } else {
-    const opticMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), opticMat);
-      eye.position.set(side * 0.1, 0.05, 0.23);
-      headPivot.add(eye);
-    }
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.2, 0.36), trimMat);
-    fin.position.set(0, 0.24, 0);
-    headPivot.add(fin);
-    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.06), darkMetalMat);
-    grille.position.set(0, -0.12, 0.22);
-    headPivot.add(grille);
-  }
-  g.add(headPivot);
+    const coatMat = new THREE.MeshStandardMaterial({
+      color: coatHex,
+      roughness: 0.72,
+      metalness: 0.08,
+    });
+    const skinMat = new THREE.MeshStandardMaterial({
+      color: 0xc89a78,
+      roughness: 0.62,
+      metalness: 0.02,
+    });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x3a322d, roughness: 0.78 });
 
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.62, 14), coatMat);
+    torso.position.y = 0.96;
+    root.add(torso);
+
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.21, 0.14, 14), brassMat);
+    collar.position.y = 1.25;
+    root.add(collar);
+
+    for (const sx of [-1, 1]) {
+      const ep = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, 0.18), brassMat);
+      ep.position.set(sx * 0.24, 1.22, 0.02);
+      ep.rotation.z = sx * -0.18;
+      root.add(ep);
+    }
+
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.145, 16, 14), skinMat);
+    skull.scale.set(0.92, 1.1, 0.96);
+    head.add(skull);
+
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.152, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+    hair.position.set(0, 0.02, -0.015);
+    head.add(hair);
+
+    // Sculpted beard trim
+    const beard = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.06, 0.1, 12), hairMat);
+    beard.position.set(0, -0.11, 0.05);
+    head.add(beard);
+
+    // Brass monocle catching chandelier light
+    const monocle = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.008, 8, 16), brassMat);
+    monocle.position.set(0.052, 0.018, 0.136);
+    head.add(monocle);
+    const lens = new THREE.Mesh(
+      new THREE.CircleGeometry(0.03, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0x3ea893,
+        emissive: 0x164c40,
+        emissiveIntensity: 0.45,
+        roughness: 0.12,
+        metalness: 0.8,
+      })
+    );
+    lens.position.set(0.052, 0.018, 0.138);
+    head.add(lens);
+  } else if (kind === 'pilot') {
+    const jacketMat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.65, metalness: 0.1 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xb68666, roughness: 0.6 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x261914, roughness: 0.75 });
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0xc99c4e,
+      emissive: 0x5c3e12,
+      emissiveIntensity: 0.35,
+      roughness: 0.18,
+      metalness: 0.85,
+    });
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.3, 0.6, 14), jacketMat);
+    torso.position.y = 0.95;
+    root.add(torso);
+
+    // Cross-body brass flight harness
+    for (const sx of [-1, 1]) {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.48, 0.25), brassMat);
+      strap.position.set(sx * 0.1, 1.0, 0.03);
+      strap.rotation.z = sx * 0.22;
+      root.add(strap);
+    }
+
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.138, 16, 14), skinMat);
+    skull.scale.set(0.92, 1.08, 0.95);
+    head.add(skull);
+
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.64), hairMat);
+    hair.position.set(0, 0.015, -0.02);
+    head.add(hair);
+
+    // Flight visor band
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.055, 0.08), visorMat);
+    visor.position.set(0, 0.075, 0.11);
+    head.add(visor);
+  } else {
+    // BOBB-9 luxury brass & gunmetal protocol droid
+    const chassisMat = new THREE.MeshStandardMaterial({
+      color: coatHex,
+      roughness: 0.34,
+      metalness: 0.82,
+    });
+    const opticMat = new THREE.MeshStandardMaterial({
+      color: 0x62d2b4,
+      emissive: 0x2f9b7e,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+    });
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.27, 0.58, 12), chassisMat);
+    torso.position.y = 0.95;
+    root.add(torso);
+
+    const core = new THREE.Mesh(new THREE.CircleGeometry(0.055, 12), opticMat);
+    core.position.set(0, 1.02, 0.225);
+    root.add(core);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.14, 10), brassMat);
+    neck.position.y = 1.26;
+    root.add(neck);
+
+    const cranium = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.132, 0.24, 12), chassisMat);
+    head.add(cranium);
+
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 0.23), brassMat);
+    crest.position.set(0, 0.125, 0);
+    head.add(crest);
+
+    for (const sx of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.03, 12), opticMat);
+      eye.rotation.x = Math.PI / 2;
+      eye.position.set(sx * 0.048, 0.02, 0.125);
+      head.add(eye);
+    }
+  }
+
+  root.add(head);
+  return { root, head };
+}
+
+function buildSeatChair(
+  leatherMat: THREE.MeshStandardMaterial,
+  walnutMat: THREE.MeshStandardMaterial,
+  brassMat: THREE.MeshStandardMaterial
+): THREE.Group {
+  const g = new THREE.Group();
+  const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.11, 0.58), leatherMat);
+  cushion.position.y = 0.48;
+  g.add(cushion);
+
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.72, 0.1), leatherMat);
+  back.position.set(0, 0.88, 0.24);
+  back.rotation.x = 0.1;
+  g.add(back);
+
+  const brassArch = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.035, 0.12), brassMat);
+  brassArch.position.set(0, 1.24, 0.275);
+  g.add(brassArch);
+
+  const legGeo = new THREE.CylinderGeometry(0.03, 0.024, 0.48, 8);
+  for (const [lx, lz] of [
+    [-0.25, -0.22],
+    [0.25, -0.22],
+    [-0.25, 0.22],
+    [0.25, 0.22],
+  ]) {
+    const leg = new THREE.Mesh(legGeo, walnutMat);
+    leg.position.set(lx, 0.24, lz);
+    g.add(leg);
+  }
   return g;
 }
 
-function buildSeatChair(brassMat: THREE.Material): THREE.Group {
-  const chair = new THREE.Group();
-  const cushionMat = new THREE.MeshStandardMaterial({
-    color: 0x3b151a,
-    roughness: 0.82,
-    metalness: 0.05,
-  });
-  const seat = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.52, 0.2, 12), cushionMat);
-  seat.position.y = -0.18;
-  chair.add(seat);
-
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.035, 6, 16), brassMat);
-  rim.rotation.x = Math.PI / 2;
-  rim.position.y = -0.09;
-  chair.add(rim);
-
-  const back = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.58, 0.68, 12, 1, true, Math.PI * 0.72, Math.PI * 0.56), cushionMat);
-  back.material.side = THREE.DoubleSide;
-  back.position.y = 0.22;
-  chair.add(back);
-
-  return chair;
-}
-
 // ============================================================================
-// Relative Seat Placement Helper (Viewer ALWAYS sits at South / Slot 0)
+// Main 3D First-Person Sabacc Scene Component
 // ============================================================================
 
-interface RelativeSlotPose {
-  seatPos: THREE.Vector3;
-  cardCenter: THREE.Vector3;
-  chipPos: THREE.Vector3;
-  namePos: THREE.Vector3;
-  arcAngle: number;
-  yawToCenter: number;
+interface SeatVisual {
+  seatIndex: number;
+  nameplateMat: THREE.MeshBasicMaterial;
+  turnRingMat: THREE.MeshBasicMaterial;
+  chipGroup: THREE.Group;
+  chipMeshes: THREE.Mesh[];
+  rivalBust: { root: THREE.Group; head: THREE.Group } | null;
+  lastKey: string;
 }
 
-// 4 slots rotated so local viewer is always Slot 0 (bottom-front, close to camera)
-const REL_SLOTS: RelativeSlotPose[] = [
+interface CardSlot {
+  mesh: THREE.Mesh;
+  faceMat: THREE.MeshStandardMaterial;
+  rimMat: THREE.MeshBasicMaterial;
+  cardId: number | null;
+  dealProgress: number; // 0 = at dealer shoe, 1 = arrived in hand/table
+  seatIndex: number;
+  handIndex: number;
+  targetPos: THREE.Vector3;
+  targetQuat: THREE.Quaternion;
+}
+
+const SEAT_LAYOUT: {
+  x: number;
+  z: number;
+  angle: number;
+  cardBaseX: number;
+  cardBaseZ: number;
+  chipX: number;
+  chipZ: number;
+  bustKind: 'noble' | 'pilot' | 'droid';
+  bustColor: number;
+}[] = [
+  // Seat 0: South (YOUR first-person seat — you look straight North across the table!)
   {
-    seatPos: new THREE.Vector3(0, 0.0, 3.85),
-    cardCenter: new THREE.Vector3(0, 0.28, 1.82),
-    chipPos: new THREE.Vector3(1.22, 0.04, 1.24),
-    namePos: new THREE.Vector3(0, 0.9, 3.0),
-    arcAngle: Math.PI / 2,
-    yawToCenter: Math.PI,
+    x: 0,
+    z: 1.98,
+    angle: 0,
+    cardBaseX: 0,
+    cardBaseZ: 1.12,
+    chipX: 0.46,
+    chipZ: 1.12,
+    bustKind: 'pilot',
+    bustColor: 0x2f251f,
   },
+  // Seat 1: West
   {
-    seatPos: new THREE.Vector3(-3.6, 0.0, 0.1),
-    cardCenter: new THREE.Vector3(-1.82, 0.12, 0.1),
-    chipPos: new THREE.Vector3(-1.26, 0.04, -0.78),
-    namePos: new THREE.Vector3(-2.75, 1.48, 0.25),
-    arcAngle: Math.PI,
-    yawToCenter: Math.PI / 2,
+    x: -2.02,
+    z: 0,
+    angle: -Math.PI / 2,
+    cardBaseX: -1.16,
+    cardBaseZ: 0,
+    chipX: -1.06,
+    chipZ: 0.44,
+    bustKind: 'pilot',
+    bustColor: 0x2b201c,
   },
+  // Seat 2: North (opposite you)
   {
-    seatPos: new THREE.Vector3(0, 0.0, -3.55),
-    cardCenter: new THREE.Vector3(0, 0.12, -1.76),
-    chipPos: new THREE.Vector3(-1.16, 0.04, -1.28),
-    namePos: new THREE.Vector3(1.38, 1.24, -2.95),
-    arcAngle: -Math.PI / 2,
-    yawToCenter: 0,
+    x: 0,
+    z: -1.98,
+    angle: Math.PI,
+    cardBaseX: 0,
+    cardBaseZ: -1.06,
+    chipX: -0.46,
+    chipZ: -1.08,
+    bustKind: 'noble',
+    bustColor: 0x4b151d,
   },
+  // Seat 3: East
   {
-    seatPos: new THREE.Vector3(3.6, 0.0, 0.1),
-    cardCenter: new THREE.Vector3(1.82, 0.12, 0.1),
-    chipPos: new THREE.Vector3(1.26, 0.04, -0.78),
-    namePos: new THREE.Vector3(2.75, 1.48, 0.25),
-    arcAngle: 0,
-    yawToCenter: -Math.PI / 2,
+    x: 2.02,
+    z: 0,
+    angle: Math.PI / 2,
+    cardBaseX: 1.16,
+    cardBaseZ: 0,
+    chipX: 1.06,
+    chipZ: -0.44,
+    bustKind: 'droid',
+    bustColor: 0x424a54,
   },
 ];
 
-// Rotation euler to put die pip value (1..6) on TOP (+Y) face
-function getDieTopEuler(val: number): THREE.Euler {
-  // BoxGeometry material order: +X(3), -X(4), +Y(1), -Y(6), +Z(2), -Z(5)
-  switch (val) {
-    case 1:
-      return new THREE.Euler(0, 0, 0);
-    case 6:
-      return new THREE.Euler(Math.PI, 0, 0);
-    case 2:
-      return new THREE.Euler(-Math.PI / 2, 0, 0);
-    case 5:
-      return new THREE.Euler(Math.PI / 2, 0, 0);
-    case 3:
-      return new THREE.Euler(0, 0, Math.PI / 2);
-    case 4:
-      return new THREE.Euler(0, 0, -Math.PI / 2);
-    default:
-      return new THREE.Euler(0, 0, 0);
-  }
-}
+const CARD_W = 0.255;
+const CARD_H = 0.375;
+const CARD_T = 0.0085;
+const DEALER_SHOE_POS = new THREE.Vector3(0.76, 0.9, -1.02);
 
-interface CardSlotMesh {
-  group: THREE.Group;
-  cardMesh: THREE.Mesh;
-  faceMat: THREE.MeshStandardMaterial;
-  highlightRim: THREE.Mesh;
-  cardKey: string;
-  targetPos: THREE.Vector3;
-  targetRot: THREE.Euler;
-  targetScale: number;
-  visible: boolean;
-  cardIndex: number;
-  relSlot: number;
-}
+export const Sabacc3DScene: React.FC<Sabacc3DSceneProps> = ({
+  table,
+  selfPlayerId,
+  swapMode,
+  selectedCardIdx,
+  onSelectCard,
+  shiftFlashSeq,
+  cameraMode = 'firstPerson',
+  victoryBurstSeq = 0,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const tableRef = useRef<SabaccTableDTO>(table);
+  const selfIdRef = useRef<string | null>(selfPlayerId);
+  const swapModeRef = useRef<boolean>(swapMode);
+  const selectedIdxRef = useRef<number | null>(selectedCardIdx);
+  const onSelectRef = useRef(onSelectCard);
+  const cameraModeRef = useRef<SabaccCameraMode>(cameraMode);
+  const shiftSeqRef = useRef<number>(shiftFlashSeq);
+  const victorySeqRef = useRef<number>(victoryBurstSeq);
+  const lastRollSeqRef = useRef<number>(table.cubesRollSeq);
 
-export const Sabacc3DScene: React.FC<Sabacc3DSceneProps> = (props) => {
-  const mountRef = useRef<HTMLDivElement>(null);
-  const propsRef = useRef<Sabacc3DSceneProps>(props);
-  propsRef.current = props;
+  tableRef.current = table;
+  selfIdRef.current = selfPlayerId;
+  swapModeRef.current = swapMode;
+  selectedIdxRef.current = selectedCardIdx;
+  onSelectRef.current = onSelectCard;
+  cameraModeRef.current = cameraMode;
+  shiftSeqRef.current = shiftFlashSeq;
+  victorySeqRef.current = victoryBurstSeq;
 
   useEffect(() => {
-    const container = mountRef.current;
+    const container = containerRef.current;
     if (!container) return;
 
-    const initW = Math.max(container.clientWidth || 640, 200);
-    const initH = Math.max(container.clientHeight || 420, 180);
-
-    // 1. Single-mount WebGLRenderer (no throwaway WebGL2 probe!)
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: false,
-        powerPreference: 'high-performance',
-      });
-    } catch {
-      return;
-    }
-
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 1);
     const gl = renderer.getContext();
     let isSoftwareGl = false;
     try {
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      if (dbg) {
-        const str = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
-        isSoftwareGl = /swiftshader|llvmpipe|software|angle.*swift/i.test(str);
-      }
+      const rstr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
+      isSoftwareGl = /swiftshader|llvmpipe|software/i.test(rstr);
     } catch {
       isSoftwareGl = false;
     }
 
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(initW, initH, false);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isSoftwareGl ? 1 : 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.18;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    const handleContextLost = (e: Event) => {
-      e.preventDefault();
-    };
-    const handleContextRestored = () => {
-      renderer.setSize(
-        Math.max(container.clientWidth || 640, 200),
-        Math.max(container.clientHeight || 420, 180),
-        false
-      );
-    };
-    renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
-    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
-
-    // 2. Scene, Fog & Studio PMREM Environment
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0d0806);
-    scene.fog = new THREE.FogExp2(0x120a07, 0.042);
+    scene.background = new THREE.Color(0x0f1217);
+    scene.fog = new THREE.FogExp2(0x101319, 0.085);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
+    const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envRT.texture;
+    pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.2, 65);
-    camera.position.set(0, 4.95, 6.75);
-    camera.lookAt(0, 0.2, -0.35);
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.06, 30);
+    camera.position.set(0, 1.44, 1.88);
+    camera.lookAt(0, 0.88, -0.35);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-
-    // 3. Three-point Warm Casino Lighting
-    const hemi = new THREE.HemisphereLight(0xfde8c8, 0x1e2c26, 0.85);
-    scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight(0xffe6bd, 2.1);
-    keyLight.position.set(2.5, 8.5, 4.5);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.near = 2;
-      keyLight.shadow.camera.far = 20;
-      keyLight.shadow.camera.left = -5.5;
-      keyLight.shadow.camera.right = 5.5;
-      keyLight.shadow.camera.top = 5.5;
-      keyLight.shadow.camera.bottom = -5.5;
-      keyLight.shadow.bias = -0.0005;
-    }
-    scene.add(keyLight);
-
-    const chandelierLight = new THREE.PointLight(0xffcf87, 26, 18, 1.35);
-    chandelierLight.position.set(0, 4.8, 0);
-    scene.add(chandelierLight);
-
-    const potGlowLight = new THREE.PointLight(0x10b981, 10, 9, 1.6);
-    potGlowLight.position.set(0, 0.65, 0);
-    scene.add(potGlowLight);
-
-    const rimLight = new THREE.PointLight(0x38bdf8, 8, 14, 1.5);
-    rimLight.position.set(-4.2, 3.2, -4.5);
-    scene.add(rimLight);
-
-    const turnSpotLight = new THREE.PointLight(0xfbbf24, 0, 8, 1.5);
-    turnSpotLight.position.set(0, 2.4, 2.0);
-    scene.add(turnSpotLight);
-
-    // 4. Shared Procedural Textures & Materials
-    const feltTex = makeFeltTextures(maxAniso);
-    const woodTex = makeWoodTexture(maxAniso);
+    // ------------------------------------------------------------------
+    // Materials & Textures (Canto Bight Obsidian, Brass, Oxblood, Emerald)
+    // ------------------------------------------------------------------
+    const felt = makeFeltTextures(maxAniso);
+    const marbleFloorTex = makeMarbleFloorTexture(maxAniso);
+    const walnutTex = makeWalnutTexture(maxAniso);
+    const leather = makeQuiltedLeatherTexture(maxAniso);
     const cardBackTex = makeCardBackTexture(maxAniso);
-    const cardFaceCache = new Map<string, THREE.CanvasTexture>();
-    const getCardFaceTex = (card: SabaccCard) => {
-      const key = `${card.suit}_${card.value}`;
-      let t = cardFaceCache.get(key);
-      if (!t) {
-        t = makeCardFaceTexture(card, maxAniso);
-        cardFaceCache.set(key, t);
-      }
-      return t;
-    };
+
+    const chipTexGold = makeChipTexture(maxAniso, '#8c6928', '#f0d28b');
+    const chipTexEmerald = makeChipTexture(maxAniso, '#0f4739', '#d4af65');
+    const chipTexOxblood = makeChipTexture(maxAniso, '#5c1a24', '#e8c87e');
+    const chipTexObsidian = makeChipTexture(maxAniso, '#1a1d24', '#c9a35a');
+
+    const dieTextures = [3, 4, 1, 6, 2, 5].map((n) => makeDieFaceTexture(n, maxAniso));
+    const dieMats = dieTextures.map(
+      (tex) => new THREE.MeshStandardMaterial({ map: tex, roughness: 0.28, metalness: 0.65 })
+    );
 
     const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xd9a441,
+      color: 0xc9a35a,
       roughness: 0.26,
       metalness: 0.88,
     });
-    const darkBrassMat = new THREE.MeshStandardMaterial({
-      color: 0x8f621e,
-      roughness: 0.36,
-      metalness: 0.82,
+    const brightBrassMat = new THREE.MeshStandardMaterial({
+      color: 0xe5c16c,
+      roughness: 0.2,
+      metalness: 0.92,
     });
-    const woodMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: woodTex.map,
-      bumpMap: woodTex.bumpMap,
-      bumpScale: 0.03,
+    const walnutMat = new THREE.MeshStandardMaterial({
+      map: walnutTex,
       roughness: 0.42,
       metalness: 0.08,
     });
     const leatherMat = new THREE.MeshStandardMaterial({
-      color: 0x3b1512,
-      roughness: 0.56,
-      metalness: 0.06,
+      map: leather.map,
+      bumpMap: leather.bumpMap,
+      bumpScale: 0.014,
+      roughness: 0.62,
+      metalness: 0.08,
     });
-    const feltMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: feltTex.map,
-      bumpMap: feltTex.bumpMap,
-      bumpScale: 0.015,
-      roughnessMap: feltTex.roughnessMap,
-      roughness: 0.92,
-      metalness: 0.04,
+    const slateWallMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1d24,
+      roughness: 0.82,
+      metalness: 0.12,
     });
-    const edgeMat = new THREE.MeshStandardMaterial({
-      color: 0xd4b26a,
-      roughness: 0.4,
-      metalness: 0.55,
-    });
-    const backMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: cardBackTex,
-      roughness: 0.44,
-      metalness: 0.14,
+    const alcoveGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x0f3b32,
+      emissive: 0x165949,
+      emissiveIntensity: 0.72,
+      roughness: 0.35,
     });
 
-    // 5. Octagonal Luxury Sabacc Table
+    const cardFaceCache = new Map<string, THREE.CanvasTexture>();
+    const getCardFaceTex = (card: SabaccCard): THREE.CanvasTexture => {
+      const key = `${card.suit}:${card.value}`;
+      let tex = cardFaceCache.get(key);
+      if (!tex) {
+        tex = makeCardFaceTexture(card, maxAniso);
+        cardFaceCache.set(key, tex);
+      }
+      return tex;
+    };
+
+    // ------------------------------------------------------------------
+    // Lighting (Warm Champagne Chandelier + Soft Emerald Stasis Glow)
+    // ------------------------------------------------------------------
+    const hemi = new THREE.HemisphereLight(0xf3e4c3, 0x14171f, 0.82);
+    scene.add(hemi);
+
+    const keySpot = new THREE.SpotLight(0xffe6b8, 28, 12, Math.PI * 0.42, 0.56, 1.35);
+    keySpot.position.set(0, 3.65, 0.45);
+    keySpot.target.position.set(0, 0.82, 0);
+    if (!isSoftwareGl) {
+      keySpot.castShadow = true;
+      keySpot.shadow.mapSize.set(1024, 1024);
+      keySpot.shadow.bias = -0.0005;
+    }
+    scene.add(keySpot);
+    scene.add(keySpot.target);
+
+    // Subtle rim light framing the dealer & cards
+    const dealerRim = new THREE.PointLight(0x3ea893, 3.4, 5.2, 1.8);
+    dealerRim.position.set(0, 1.95, -2.55);
+    scene.add(dealerRim);
+
+    // Warm player hand fill light (so held first-person foil cards gleam softly!)
+    const handFill = new THREE.PointLight(0xf5dfc0, 1.8, 3.2, 1.6);
+    handFill.position.set(0, 1.55, 1.75);
+    scene.add(handFill);
+
+    const vaultLight = new THREE.PointLight(0x45c2a0, 1.8, 2.4, 2);
+    vaultLight.position.set(0, 0.96, 0);
+    scene.add(vaultLight);
+
+    // ------------------------------------------------------------------
+    // Luxury Art Deco Rotunda Salon
+    // ------------------------------------------------------------------
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(7.2, 32),
+      new THREE.MeshStandardMaterial({
+        map: marbleFloorTex,
+        roughness: 0.24,
+        metalness: 0.22,
+      })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const rotunda = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.6, 6.6, 5.4, 24, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: 0x161920,
+        roughness: 0.86,
+        metalness: 0.14,
+        side: THREE.BackSide,
+      })
+    );
+    rotunda.position.y = 2.7;
+    scene.add(rotunda);
+
+    // Fluted brass pilasters & warm alabaster vertical Art Deco sconces
+    const alabasterMat = new THREE.MeshStandardMaterial({
+      color: 0xf7e7c5,
+      emissive: 0xd9a857,
+      emissiveIntensity: 0.95,
+      roughness: 0.3,
+    });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const pilaster = new THREE.Group();
+      pilaster.position.set(Math.sin(a) * 6.3, 0, Math.cos(a) * 6.3);
+      pilaster.lookAt(0, 0, 0);
+
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.42, 5.2, 0.18), slateWallMat);
+      shaft.position.y = 2.6;
+      pilaster.add(shaft);
+
+      for (const sx of [-0.14, 0.14]) {
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.04, 5.1, 0.22), brassMat);
+        trim.position.set(sx, 2.6, 0.02);
+        pilaster.add(trim);
+      }
+
+      const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.35, 0.08), alabasterMat);
+      sconce.position.set(0, 2.2, 0.14);
+      pilaster.add(sconce);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.14), brightBrassMat);
+      cap.position.set(0, 2.9, 0.14);
+      pilaster.add(cap);
+      const base = cap.clone();
+      base.position.set(0, 1.5, 0.14);
+      pilaster.add(base);
+
+      scene.add(pilaster);
+    }
+
+    // Arched emerald backlit Art Deco alcove directly behind the dealer
+    const alcove = new THREE.Group();
+    alcove.position.set(0, 0, -5.85);
+    const alcovePanel = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.8), alcoveGlowMat);
+    alcovePanel.position.y = 2.0;
+    alcove.add(alcovePanel);
+    const alcoveArch = new THREE.Mesh(
+      new THREE.TorusGeometry(1.3, 0.08, 10, 28, Math.PI),
+      brightBrassMat
+    );
+    alcoveArch.position.set(0, 2.6, 0.04);
+    alcove.add(alcoveArch);
+    for (const sx of [-1.3, 1.3]) {
+      const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.8, 0.12), brightBrassMat);
+      sideBar.position.set(sx, 1.9, 0.04);
+      alcove.add(sideBar);
+    }
+    scene.add(alcove);
+
+    // ------------------------------------------------------------------
+    // Cascading 3-Tier Brass & Frosted-Crystal Chandelier
+    // ------------------------------------------------------------------
+    const chandelier = new THREE.Group();
+    chandelier.position.set(0, 3.55, 0);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 1.6, 8), brassMat);
+    chain.position.y = 0.85;
+    chandelier.add(chain);
+
+    for (const [radius, yOff, count] of [
+      [1.35, -0.1, 14],
+      [0.92, -0.38, 10],
+      [0.52, -0.62, 6],
+    ] as const) {
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.032, 10, 32), brightBrassMat);
+      hoop.rotation.x = Math.PI / 2;
+      hoop.position.y = yOff;
+      chandelier.add(hoop);
+
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        const drop = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.012, 0.22, 6),
+          alabasterMat
+        );
+        drop.position.set(Math.cos(ang) * radius, yOff - 0.11, Math.sin(ang) * radius);
+        chandelier.add(drop);
+      }
+    }
+    scene.add(chandelier);
+
+    // ------------------------------------------------------------------
+    // Octagonal Sabacc Table (Walnut Apron, Quilted Oxblood Bolster, Baize)
+    // ------------------------------------------------------------------
     const tableGroup = new THREE.Group();
     scene.add(tableGroup);
 
-    // Pedestal base
-    const pedestal = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.45, 2.15, 2.2, 8),
-      woodMat
-    );
-    pedestal.position.y = -1.42;
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 1.05, 0.72, 8), walnutMat);
+    pedestal.position.y = 0.36;
+    pedestal.castShadow = !isSoftwareGl;
+    pedestal.receiveShadow = true;
     tableGroup.add(pedestal);
 
-    const floorDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(18, 32),
-      new THREE.MeshStandardMaterial({ color: 0x160e0a, roughness: 0.78, metalness: 0.1 })
-    );
-    floorDisc.rotation.x = -Math.PI / 2;
-    floorDisc.position.y = -2.5;
-    floorDisc.receiveShadow = true;
-    tableGroup.add(floorDisc);
+    const plinthRing = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.18, 0.09, 8), brassMat);
+    plinthRing.position.y = 0.045;
+    tableGroup.add(plinthRing);
 
-    // Apron hull
-    const apron = new THREE.Mesh(new THREE.CylinderGeometry(3.48, 3.22, 0.56, 8), woodMat);
-    apron.position.y = -0.32;
+    const apron = new THREE.Mesh(new THREE.CylinderGeometry(1.66, 1.56, 0.18, 8), walnutMat);
+    apron.position.y = 0.73;
+    apron.rotation.y = Math.PI / 8;
+    apron.receiveShadow = true;
     tableGroup.add(apron);
 
-    // Brass mid-trim
-    const midTrim = new THREE.Mesh(new THREE.TorusGeometry(3.38, 0.055, 8, 8), brassMat);
-    midTrim.rotation.x = Math.PI / 2;
-    midTrim.rotation.z = Math.PI / 8;
-    midTrim.position.y = -0.05;
-    tableGroup.add(midTrim);
+    const brassBelt = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.024, 10, 8), brightBrassMat);
+    brassBelt.rotation.x = Math.PI / 2;
+    brassBelt.rotation.z = Math.PI / 8;
+    brassBelt.position.y = 0.79;
+    tableGroup.add(brassBelt);
 
-    // Quilted leather padded rail bolster
-    const bolster = new THREE.Mesh(new THREE.TorusGeometry(3.16, 0.27, 14, 8), leatherMat);
+    const bolster = new THREE.Mesh(new THREE.TorusGeometry(1.56, 0.115, 16, 48), leatherMat);
     bolster.rotation.x = Math.PI / 2;
-    bolster.rotation.z = Math.PI / 8;
-    bolster.position.y = 0.06;
+    bolster.position.y = 0.85;
     bolster.receiveShadow = true;
     tableGroup.add(bolster);
 
-    // Inner brass inlay ring around felt
-    const innerBrass = new THREE.Mesh(new THREE.TorusGeometry(2.91, 0.045, 8, 8), brassMat);
-    innerBrass.rotation.x = Math.PI / 2;
-    innerBrass.rotation.z = Math.PI / 8;
-    innerBrass.position.y = 0.04;
-    tableGroup.add(innerBrass);
+    const innerBrassLip = new THREE.Mesh(new THREE.TorusGeometry(1.445, 0.018, 8, 48), brassMat);
+    innerBrassLip.rotation.x = Math.PI / 2;
+    innerBrassLip.position.y = 0.84;
+    tableGroup.add(innerBrassLip);
 
-    // Main emerald playing felt surface
-    const feltMesh = new THREE.Mesh(new THREE.CylinderGeometry(2.92, 2.92, 0.12, 8), feltMat);
-    feltMesh.rotation.y = Math.PI / 8;
-    feltMesh.position.y = -0.06;
+    const feltMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(1.445, 48),
+      new THREE.MeshStandardMaterial({
+        map: felt.map,
+        bumpMap: felt.bumpMap,
+        bumpScale: 0.008,
+        roughnessMap: felt.roughnessMap,
+        roughness: 0.9,
+        metalness: 0.04,
+      })
+    );
+    feltMesh.rotation.x = -Math.PI / 2;
+    feltMesh.position.y = 0.822;
     feltMesh.receiveShadow = true;
     tableGroup.add(feltMesh);
 
-    // Center glowing holographic Sabacc stasis vault (recessed dark gunmetal + crisp emerald rim)
-    const holoBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.68, 0.74, 0.045, 24),
-      new THREE.MeshStandardMaterial({ color: 0x0b1a16, roughness: 0.25, metalness: 0.85 })
+    // Center Stasis Vault with Counter-Rotating Concentric Brass Gimbal Rings
+    const vaultFrame = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.022, 10, 32), brightBrassMat);
+    vaultFrame.rotation.x = Math.PI / 2;
+    vaultFrame.position.y = 0.828;
+    tableGroup.add(vaultFrame);
+
+    const vaultCoreMat = new THREE.MeshStandardMaterial({
+      color: 0x0f4739,
+      emissive: 0x268f75,
+      emissiveIntensity: 0.6,
+      roughness: 0.25,
+      metalness: 0.55,
+    });
+    const vaultCore = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.012, 32), vaultCoreMat);
+    vaultCore.position.y = 0.823;
+    tableGroup.add(vaultCore);
+
+    const gimbalOuter = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.01, 8, 32), brightBrassMat);
+    gimbalOuter.rotation.x = Math.PI / 2;
+    gimbalOuter.position.y = 0.835;
+    tableGroup.add(gimbalOuter);
+
+    const gimbalInner = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.008, 8, 28), brassMat);
+    gimbalInner.rotation.x = Math.PI / 2;
+    gimbalInner.position.y = 0.839;
+    tableGroup.add(gimbalInner);
+
+    // Brass Dealer Card Shoe on table edge
+    const shoeGroup = new THREE.Group();
+    shoeGroup.position.copy(DEALER_SHOE_POS);
+    shoeGroup.rotation.y = -0.35;
+    const shoeBase = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.42), walnutMat);
+    shoeGroup.add(shoeBase);
+    const shoeRim = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.018, 0.44), brightBrassMat);
+    shoeRim.position.y = 0.04;
+    shoeGroup.add(shoeRim);
+    const shoeDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.14, 0.34),
+      new THREE.MeshStandardMaterial({
+        map: cardBackTex,
+        roughness: 0.45,
+        metalness: 0.18,
+      })
     );
-    holoBase.position.y = 0.016;
-    tableGroup.add(holoBase);
+    shoeDeck.position.set(0, 0.1, -0.02);
+    shoeGroup.add(shoeDeck);
+    tableGroup.add(shoeGroup);
 
-    const holoBrassRim = new THREE.Mesh(new THREE.TorusGeometry(0.7, 0.025, 8, 32), brassMat);
-    holoBrassRim.rotation.x = Math.PI / 2;
-    holoBrassRim.position.y = 0.042;
-    tableGroup.add(holoBrassRim);
-
-    const holoRingMat = new THREE.MeshBasicMaterial({
-      color: 0x34d399,
-      transparent: true,
-      opacity: 0.68,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const holoRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.018, 8, 32), holoRingMat);
-    holoRing.rotation.x = Math.PI / 2;
-    holoRing.position.y = 0.055;
-    tableGroup.add(holoRing);
-
-    const holoCoreMat = new THREE.MeshBasicMaterial({
-      color: 0x10b981,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-    });
-    const holoCore = new THREE.Mesh(new THREE.CircleGeometry(0.56, 24), holoCoreMat);
-    holoCore.rotation.x = -Math.PI / 2;
-    holoCore.position.y = 0.045;
-    tableGroup.add(holoCore);
-
-    // Subtle rising vertical halo ring (pulses on Sabacc Shift / Pure Sabacc)
-    const shiftRingMat = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+    // Expanding Sabacc Shift Shockwave Ring
+    const shockwaveMat = new THREE.MeshBasicMaterial({
+      color: 0xe8c87e,
       transparent: true,
       opacity: 0,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const shiftRing = new THREE.Mesh(new THREE.TorusGeometry(1.1, 0.05, 8, 32), shiftRingMat);
-    shiftRing.rotation.x = Math.PI / 2;
-    shiftRing.position.y = 0.14;
-    tableGroup.add(shiftRing);
+    const shockwaveRing = new THREE.Mesh(new THREE.RingGeometry(0.36, 0.48, 48), shockwaveMat);
+    shockwaveRing.rotation.x = -Math.PI / 2;
+    shockwaveRing.position.y = 0.848;
+    tableGroup.add(shockwaveRing);
 
-    // 6. Card Shoe & Discard Cradle
-    const shoeGroup = new THREE.Group();
-    shoeGroup.position.set(1.52, 0.02, -1.62);
-    shoeGroup.rotation.y = -0.58;
-    const shoeFrame = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.34, 0.96), woodMat);
-    shoeFrame.position.y = 0.16;
-    shoeGroup.add(shoeFrame);
-    const shoeBrass = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.05, 1.0), brassMat);
-    shoeBrass.position.y = 0.02;
-    shoeGroup.add(shoeBrass);
-    const deckBlock = new THREE.Mesh(
-      new THREE.BoxGeometry(0.62, 0.26, 0.72),
-      [edgeMat, edgeMat, backMat, edgeMat, edgeMat, edgeMat]
-    );
-    deckBlock.position.set(0, 0.2, 0.06);
-    shoeGroup.add(deckBlock);
-    tableGroup.add(shoeGroup);
+    // ------------------------------------------------------------------
+    // Dealer & Chairs & Seat Visuals
+    // ------------------------------------------------------------------
+    const dealerRoot = new THREE.Group();
+    dealerRoot.position.set(0, 0, -2.55);
+    scene.add(dealerRoot);
+    let currentDealerKind = '';
+    let dealerBustObj: { root: THREE.Group; head: THREE.Group } | null = null;
+    const rebuildDealer = (kind: 'noble' | 'pilot' | 'droid') => {
+      if (currentDealerKind === kind) return;
+      currentDealerKind = kind;
+      while (dealerRoot.children.length > 0) dealerRoot.remove(dealerRoot.children[0]);
+      const coatHex = kind === 'noble' ? 0x4b151d : kind === 'pilot' ? 0x2c2019 : 0x3b424c;
+      dealerBustObj = buildCharacterBust(kind, coatHex, brightBrassMat);
+      dealerRoot.add(dealerBustObj.root);
+    };
+    rebuildDealer(table.dealerKind);
 
-    // 7. Ambient Casino Architecture & Chandelier
-    const chandelierGroup = new THREE.Group();
-    chandelierGroup.position.y = 4.6;
-    const chanOuter = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.08, 8, 24), brassMat);
-    chanOuter.rotation.x = Math.PI / 2;
-    chandelierGroup.add(chanOuter);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const bulb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.11, 8, 8),
-        new THREE.MeshBasicMaterial({ color: 0xffe4a3 })
-      );
-      bulb.position.set(Math.cos(a) * 2.8, -0.08, Math.sin(a) * 2.8);
-      chandelierGroup.add(bulb);
-    }
-    scene.add(chandelierGroup);
+    const chipMats = [
+      new THREE.MeshStandardMaterial({ map: chipTexGold, roughness: 0.3, metalness: 0.35 }),
+      new THREE.MeshStandardMaterial({ map: chipTexEmerald, roughness: 0.32, metalness: 0.25 }),
+      new THREE.MeshStandardMaterial({ map: chipTexOxblood, roughness: 0.32, metalness: 0.25 }),
+      new THREE.MeshStandardMaterial({ map: chipTexObsidian, roughness: 0.34, metalness: 0.3 }),
+    ];
+    const chipGeo = new THREE.CylinderGeometry(0.056, 0.056, 0.017, 20);
 
-    // Luxury VIP cantina room rotunda backdrop (curved paneled wall + glowing arched alcoves!)
-    const rotundaMat = new THREE.MeshStandardMaterial({
-      color: 0x1a0f0a,
-      roughness: 0.85,
-      metalness: 0.08,
-      side: THREE.BackSide,
-    });
-    const rotunda = new THREE.Mesh(new THREE.CylinderGeometry(11.5, 11.5, 9.5, 16, 1, true), rotundaMat);
-    rotunda.position.y = 2.0;
-    scene.add(rotunda);
-
-    const wainscot = new THREE.Mesh(
-      new THREE.CylinderGeometry(11.35, 11.35, 2.2, 16, 1, true),
-      new THREE.MeshStandardMaterial({ color: 0x2a140d, roughness: 0.65, side: THREE.BackSide })
-    );
-    wainscot.position.y = -1.4;
-    scene.add(wainscot);
-
-    const wallTrim = new THREE.Mesh(new THREE.TorusGeometry(11.2, 0.08, 6, 32), darkBrassMat);
-    wallTrim.rotation.x = Math.PI / 2;
-    wallTrim.position.y = -0.3;
-    scene.add(wallTrim);
-
-    const pillarGeo = new THREE.CylinderGeometry(0.42, 0.5, 9.2, 8);
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x2c1810, roughness: 0.68, metalness: 0.14 });
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      const px = Math.cos(a) * 10.6;
-      const pz = Math.sin(a) * 10.6;
-      if (pz > 5.0) continue; // Keep behind camera open
-      const p = new THREE.Mesh(pillarGeo, pillarMat);
-      p.position.set(px, 2.0, pz);
-      scene.add(p);
-
-      // Brushed brass pillar collar
-      const pRing = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.05, 6, 12), brassMat);
-      pRing.rotation.x = Math.PI / 2;
-      pRing.position.set(px, 0.6, pz);
-      scene.add(pRing);
-
-      // Warm backlit amber/emerald cantina alcove light bar
-      const sconce = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 1.85, 0.12),
-        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xf59e0b : 0x10b981 })
-      );
-      sconce.position.set(px * 0.94, 2.15, pz * 0.94);
-      sconce.lookAt(0, 2.15, 0);
-      scene.add(sconce);
-    }
-
-    // Distant illuminated cantina bar counter glow directly behind dealer
-    const vipArch = new THREE.Mesh(
-      new THREE.TorusGeometry(3.6, 0.12, 8, 24, Math.PI),
-      brassMat
-    );
-    vipArch.position.set(0, 0.0, -9.8);
-    scene.add(vipArch);
-    const vipHalo = new THREE.Mesh(
-      new THREE.CircleGeometry(3.48, 24, 0, Math.PI),
-      new THREE.MeshBasicMaterial({ color: 0x0f3b2e, transparent: true, opacity: 0.48 })
-    );
-    vipHalo.position.set(0, 0.0, -9.9);
-    scene.add(vipHalo);
-
-    // Floating dust motes (zero-GC preallocated Points)
-    const moteCount = 48;
-    const motePos = new Float32Array(moteCount * 3);
-    for (let i = 0; i < moteCount; i++) {
-      motePos[i * 3] = (Math.random() - 0.5) * 9;
-      motePos[i * 3 + 1] = 0.5 + Math.random() * 4.5;
-      motePos[i * 3 + 2] = (Math.random() - 0.5) * 7;
-    }
-    const moteGeo = new THREE.BufferGeometry();
-    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-    const moteMat = new THREE.PointsMaterial({
-      color: 0xfde68a,
-      size: 0.055,
-      transparent: true,
-      opacity: 0.45,
-      depthWrite: false,
-    });
-    const motes = new THREE.Points(moteGeo, moteMat);
-    scene.add(motes);
-
-    // 8. House Dealer / Croupier behind the far edge
-    let activeDealerKind = propsRef.current.table.dealerKind;
-    let dealerGroup = buildDealerBust(activeDealerKind, propsRef.current.table.dealerAccent);
-    dealerGroup.position.set(0, -0.55, -3.95);
-    scene.add(dealerGroup);
-
-    // 9. Multi-Player Seat Stations (chairs, avatars, glowing arcs, nameplates, chip stacks)
-    const chipGeo = new THREE.CylinderGeometry(0.14, 0.14, 0.042, 16);
-    const chipGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.72 });
-    const chipTealMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.35, metalness: 0.45 });
-    const chipCrimsonMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.4, metalness: 0.35 });
-    const chipBlueMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.45 });
-
-    const centerChipGroup = new THREE.Group();
-    tableGroup.add(centerChipGroup);
-    const centerChips: THREE.Mesh[] = [];
-    for (let i = 0; i < 24; i++) {
-      const m = new THREE.Mesh(chipGeo, i % 3 === 0 ? chipGoldMat : i % 3 === 1 ? chipTealMat : chipCrimsonMat);
+    // Center Pot Pyramid Chips
+    const potChipGroup = new THREE.Group();
+    potChipGroup.position.set(0, 0.834, 0);
+    tableGroup.add(potChipGroup);
+    const potChipMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 18; i++) {
+      const m = new THREE.Mesh(chipGeo, chipMats[i % chipMats.length]);
+      const col = Math.floor(i / 6);
+      const row = i % 6;
+      const ang = (col / 3) * Math.PI * 2 + 0.4;
+      const dist = 0.075 + (col === 1 ? 0.01 : 0);
+      m.position.set(Math.cos(ang) * dist, 0.0085 + row * 0.018, Math.sin(ang) * dist);
+      m.rotation.y = i * 0.7;
       m.visible = false;
-      centerChipGroup.add(m);
-      centerChips.push(m);
+      potChipGroup.add(m);
+      potChipMeshes.push(m);
     }
 
-    interface SeatVisual {
-      chair: THREE.Group;
-      avatar: THREE.Group;
-      bodyMat: THREE.MeshStandardMaterial;
-      headMat: THREE.MeshStandardMaterial;
-      trimMat: THREE.MeshStandardMaterial;
-      arcMesh: THREE.Mesh;
-      arcMat: THREE.MeshBasicMaterial;
-      plateSprite: THREE.Sprite;
-      plateMat: THREE.SpriteMaterial;
-      plateKey: string;
-      chipMeshes: THREE.Mesh[];
-    }
-    const seatVisuals: SeatVisual[] = REL_SLOTS.map((slot, relIdx) => {
-      const chair = buildSeatChair(brassMat);
-      chair.position.copy(slot.seatPos);
-      chair.position.y = -0.35;
-      chair.rotation.y = slot.yawToCenter;
-      chair.visible = relIdx !== 0; // Don't block camera with local player chair
-      tableGroup.add(chair);
-
-      const avatar = new THREE.Group();
-      avatar.position.copy(slot.seatPos);
-      avatar.position.y = -0.25;
-      avatar.rotation.y = slot.yawToCenter;
-      avatar.visible = false;
-
-      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.15 });
-      const headMat = new THREE.MeshStandardMaterial({ color: 0xcba07e, roughness: 0.62, metalness: 0.05 });
-      const trimMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.3, metalness: 0.78 });
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 0.92, 10), bodyMat);
-      torso.position.y = 0.46;
-      avatar.add(torso);
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.06, 6, 12), trimMat);
-      collar.rotation.x = Math.PI / 2;
-      collar.position.y = 0.9;
-      avatar.add(collar);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), headMat);
-      head.position.y = 1.18;
-      avatar.add(head);
-      const visor = new THREE.Mesh(
-        new THREE.BoxGeometry(0.32, 0.085, 0.16),
-        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.18, metalness: 0.85 })
-      );
-      visor.position.set(0, 1.2, 0.17);
-      avatar.add(visor);
-      for (const side of [-1, 1]) {
-        const sh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), trimMat);
-        sh.scale.set(1.1, 0.65, 0.9);
-        sh.position.set(side * 0.36, 0.84, 0);
-        avatar.add(sh);
+    const seatVisuals: SeatVisual[] = [];
+    for (let i = 0; i < 4; i++) {
+      const cfg = SEAT_LAYOUT[i];
+      // Do not obstruct camera eye inside Seat 0 with a tall chair back in front
+      if (i !== 0) {
+        const chair = buildSeatChair(leatherMat, walnutMat, brassMat);
+        chair.position.set(cfg.x, 0, cfg.z);
+        chair.rotation.y = cfg.angle;
+        scene.add(chair);
       }
-      tableGroup.add(avatar);
 
-      // Glowing turn arc inlaid on felt
-      const arcMat = new THREE.MeshBasicMaterial({
-        color: 0x34d399,
+      // Nameplate plaque on the felt edge
+      const npMat = new THREE.MeshBasicMaterial({
+        map: makeNameplateTexture('OPEN SEAT', '', '#6a5d48', false, false, maxAniso),
+      });
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.145), npMat);
+      const nx = Math.sin(cfg.angle) * 1.29;
+      const nz = Math.cos(cfg.angle) * 1.29;
+      plate.position.set(nx, 0.834, nz);
+      plate.rotation.x = -Math.PI / 2;
+      plate.rotation.z = cfg.angle;
+      // Don't place giant plate under player's chin in seat 0
+      plate.visible = i !== 0;
+      tableGroup.add(plate);
+
+      // Subtle turn halo ring on the felt
+      const turnRingMat = new THREE.MeshBasicMaterial({
+        color: 0xe8c87e,
         transparent: true,
-        opacity: 0.2,
+        opacity: 0,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const arcGeo = new THREE.RingGeometry(2.58, 2.74, 18, 1, slot.arcAngle - 0.56, 1.12);
-      const arcMesh = new THREE.Mesh(arcGeo, arcMat);
-      arcMesh.rotation.x = -Math.PI / 2;
-      arcMesh.position.y = 0.02;
-      tableGroup.add(arcMesh);
+      const turnRing = new THREE.Mesh(new THREE.RingGeometry(0.24, 0.275, 28), turnRingMat);
+      turnRing.rotation.x = -Math.PI / 2;
+      turnRing.position.set(cfg.chipX, 0.829, cfg.chipZ);
+      tableGroup.add(turnRing);
 
-      const plateMat = new THREE.SpriteMaterial({ transparent: true, depthTest: false });
-      const plateSprite = new THREE.Sprite(plateMat);
-      plateSprite.position.copy(slot.namePos);
-      plateSprite.scale.set(1.42, 0.46, 1);
-      plateSprite.visible = false;
-      tableGroup.add(plateSprite);
-
+      // Personal bet chip stack
+      const chipGroup = new THREE.Group();
+      chipGroup.position.set(cfg.chipX, 0.83, cfg.chipZ);
+      tableGroup.add(chipGroup);
       const chipMeshes: THREE.Mesh[] = [];
       for (let c = 0; c < 10; c++) {
-        const cm = new THREE.Mesh(chipGeo, relIdx === 0 ? chipGoldMat : c % 2 === 0 ? chipBlueMat : chipGoldMat);
+        const cm = new THREE.Mesh(chipGeo, chipMats[(i + c) % chipMats.length]);
+        cm.position.set((c % 2 === 0 ? -1 : 1) * 0.012, 0.0085 + c * 0.018, 0);
+        cm.rotation.y = c * 0.45;
         cm.visible = false;
-        tableGroup.add(cm);
+        chipGroup.add(cm);
         chipMeshes.push(cm);
       }
 
-      return {
-        chair,
-        avatar,
-        bodyMat,
-        headMat,
-        trimMat,
-        arcMesh,
-        arcMat,
-        plateSprite,
-        plateMat,
-        plateKey: '',
-        chipMeshes,
-      };
-    });
-
-    // 10. Pre-allocated Card Slot Pool (4 seats x 5 cards = 20 cards)
-    const cardGeo = new THREE.BoxGeometry(0.68, 0.022, 1.02);
-    const rimGeo = new THREE.PlaneGeometry(0.75, 1.09);
-    const cardSlots: CardSlotMesh[][] = [];
-    const clickableCardMeshes: THREE.Object3D[] = [];
-
-    for (let r = 0; r < 4; r++) {
-      const seatCards: CardSlotMesh[] = [];
-      for (let i = 0; i < 5; i++) {
-        const group = new THREE.Group();
-        group.visible = false;
-        group.position.copy(shoeGroup.position);
-
-        const faceMat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: cardBackTex,
-          roughness: 0.36,
-          metalness: 0.14,
-        });
-        const cardMesh = new THREE.Mesh(cardGeo, [edgeMat, edgeMat, faceMat, backMat, edgeMat, edgeMat]);
-        cardMesh.castShadow = !isSoftwareGl;
-        cardMesh.userData = { relSlot: r, cardIndex: i };
-        group.add(cardMesh);
-
-        const highlightRim = new THREE.Mesh(
-          rimGeo,
-          new THREE.MeshBasicMaterial({
-            color: 0xfbbf24,
-            transparent: true,
-            opacity: 0,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-          })
-        );
-        highlightRim.rotation.x = -Math.PI / 2;
-        highlightRim.position.y = -0.015;
-        group.add(highlightRim);
-
-        tableGroup.add(group);
-        if (r === 0) clickableCardMeshes.push(cardMesh);
-
-        seatCards.push({
-          group,
-          cardMesh,
-          faceMat,
-          highlightRim,
-          cardKey: '',
-          targetPos: shoeGroup.position.clone(),
-          targetRot: new THREE.Euler(0, 0, Math.PI),
-          targetScale: 1,
-          visible: false,
-          cardIndex: i,
-          relSlot: r,
-        });
+      // Rival seated bust (West & East occupied non-dealer seats)
+      let rivalBust: { root: THREE.Group; head: THREE.Group } | null = null;
+      if (i === 1 || i === 3) {
+        rivalBust = buildCharacterBust(cfg.bustKind, cfg.bustColor, brassMat);
+        rivalBust.root.position.set(cfg.x * 0.94, 0.04, cfg.z);
+        rivalBust.root.rotation.y = cfg.angle + Math.PI;
+        rivalBust.root.visible = false;
+        scene.add(rivalBust.root);
       }
-      cardSlots.push(seatCards);
+
+      seatVisuals.push({
+        seatIndex: i,
+        nameplateMat: npMat,
+        turnRingMat,
+        chipGroup,
+        chipMeshes,
+        rivalBust,
+        lastKey: '',
+      });
     }
 
-    // 11. Tumbling Golden Chance Cubes (sleek tabletop scale!)
-    const dieGeo = new THREE.BoxGeometry(0.23, 0.23, 0.23);
-    const dieMats = [3, 4, 1, 6, 2, 5].map(
-      (n) =>
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: makeDieFaceTexture(n, maxAniso),
-          roughness: 0.25,
-          metalness: 0.72,
-        })
-    );
-    const die1 = new THREE.Mesh(dieGeo, dieMats);
-    die1.position.set(-1.18, 0.14, 0.62);
-    die1.castShadow = !isSoftwareGl;
-    tableGroup.add(die1);
-    const die2 = new THREE.Mesh(dieGeo, dieMats);
-    die2.position.set(-0.84, 0.14, 0.74);
-    die2.castShadow = !isSoftwareGl;
-    tableGroup.add(die2);
+    // ------------------------------------------------------------------
+    // Tumbling Brass-Inlaid Chance Cubes
+    // ------------------------------------------------------------------
+    const dieGeo = new THREE.BoxGeometry(0.088, 0.088, 0.088);
+    const dieA = new THREE.Mesh(dieGeo, dieMats);
+    const dieB = new THREE.Mesh(dieGeo, dieMats);
+    dieA.position.set(-0.11, 0.868, -0.32);
+    dieB.position.set(0.11, 0.868, -0.28);
+    dieA.castShadow = !isSoftwareGl;
+    dieB.castShadow = !isSoftwareGl;
+    tableGroup.add(dieA);
+    tableGroup.add(dieB);
 
-    let lastRollSeq = propsRef.current.table.cubesRollSeq;
-    let rollTimer = 0;
-    let lastShiftFlash = propsRef.current.shiftFlashSeq;
-    let shiftAnim = 0;
+    let dieRollTimer = 0;
+    let dieTargetA = dieRotationForValue(table.cubes[0]);
+    let dieTargetB = dieRotationForValue(table.cubes[1]);
 
-    // 12. Pointer Parallax & Raycast Card Picking
-    const raycaster = new THREE.Raycaster();
-    const pointerNdc = new THREE.Vector2();
-    let pointerParallaxX = 0;
-    let pointerParallaxY = 0;
+    // ------------------------------------------------------------------
+    // Card Slot Pool (4 seats × 5 cards = 20 reusable foil meshes)
+    // ------------------------------------------------------------------
+    const cardGeo = new THREE.BoxGeometry(CARD_W, CARD_H, CARD_T);
+    const cardEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0xc9a35a,
+      roughness: 0.28,
+      metalness: 0.86,
+    });
+    const cardBackMat = new THREE.MeshStandardMaterial({
+      map: cardBackTex,
+      roughness: 0.4,
+      metalness: 0.2,
+    });
+    const cardSlots: CardSlot[] = [];
+    const pickableCards: THREE.Mesh[] = [];
+    const rimGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(CARD_W + 0.012, CARD_H + 0.012, CARD_T + 0.008));
+
+    for (let s = 0; s < 4; s++) {
+      for (let h = 0; h < 5; h++) {
+        const faceMat = new THREE.MeshStandardMaterial({
+          map: cardBackTex,
+          roughness: 0.32,
+          metalness: 0.16,
+        });
+        const mats = [
+          cardEdgeMat,
+          cardEdgeMat,
+          cardEdgeMat,
+          cardEdgeMat,
+          faceMat, // +Z face
+          cardBackMat, // -Z back
+        ];
+        const mesh = new THREE.Mesh(cardGeo, mats);
+        mesh.visible = false;
+        mesh.userData = { seatIndex: s, handIndex: h };
+        mesh.castShadow = !isSoftwareGl;
+
+        const rimMat = new THREE.LineBasicMaterial({
+          color: 0xf2d99a,
+          transparent: true,
+          opacity: 0,
+        }) as unknown as THREE.MeshBasicMaterial;
+        const rim = new THREE.LineSegments(rimGeo, rimMat as unknown as THREE.LineBasicMaterial);
+        mesh.add(rim);
+
+        scene.add(mesh);
+        cardSlots.push({
+          mesh,
+          faceMat,
+          rimMat,
+          cardId: null,
+          dealProgress: 1,
+          seatIndex: s,
+          handIndex: h,
+          targetPos: new THREE.Vector3(),
+          targetQuat: new THREE.Quaternion(),
+        });
+        pickableCards.push(mesh);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Zero-GC Dust Motes & Burst Spark Particle Pools
+    // ------------------------------------------------------------------
+    const dustCount = 64;
+    const dustPos = new Float32Array(dustCount * 3);
+    const dustRand = makeRand(7727);
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = (dustRand() - 0.5) * 6.5;
+      dustPos[i * 3 + 1] = 0.9 + dustRand() * 2.8;
+      dustPos[i * 3 + 2] = (dustRand() - 0.5) * 6.5;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xe8c87e,
+      size: 0.025,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const dustPoints = new THREE.Points(dustGeo, dustMat);
+    scene.add(dustPoints);
+
+    const sparkCount = 90;
+    const sparkPos = new Float32Array(sparkCount * 3);
+    const sparkVel = new Float32Array(sparkCount * 3);
+    const sparkLife = new Float32Array(sparkCount);
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    const sparkMat = new THREE.PointsMaterial({
+      color: 0xf2d99a,
+      size: 0.048,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+    scene.add(sparkPoints);
+
+    const triggerSparkBurst = (colorHex: number, power = 1) => {
+      sparkMat.color.setHex(colorHex);
+      for (let i = 0; i < sparkCount; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (0.45 + Math.random() * 1.15) * power;
+        sparkPos[i * 3] = (Math.random() - 0.5) * 0.28;
+        sparkPos[i * 3 + 1] = 0.88;
+        sparkPos[i * 3 + 2] = (Math.random() - 0.5) * 0.28;
+        sparkVel[i * 3] = Math.cos(ang) * spd;
+        sparkVel[i * 3 + 1] = (1.1 + Math.random() * 1.9) * power;
+        sparkVel[i * 3 + 2] = Math.sin(ang) * spd;
+        sparkLife[i] = 0.9 + Math.random() * 0.7;
+      }
+      sparkGeo.attributes.position.needsUpdate = true;
+    };
+
+    // ------------------------------------------------------------------
+    // First-Person Head-Look Parallax, Drag-to-Look & Raycast Picking
+    // ------------------------------------------------------------------
+    const pointer = new THREE.Vector2(99, 99);
+    const lookTarget = new THREE.Vector2(0, 0); // subtle mouse parallax
+    const dragOffset = new THREE.Vector2(0, 0); // extra free-look yaw/pitch
+    let isDragging = false;
+    let dragMoved = false;
+    let lastPX = 0;
+    let lastPY = 0;
     let hoveredCardIdx: number | null = null;
+    const raycaster = new THREE.Raycaster();
 
-    const updatePointer = (ev: PointerEvent) => {
+    const onPointerMove = (e: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-      pointerNdc.set(nx, ny);
-      pointerParallaxX = nx * 0.55;
-      pointerParallaxY = ny * 0.26;
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      pointer.set(nx, ny);
+      lookTarget.set(THREE.MathUtils.clamp(nx, -1, 1), THREE.MathUtils.clamp(ny, -1, 1));
 
-      if (propsRef.current.swapMode) {
-        raycaster.setFromCamera(pointerNdc, camera);
-        const hits = raycaster.intersectObjects(clickableCardMeshes, false);
-        if (hits.length > 0) {
-          const hit = hits[0].object;
-          const idx = hit.userData.cardIndex as number;
-          hoveredCardIdx = Number.isInteger(idx) ? idx : null;
-          renderer.domElement.style.cursor = 'pointer';
-          return;
+      if (isDragging) {
+        const dx = e.clientX - lastPX;
+        const dy = e.clientY - lastPY;
+        if (Math.abs(dx) + Math.abs(dy) > 3) dragMoved = true;
+        dragOffset.x = THREE.MathUtils.clamp(dragOffset.x - dx * 0.0032, -0.58, 0.58);
+        dragOffset.y = THREE.MathUtils.clamp(dragOffset.y - dy * 0.0024, -0.34, 0.28);
+        lastPX = e.clientX;
+        lastPY = e.clientY;
+      }
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      isDragging = true;
+      dragMoved = false;
+      lastPX = e.clientX;
+      lastPY = e.clientY;
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const wasDrag = dragMoved;
+      isDragging = false;
+      dragMoved = false;
+      if (wasDrag || !swapModeRef.current) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+      const hits = raycaster.intersectObjects(pickableCards, false);
+      for (const hit of hits) {
+        const ud = hit.object.userData as { seatIndex: number; handIndex: number };
+        if (ud.seatIndex === 0) {
+          onSelectRef.current(ud.handIndex);
+          break;
         }
       }
-      hoveredCardIdx = null;
-      renderer.domElement.style.cursor = 'default';
     };
 
-    const handlePointerDown = (ev: PointerEvent) => {
-      if (!propsRef.current.swapMode) return;
-      updatePointer(ev);
-      if (hoveredCardIdx !== null) {
-        propsRef.current.onSelectCard(hoveredCardIdx);
-      }
+    const onPointerLeave = () => {
+      isDragging = false;
+      lookTarget.set(0, 0);
+      pointer.set(99, 99);
     };
 
-    renderer.domElement.addEventListener('pointermove', updatePointer);
-    renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
 
-    // 13. ResizeObserver
-    const resize = () => {
-      if (!container) return;
-      const w = Math.max(container.clientWidth || 640, 200);
-      const h = Math.max(container.clientHeight || 420, 180);
+    // ResizeObserver for crisp native resolution
+    const handleResize = () => {
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
-      // Slightly pull back on narrow portrait viewports so all 4 seats stay framed!
-      const isPortrait = w / h < 0.95;
-      camera.fov = isPortrait ? 56 : 42;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
     };
-    const ro = new ResizeObserver(resize);
+    handleResize();
+    const ro = new ResizeObserver(handleResize);
     ro.observe(container);
-    resize();
 
-    // 14. Reusable scratch math objects (zero allocations in RAF)
-    const _vLook = new THREE.Vector3(0, 0.16, -0.25);
-    const _vCamTarget = new THREE.Vector3();
-    const _vDie1Home = new THREE.Vector3(-1.18, 0.13, 0.62);
-    const _vDie2Home = new THREE.Vector3(-0.84, 0.13, 0.74);
-    const _qTmp = new THREE.Quaternion();
-    const _eulerTmp = new THREE.Euler();
-
-    let disposed = false;
+    // ------------------------------------------------------------------
+    // Zero-Allocation Animation Loop
+    // ------------------------------------------------------------------
     let rafId = 0;
-    let timerId: number | null = null;
-    let lastMs = performance.now();
+    let lastTime = performance.now();
     let elapsed = 0;
+    let lastShiftHandled = shiftSeqRef.current;
+    let lastVictoryHandled = victorySeqRef.current;
+    let shockwaveTimer = 0;
 
-    const afterDraw = (cb: () => void) => {
-      if (!isSoftwareGl) {
-        rafId = window.requestAnimationFrame(cb);
-        return;
-      }
-      const gl2 = renderer.getContext() as WebGL2RenderingContext;
-      if (typeof gl2.fenceSync === 'function') {
-        const sync = gl2.fenceSync(gl2.SYNC_GPU_COMMANDS_COMPLETE, 0);
-        gl2.flush();
-        const poll = () => {
-          if (disposed) {
-            if (sync) gl2.deleteSync(sync);
-            return;
-          }
-          const st = sync ? gl2.clientWaitSync(sync, 0, 0) : gl2.ALREADY_SIGNALED;
-          if (st === gl2.TIMEOUT_EXPIRED) {
-            timerId = window.setTimeout(poll, 16);
-          } else {
-            if (sync) gl2.deleteSync(sync);
-            timerId = window.setTimeout(cb, 65);
-          }
-        };
-        timerId = window.setTimeout(poll, 8);
-      } else {
-        timerId = window.setTimeout(cb, 65);
-      }
-    };
+    const camTargetPos = new THREE.Vector3();
+    const camTargetLook = new THREE.Vector3();
+    const currentLook = new THREE.Vector3(0, 0.88, -0.35);
+    const tmpForward = new THREE.Vector3();
+    const tmpRight = new THREE.Vector3();
+    const tmpUp = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const tmpArcPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    const smoothLook = new THREE.Vector2(0, 0);
 
-    const tick = () => {
-      if (disposed) return;
-      const now = performance.now();
-      const dt = Math.min(Math.max((now - lastMs) / 1000, 0.001), 0.05);
-      lastMs = now;
+    const animate = (now: number) => {
+      rafId = requestAnimationFrame(animate);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
       elapsed += dt;
 
-      const cur = propsRef.current;
-      const { table, selfPlayerId, swapMode, selectedCardIdx, shiftFlashSeq } = cur;
+      const curTable = tableRef.current;
+      const curSelfId = selfIdRef.current;
+      const mode = cameraModeRef.current;
+      const swapping = swapModeRef.current;
 
-      // Rebuild dealer bust only if table switched
-      if (table.dealerKind !== activeDealerKind) {
-        scene.remove(dealerGroup);
-        activeDealerKind = table.dealerKind;
-        dealerGroup = buildDealerBust(activeDealerKind, table.dealerAccent);
-        dealerGroup.position.set(0, -0.55, -3.95);
-        scene.add(dealerGroup);
+      // Sync dealer bust if table switched
+      rebuildDealer(curTable.dealerKind);
+
+      // Update FX triggers
+      if (curTable.cubesRollSeq !== lastRollSeqRef.current) {
+        lastRollSeqRef.current = curTable.cubesRollSeq;
+        dieRollTimer = 0.85;
+        dieTargetA = dieRotationForValue(curTable.cubes[0]);
+        dieTargetB = dieRotationForValue(curTable.cubes[1]);
+      }
+      if (shiftSeqRef.current !== lastShiftHandled) {
+        lastShiftHandled = shiftSeqRef.current;
+        shockwaveTimer = 1.0;
+        triggerSparkBurst(0xe8c87e, 1.0);
+      }
+      if (victorySeqRef.current !== lastVictoryHandled) {
+        lastVictoryHandled = victorySeqRef.current;
+        triggerSparkBurst(0x52cca5, 1.25);
       }
 
-      // Compute viewer rotation offset so local player is always RelSlot 0
-      const selfSeatIdx = selfPlayerId
-        ? Math.max(
-            0,
-            table.seats.findIndex((s) => s.playerId === selfPlayerId)
-          )
-        : 0;
-      const seatByRel: (SabaccSeatDTO | undefined)[] = [
-        table.seats[selfSeatIdx % 4],
-        table.seats[(selfSeatIdx + 1) % 4],
-        table.seats[(selfSeatIdx + 2) % 4],
-        table.seats[(selfSeatIdx + 3) % 4],
-      ];
-
-      // Trigger Chance Cube roll animation on new seq
-      if (table.cubesRollSeq !== lastRollSeq) {
-        lastRollSeq = table.cubesRollSeq;
-        rollTimer = 1.05;
+      // Smoothly recenter free-look drag softly when not dragging
+      if (!isDragging) {
+        dragOffset.lerp(new THREE.Vector2(0, 0), Math.min(1, dt * 1.4));
       }
+      smoothLook.lerp(lookTarget, Math.min(1, dt * 4.5));
 
-      // Trigger Sabacc Shift flash ring
-      if (shiftFlashSeq !== lastShiftFlash) {
-        lastShiftFlash = shiftFlashSeq;
-        shiftAnim = 1.0;
-      }
-
-      // Dealer subtle breathing & head turn toward active player
-      const dealerHead = dealerGroup.getObjectByName('headPivot');
-      if (dealerHead) {
-        let targetHeadYaw = 0;
-        if (table.turnSeatIndex !== null) {
-          const relTurn = (table.turnSeatIndex - selfSeatIdx + 4) % 4;
-          targetHeadYaw = relTurn === 1 ? -0.45 : relTurn === 3 ? 0.45 : 0;
-        } else {
-          targetHeadYaw = Math.sin(elapsed * 0.45) * 0.16;
-        }
-        dealerHead.rotation.y += (targetHeadYaw - dealerHead.rotation.y) * (1 - Math.exp(-5 * dt));
-      }
-
-      // Update holo rings & shift shockwave
-      holoRing.rotation.z = elapsed * 0.55;
-      holoRingMat.opacity = 0.45 + Math.sin(elapsed * 2.5) * 0.12;
-      holoCoreMat.opacity = table.phase === 'RESULT' ? 0.34 : 0.18 + Math.sin(elapsed * 2.1) * 0.06;
-
-      if (shiftAnim > 0) {
-        shiftAnim = Math.max(0, shiftAnim - dt * 0.9);
-        const s = 1 + (1 - shiftAnim) * 2.4;
-        shiftRing.scale.set(s, s, 1);
-        shiftRing.position.y = 0.14 + (1 - shiftAnim) * 1.1;
-        shiftRingMat.opacity = shiftAnim * 0.85;
-        shiftRingMat.color.setHex(0xfbbf24);
-        potGlowLight.color.setHex(0xfbbf24);
-        potGlowLight.intensity = 10 + shiftAnim * 24;
+      // Compute camera target pose by mode
+      if (mode === 'overhead') {
+        camTargetPos.set(smoothLook.x * 0.25, 3.22, 1.42 - smoothLook.y * 0.16);
+        camTargetLook.set(0, 0.82, 0.02);
+      } else if (mode === 'cinematic') {
+        const orbit = Math.sin(elapsed * 0.22) * 0.85;
+        const showdownPull = curTable.phase === 'RESULT' ? -0.45 : 0;
+        camTargetPos.set(orbit, 1.62 + Math.sin(elapsed * 0.45) * 0.05, 2.38 + showdownPull);
+        camTargetLook.set(0, 0.94, -0.22);
       } else {
-        shiftRingMat.opacity = 0;
-        potGlowLight.color.setHex(table.phase === 'RESULT' ? 0x34d399 : 0x10b981);
-        potGlowLight.intensity = 9 + Math.sin(elapsed * 2.0) * 1.5;
+        // DEFAULT: TRUE FIRST-PERSON SEATED AT SOUTH SEAT
+        const swayX = Math.sin(elapsed * 0.65) * 0.012;
+        const swayY = Math.sin(elapsed * 1.15) * 0.008;
+        const dipForSwap = swapping ? -0.07 : 0;
+        const leanForSwap = swapping ? -0.14 : 0;
+        const yaw = smoothLook.x * 0.22 + dragOffset.x;
+        const pitch = smoothLook.y * 0.16 + dragOffset.y + (swapping ? -0.16 : 0);
+
+        camTargetPos.set(swayX + smoothLook.x * 0.06, 1.44 + swayY + dipForSwap, 1.88 + leanForSwap);
+        const lookDist = 2.6;
+        camTargetLook.set(
+          camTargetPos.x - Math.sin(yaw) * lookDist,
+          camTargetPos.y - 0.56 + Math.sin(pitch) * 1.45,
+          camTargetPos.z - Math.cos(yaw) * lookDist
+        );
       }
 
-      // Update drifting dust motes
-      const mAttr = moteGeo.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < moteCount; i++) {
-        let my = mAttr.getY(i) + dt * 0.08;
-        if (my > 5.0) my = 0.5;
-        mAttr.setY(i, my);
+      const camLerp = Math.min(1, dt * 5.2);
+      camera.position.lerp(camTargetPos, camLerp);
+      currentLook.lerp(camTargetLook, camLerp);
+      camera.lookAt(currentLook);
+
+      // Update camera-basis vectors for first-person held card fan
+      camera.getWorldDirection(tmpForward).normalize();
+      tmpRight.crossVectors(tmpForward, worldUp).normalize();
+      tmpUp.crossVectors(tmpRight, tmpForward).normalize();
+
+      // Rotate stasis gimbal rings & chandelier gentle drift
+      gimbalOuter.rotation.z = elapsed * 0.35;
+      gimbalInner.rotation.z = -elapsed * 0.58;
+      chandelier.rotation.y = Math.sin(elapsed * 0.16) * 0.04;
+      vaultCoreMat.emissiveIntensity =
+        0.55 + Math.sin(elapsed * 2.2) * 0.12 + (shockwaveTimer > 0 ? shockwaveTimer * 1.1 : 0);
+      vaultLight.intensity = 1.7 + Math.sin(elapsed * 2.2) * 0.25 + shockwaveTimer * 3.0;
+
+      // Animate dealer idle breathing & gaze toward active seat
+      if (dealerBustObj) {
+        dealerBustObj.root.position.y = Math.sin(elapsed * 1.6) * 0.012;
+        const turnSeat = curTable.turnSeatIndex ?? 0;
+        const turnCfg = SEAT_LAYOUT[turnSeat] || SEAT_LAYOUT[0];
+        const targetYaw = Math.atan2(turnCfg.x, turnCfg.z + 2.55) * 0.35;
+        dealerBustObj.head.rotation.y = THREE.MathUtils.lerp(
+          dealerBustObj.head.rotation.y,
+          targetYaw + Math.sin(elapsed * 0.7) * 0.04,
+          Math.min(1, dt * 3.2)
+        );
       }
-      mAttr.needsUpdate = true;
 
-      // Update seats, arcs, avatars, nameplates, chip stacks & cards
-      let activeTurnLightPos: THREE.Vector3 | null = null;
-      const damp = 1 - Math.exp(-9.5 * dt);
+      // Animate Chance Cubes tumbling across the baize
+      if (dieRollTimer > 0) {
+        dieRollTimer = Math.max(0, dieRollTimer - dt);
+        const t = dieRollTimer / 0.85;
+        const bounce = Math.abs(Math.sin(t * Math.PI * 3.5)) * 0.22 * t;
+        dieA.position.set(-0.11 - t * 0.06, 0.868 + bounce, -0.32 - t * 0.24);
+        dieB.position.set(0.11 + t * 0.06, 0.868 + bounce * 0.9, -0.28 - t * 0.22);
+        dieA.rotation.x += dt * 15 * t;
+        dieA.rotation.y += dt * 11 * t;
+        dieB.rotation.x -= dt * 13 * t;
+        dieB.rotation.z += dt * 12 * t;
+      } else {
+        dieA.position.lerp(new THREE.Vector3(-0.11, 0.868, -0.32), Math.min(1, dt * 7));
+        dieB.position.lerp(new THREE.Vector3(0.11, 0.868, -0.28), Math.min(1, dt * 7));
+        dieA.rotation.x = THREE.MathUtils.lerp(dieA.rotation.x, dieTargetA.x, Math.min(1, dt * 7));
+        dieA.rotation.z = THREE.MathUtils.lerp(dieA.rotation.z, dieTargetA.z, Math.min(1, dt * 7));
+        dieB.rotation.x = THREE.MathUtils.lerp(dieB.rotation.x, dieTargetB.x, Math.min(1, dt * 7));
+        dieB.rotation.z = THREE.MathUtils.lerp(dieB.rotation.z, dieTargetB.z, Math.min(1, dt * 7));
+      }
 
-      // Show remote human avatars (hide slot 0 so camera isn't blocked,
-      // and hide generic avatar when seat.isBot so the sculpted dealerGroup shines!)
-      const rel2Seat = seatByRel[2];
-      const targetDealerZ = rel2Seat && rel2Seat.playerId && !rel2Seat.isBot ? -4.55 : -3.62;
-      dealerGroup.position.z += (targetDealerZ - dealerGroup.position.z) * damp;
-      dealerGroup.position.y = -0.5 + Math.sin(elapsed * 1.4) * 0.025;
+      // Sabacc Shift expanding shockwave ring
+      if (shockwaveTimer > 0) {
+        shockwaveTimer = Math.max(0, shockwaveTimer - dt * 1.1);
+        const prog = 1 - shockwaveTimer;
+        const scale = 1 + prog * 3.6;
+        shockwaveRing.scale.set(scale, scale, 1);
+        shockwaveMat.opacity = shockwaveTimer * 0.82;
+      } else {
+        shockwaveMat.opacity = 0;
+      }
 
-      for (let rel = 0; rel < 4; rel++) {
-        const seat = seatByRel[rel];
-        const vis = seatVisuals[rel];
-        const pose = REL_SLOTS[rel];
+      // Dust motes drift
+      const dAttr = dustGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < dustCount; i++) {
+        let y = dAttr.getY(i) + dt * 0.03;
+        if (y > 3.7) y = 0.9;
+        dAttr.setY(i, y);
+      }
+      dAttr.needsUpdate = true;
+
+      // Burst sparks physics
+      let aliveSparks = 0;
+      const sAttr = sparkGeo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < sparkCount; i++) {
+        if (sparkLife[i] > 0) {
+          sparkLife[i] -= dt;
+          sparkVel[i * 3 + 1] -= 2.6 * dt;
+          const nx = sAttr.getX(i) + sparkVel[i * 3] * dt;
+          const ny = sAttr.getY(i) + sparkVel[i * 3 + 1] * dt;
+          const nz = sAttr.getZ(i) + sparkVel[i * 3 + 2] * dt;
+          sAttr.setXYZ(i, nx, Math.max(0.83, ny), nz);
+          aliveSparks++;
+        } else {
+          sAttr.setY(i, -10);
+        }
+      }
+      if (aliveSparks > 0) {
+        sAttr.needsUpdate = true;
+      }
+
+      // Center pot chip pyramid scaled to total pot
+      const potChipCount = Math.min(potChipMeshes.length, Math.max(0, Math.ceil(curTable.mainPot / 25)));
+      for (let i = 0; i < potChipMeshes.length; i++) {
+        potChipMeshes[i].visible = i < potChipCount;
+      }
+
+      // Rotate viewer seat into Seat 0 (South) so YOU are always sitting in first-person
+      const viewerSeatIdx = Math.max(
+        0,
+        curTable.seats.findIndex((s) => s.playerId === curSelfId)
+      );
+      const getOrderedSeat = (visualIdx: number): SabaccSeatDTO | null => {
+        const realIdx = (viewerSeatIdx + visualIdx) % curTable.seats.length;
+        return curTable.seats[realIdx] ?? null;
+      };
+
+      // Update seat plates, turn rings, chip stacks & rival busts
+      for (let v = 0; v < 4; v++) {
+        const sv = seatVisuals[v];
+        const seat = getOrderedSeat(v);
         const occupied = Boolean(seat && seat.playerId !== null);
 
-        vis.avatar.visible = occupied && rel !== 0 && !seat?.isBot;
-        if (occupied && seat) {
-          vis.bodyMat.color.set(seat.isBot ? '#263332' : '#1e293b');
-          vis.trimMat.color.set(seat.accentColor);
-          vis.avatar.position.y = -0.25 + Math.sin(elapsed * 1.7 + rel * 1.3) * 0.02;
-
-          // Turn arc glow state
-          if (seat.isTurn) {
-            vis.arcMat.color.setHex(0xfbbf24);
-            vis.arcMat.opacity = 0.78 + Math.sin(elapsed * 5.0) * 0.16;
-            activeTurnLightPos = pose.cardCenter;
-          } else if (seat.isWinner && table.phase === 'RESULT') {
-            vis.arcMat.color.setHex(0x34d399);
-            vis.arcMat.opacity = 0.85;
-          } else if (seat.status === 'folded') {
-            vis.arcMat.color.setHex(0x475569);
-            vis.arcMat.opacity = 0.16;
-          } else if (seat.status === 'stood' || seat.isReady) {
-            vis.arcMat.color.setHex(0x34d399);
-            vis.arcMat.opacity = 0.36;
-          } else {
-            vis.arcMat.color.set(seat.accentColor);
-            vis.arcMat.opacity = 0.28;
+        if (sv.rivalBust) {
+          sv.rivalBust.root.visible = occupied;
+          if (occupied) {
+            sv.rivalBust.root.position.y = 0.04 + Math.sin(elapsed * 1.8 + v * 1.5) * 0.01;
+            const headLook = seat?.isTurn ? 0.14 : Math.sin(elapsed * 0.6 + v) * 0.08;
+            sv.rivalBust.head.rotation.y = THREE.MathUtils.lerp(
+              sv.rivalBust.head.rotation.y,
+              headLook,
+              Math.min(1, dt * 3)
+            );
           }
+        }
 
-          // Nameplate sprite for remote seats
-          if (rel !== 0) {
-            const statusText = seat.isWinner && table.phase === 'RESULT'
-              ? seat.isPureSabacc ? 'PURE SABACC!' : `WON +${seat.lastPayout}`
-              : seat.isTurn
-              ? `TURN · ${table.turnTimerSec}s`
-              : seat.status === 'folded'
-              ? 'FOLDED'
-              : seat.status === 'stood'
-              ? `STOOD · ${seat.bet} CR`
-              : seat.status === 'playing'
-              ? `${seat.cardCount} CARDS · ${seat.bet} CR`
-              : seat.isReady
-              ? 'READY'
-              : 'WAITING';
-            const nextKey = `${seat.name}|${statusText}|${seat.accentColor}|${seat.isTurn ? 1 : 0}`;
-            if (nextKey !== vis.plateKey) {
-              vis.plateKey = nextKey;
-              if (vis.plateMat.map) vis.plateMat.map.dispose();
-              vis.plateMat.map = makeNameplateTexture(
-                seat.name,
-                statusText,
-                seat.accentColor,
-                seat.isTurn
-              );
-              vis.plateMat.needsUpdate = true;
-            }
-            vis.plateSprite.visible = true;
-          } else {
-            vis.plateSprite.visible = false;
-          }
+        const sub =
+          !occupied || !seat
+            ? 'Open Seat'
+            : curTable.phase === 'RESULT' && seat.isWinner
+            ? seat.isPureSabacc
+              ? 'PURE SABACC'
+              : `WON +${seat.lastPayout}`
+            : seat.status === 'folded'
+            ? 'FOLDED'
+            : seat.status === 'stood'
+            ? 'STOOD'
+            : seat.isTurn
+            ? 'ACTIVE TURN'
+            : `${seat.cardCount} CARDS`;
+        const key = `${seat?.name ?? 'EMPTY'}|${sub}|${Boolean(seat?.isTurn)}|${Boolean(seat?.isWinner)}`;
+        if (key !== sv.lastKey) {
+          sv.lastKey = key;
+          const oldMap = sv.nameplateMat.map;
+          sv.nameplateMat.map = makeNameplateTexture(
+            occupied && seat ? seat.name : 'OPEN SEAT',
+            sub,
+            seat?.accentColor || '#70634d',
+            Boolean(seat?.isTurn),
+            Boolean(curTable.phase === 'RESULT' && seat?.isWinner),
+            maxAniso
+          );
+          sv.nameplateMat.needsUpdate = true;
+          oldMap?.dispose();
+        }
 
-          // Per-seat bet chip stack
-          const stackCount = seat.bet > 0 ? Math.min(10, Math.max(1, Math.round(seat.bet / 15))) : 0;
-          for (let c = 0; c < vis.chipMeshes.length; c++) {
-            const cm = vis.chipMeshes[c];
-            cm.visible = c < stackCount;
-            if (cm.visible) {
-              cm.position.set(
-                pose.chipPos.x + (c % 2) * 0.02 - 0.01,
-                0.025 + c * 0.044,
-                pose.chipPos.z + (c % 3) * 0.015 - 0.015
-              );
-            }
-          }
+        sv.turnRingMat.opacity =
+          occupied && seat?.isTurn
+            ? 0.48 + Math.sin(elapsed * 5.2) * 0.24
+            : occupied && curTable.phase === 'RESULT' && seat?.isWinner
+            ? 0.62
+            : 0;
 
-          // Update card pool for this seat
-          const cards = seat.hand;
-          const totalCount = seat.cardCount;
-          const revealFaces = cards.length > 0 && (rel === 0 || table.phase === 'RESULT');
+        const seatChips =
+          occupied && seat ? Math.min(sv.chipMeshes.length, Math.max(0, Math.ceil(seat.bet / 25))) : 0;
+        for (let c = 0; c < sv.chipMeshes.length; c++) {
+          sv.chipMeshes[c].visible = c < seatChips;
+        }
+      }
 
-          for (let i = 0; i < 5; i++) {
-            const slotObj = cardSlots[rel][i];
-            if (i >= totalCount) {
-              slotObj.visible = false;
-              slotObj.group.visible = false;
-              slotObj.group.position.copy(shoeGroup.position);
-              continue;
-            }
-            const wasHidden = !slotObj.group.visible;
-            slotObj.visible = true;
-            slotObj.group.visible = true;
-
-            const card = revealFaces ? cards[i] : undefined;
-            const desiredKey = card ? `${card.suit}_${card.value}` : 'BACK';
-            if (slotObj.cardKey !== desiredKey) {
-              slotObj.cardKey = desiredKey;
-              slotObj.faceMat.map = card ? getCardFaceTex(card) : cardBackTex;
-              slotObj.faceMat.needsUpdate = true;
-            }
-
-            // Compute fanned layout around seat's card anchor
-            const spread = rel === 0 ? 0.88 : 0.52;
-            const offset = (i - (totalCount - 1) / 2) * spread;
-            const fanAngle = (i - (totalCount - 1) / 2) * (rel === 0 ? -0.065 : -0.08);
-            const isPlayerHighlight =
-              rel === 0 && (selectedCardIdx === i || (swapMode && hoveredCardIdx === i));
-
-            let tx = pose.cardCenter.x;
-            let ty = pose.cardCenter.y + i * 0.012;
-            let tz = pose.cardCenter.z;
-            let rx = 0;
-            let ry = 0;
-            let rz = 0;
-
-            if (rel === 0) {
-              tx += offset;
-              tz += Math.abs(i - (totalCount - 1) / 2) * 0.05;
-              ty = isPlayerHighlight ? 0.58 : swapMode ? 0.38 : 0.32;
-              rx = isPlayerHighlight ? 0.62 : 0.52;
-              ry = fanAngle * 0.7;
-              rz = fanAngle;
-              slotObj.targetScale = isPlayerHighlight ? 1.24 : 1.16;
-            } else if (rel === 2) {
-              tx -= offset;
-              rx = revealFaces ? -0.18 : 0;
-              ry = Math.PI + fanAngle * 0.5;
-              rz = revealFaces ? 0 : Math.PI;
-              ty = revealFaces ? 0.24 : 0.1 + i * 0.008;
-              slotObj.targetScale = revealFaces ? 0.94 : 0.82;
-            } else {
-              // Left (1) / Right (3) seats
-              tz += rel === 1 ? offset : -offset;
-              rx = 0;
-              ry = rel === 1 ? Math.PI / 2 : -Math.PI / 2;
-              rz = revealFaces ? 0 : Math.PI;
-              ty = revealFaces ? 0.22 : 0.1 + i * 0.008;
-              slotObj.targetScale = revealFaces ? 0.88 : 0.76;
-            }
-
-            slotObj.targetPos.set(tx, ty, tz);
-            slotObj.targetRot.set(rx, ry, rz);
-
-            if (wasHidden && isSoftwareGl) {
-              // On slow software WebGL, snap directly to resting position for crisp readability
-              slotObj.group.position.copy(slotObj.targetPos);
-              _qTmp.setFromEuler(_eulerTmp.copy(slotObj.targetRot));
-              slotObj.group.quaternion.copy(_qTmp);
-              slotObj.group.scale.setScalar(slotObj.targetScale);
-            } else {
-              const cardDamp = 1 - Math.exp(-14 * dt);
-              slotObj.group.position.lerp(slotObj.targetPos, cardDamp);
-              _qTmp.setFromEuler(_eulerTmp.copy(slotObj.targetRot));
-              slotObj.group.quaternion.slerp(_qTmp, cardDamp);
-              const curScale = slotObj.group.scale.x + (slotObj.targetScale - slotObj.group.scale.x) * cardDamp;
-              slotObj.group.scale.setScalar(curScale);
-            }
-
-            const rimMat = slotObj.highlightRim.material as THREE.MeshBasicMaterial;
-            if (isPlayerHighlight) {
-              rimMat.opacity = 0.88;
-              rimMat.color.setHex(0xfbbf24);
-            } else if (rel === 0 && swapMode) {
-              rimMat.opacity = 0.38 + Math.sin(elapsed * 5 + i) * 0.12;
-              rimMat.color.setHex(0x38bdf8);
-            } else {
-              rimMat.opacity = 0;
-            }
-          }
-        } else {
-          // Empty seat
-          vis.arcMat.color.setHex(0x334155);
-          vis.arcMat.opacity = 0.1;
-          vis.plateSprite.visible = false;
-          for (const cm of vis.chipMeshes) cm.visible = false;
-          for (const cardSlot of cardSlots[rel]) {
-            cardSlot.group.visible = false;
-            cardSlot.visible = false;
+      // Raycast hover detection on player's own cards (seat 0)
+      hoveredCardIdx = null;
+      if (pointer.x >= -1 && pointer.x <= 1) {
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(pickableCards, false);
+        for (const hit of hits) {
+          const ud = hit.object.userData as { seatIndex: number; handIndex: number };
+          if (ud.seatIndex === 0 && hit.object.visible) {
+            hoveredCardIdx = ud.handIndex;
+            break;
           }
         }
       }
 
-      // Smooth active-turn spotlight over current seat
-      if (activeTurnLightPos) {
-        turnSpotLight.intensity += (18 - turnSpotLight.intensity) * damp;
-        turnSpotLight.position.x += (activeTurnLightPos.x - turnSpotLight.position.x) * damp;
-        turnSpotLight.position.z += (activeTurnLightPos.z - turnSpotLight.position.z) * damp;
-      } else {
-        turnSpotLight.intensity += (0 - turnSpotLight.intensity) * damp;
-      }
+      // Update all 20 card slots
+      const isShowdown = curTable.phase === 'RESULT';
+      const firstPersonHeld = mode === 'firstPerson' && !isShowdown && curTable.phase === 'PLAYING';
 
-      // Central main pot chip pyramid
-      const potChips = table.mainPot > 0 ? Math.min(24, Math.max(2, Math.round(table.mainPot / 18))) : 0;
-      for (let i = 0; i < centerChips.length; i++) {
-        const cm = centerChips[i];
-        cm.visible = i < potChips;
-        if (cm.visible) {
-          const stack = i % 3;
-          const level = Math.floor(i / 3);
-          const sx = (stack - 1) * 0.32;
-          const sz = stack === 1 ? -0.14 : 0.08;
-          cm.position.set(sx, 0.078 + level * 0.044, sz);
+      for (let v = 0; v < 4; v++) {
+        const seat = getOrderedSeat(v);
+        const layout = SEAT_LAYOUT[v];
+        const count = seat ? Math.min(5, seat.cardCount) : 0;
+
+        for (let h = 0; h < 5; h++) {
+          const slot = cardSlots[v * 5 + h];
+          if (!seat || h >= count || seat.status === 'waiting') {
+            slot.mesh.visible = false;
+            slot.cardId = null;
+            continue;
+          }
+          slot.mesh.visible = true;
+
+          const cardData = seat.hand[h] ?? null;
+          const revealFace = Boolean(cardData && (v === 0 || isShowdown));
+
+          // Detect newly dealt/swapped card to launch parabolic deal arc!
+          const nextId = cardData ? cardData.id : 10000 + v * 10 + h;
+          if (slot.cardId !== nextId) {
+            slot.cardId = nextId;
+            slot.dealProgress = 0;
+            const desiredTex = revealFace && cardData ? getCardFaceTex(cardData) : cardBackTex;
+            if (slot.faceMat.map !== desiredTex) {
+              slot.faceMat.map = desiredTex;
+              slot.faceMat.needsUpdate = true;
+            }
+          } else {
+            const desiredTex = revealFace && cardData ? getCardFaceTex(cardData) : cardBackTex;
+            if (slot.faceMat.map !== desiredTex) {
+              slot.faceMat.map = desiredTex;
+              slot.faceMat.needsUpdate = true;
+            }
+          }
+
+          if (slot.dealProgress < 1) {
+            slot.dealProgress = Math.min(1, slot.dealProgress + dt * 2.5);
+          }
+
+          const spread = (h - (count - 1) / 2);
+          const isHovered = v === 0 && hoveredCardIdx === h;
+          const isSelected = v === 0 && selectedIdxRef.current === h;
+
+          if (v === 0 && firstPersonHeld) {
+            // TRUE FIRST-PERSON HELD CARD FAN — held right in front of your camera gaze!
+            const fanX = spread * (swapping ? 0.235 : 0.205);
+            const fanArchY = -Math.abs(spread) * 0.022;
+            const liftY = isHovered ? 0.068 : isSelected ? 0.088 : swapping ? 0.028 : 0;
+            const forwardDist = swapping ? 0.94 : 1.06;
+            const downOffset = swapping ? -0.22 : -0.3;
+            const breath = Math.sin(elapsed * 1.65 + h * 0.4) * 0.004;
+
+            slot.targetPos
+              .copy(camera.position)
+              .addScaledVector(tmpForward, forwardDist - Math.abs(spread) * 0.015)
+              .addScaledVector(tmpRight, fanX)
+              .addScaledVector(tmpUp, downOffset + fanArchY + liftY + breath);
+
+            // Face cards straight toward camera with gentle fan tilt
+            tmpEuler.set(-0.2 + (swapping ? 0.14 : 0), 0, -spread * 0.085, 'YXZ');
+            tmpQuat.setFromEuler(tmpEuler);
+            slot.targetQuat.copy(camera.quaternion).multiply(tmpQuat);
+            slot.mesh.scale.setScalar(0.92);
+          } else {
+            // On-table placement (rivals during play, or all hands fanned flat on showdown!)
+            const rowSpread = spread * (v === 0 ? 0.28 : 0.22);
+            let tx = layout.cardBaseX;
+            let tz = layout.cardBaseZ;
+            if (v === 0 || v === 2) {
+              tx += rowSpread;
+            } else {
+              tz += rowSpread;
+            }
+            const showUprightRival = v !== 0 && !isShowdown && seat.status !== 'folded';
+            const ty = showUprightRival
+              ? 0.99 + Math.sin(elapsed * 1.8 + v + h) * 0.004
+              : 0.842 + h * 0.004 + (isHovered || isSelected ? 0.075 : 0);
+
+            slot.targetPos.set(tx, ty, tz);
+
+            if (showUprightRival) {
+              // Rivals hold cards upright facing inward so you feel across from real players!
+              tmpEuler.set(-0.22, layout.angle + Math.PI, -spread * 0.06, 'YXZ');
+            } else if (revealFace) {
+              // Laid face-up toward YOU on showdown or overhead
+              tmpEuler.set(-Math.PI / 2, layout.angle, 0, 'YXZ');
+            } else {
+              // Face-down folded cards
+              tmpEuler.set(Math.PI / 2, layout.angle, 0, 'YXZ');
+            }
+            slot.targetQuat.setFromEuler(tmpEuler);
+            slot.mesh.scale.setScalar(v === 0 ? 1.0 : 0.92);
+          }
+
+          // Smooth arrival or parabolic arc from dealer shoe
+          if (slot.dealProgress < 0.999) {
+            const p = 1 - Math.pow(1 - slot.dealProgress, 3);
+            tmpArcPos.lerpVectors(DEALER_SHOE_POS, slot.targetPos, p);
+            tmpArcPos.y += Math.sin(p * Math.PI) * 0.36;
+            slot.mesh.position.copy(tmpArcPos);
+            slot.mesh.quaternion.slerp(slot.targetQuat, Math.min(1, p * 1.15));
+          } else {
+            slot.mesh.position.lerp(slot.targetPos, Math.min(1, dt * 11));
+            slot.mesh.quaternion.slerp(slot.targetQuat, Math.min(1, dt * 11));
+          }
+
+          // Crisp brass rim highlight on hover / selection / swap mode
+          const rimLineMat = slot.rimMat as unknown as THREE.LineBasicMaterial;
+          if (v === 0 && (isSelected || isHovered)) {
+            rimLineMat.color.setHex(isSelected ? 0x62d2b4 : 0xf2d99a);
+            rimLineMat.opacity = 0.95;
+          } else if (v === 0 && swapping) {
+            rimLineMat.color.setHex(0xe8c87e);
+            rimLineMat.opacity = 0.45 + Math.sin(elapsed * 6 + h) * 0.22;
+          } else {
+            rimLineMat.opacity = 0;
+          }
         }
       }
-
-      // Chance cubes tumbling & settling
-      if (rollTimer > 0) {
-        rollTimer = Math.max(0, rollTimer - dt);
-        const hop = Math.sin(rollTimer * Math.PI * 3.0) * rollTimer * 0.45;
-        die1.position.set(-1.18 + Math.sin(elapsed * 14) * rollTimer * 0.1, 0.16 + Math.abs(hop), 0.62);
-        die2.position.set(-0.84 + Math.cos(elapsed * 12) * rollTimer * 0.1, 0.16 + Math.abs(hop * 0.9), 0.74);
-        die1.rotation.x += dt * 16;
-        die1.rotation.z += dt * 12;
-        die2.rotation.x -= dt * 14;
-        die2.rotation.y += dt * 18;
-      } else {
-        const e1 = getDieTopEuler(table.cubes[0]);
-        const e2 = getDieTopEuler(table.cubes[1]);
-        die1.position.lerp(_vDie1Home, damp);
-        die2.position.lerp(_vDie2Home, damp);
-        _qTmp.setFromEuler(e1);
-        die1.quaternion.slerp(_qTmp, damp);
-        _qTmp.setFromEuler(e2);
-        die2.quaternion.slerp(_qTmp, damp);
-      }
-
-      // Subtle damped camera sway & framing
-      const w = Math.max(container.clientWidth || 640, 200);
-      const h = Math.max(container.clientHeight || 420, 180);
-      const isPortrait = w / h < 0.95;
-      const baseZ = isPortrait ? 8.3 : 6.75;
-      const baseY = isPortrait ? 5.6 : 4.85;
-      _vCamTarget.set(
-        pointerParallaxX + Math.sin(elapsed * 0.28) * 0.08,
-        baseY - pointerParallaxY * 0.45,
-        baseZ
-      );
-      camera.position.lerp(_vCamTarget, 1 - Math.exp(-3.5 * dt));
-      camera.lookAt(_vLook);
 
       renderer.render(scene, camera);
-      afterDraw(tick);
     };
 
-    tick();
+    rafId = requestAnimationFrame(animate);
 
     return () => {
-      disposed = true;
-      window.cancelAnimationFrame(rafId);
-      if (timerId !== null) window.clearTimeout(timerId);
+      cancelAnimationFrame(rafId);
       ro.disconnect();
-      renderer.domElement.removeEventListener('pointermove', updatePointer);
-      renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
-      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
-      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
 
-      // Clean GPU resource disposal
-      cardFaceCache.forEach((t) => t.dispose());
-      feltTex.map.dispose();
-      feltTex.bumpMap.dispose();
-      feltTex.roughnessMap.dispose();
-      woodTex.map.dispose();
-      woodTex.bumpMap.dispose();
+      felt.map.dispose();
+      felt.bumpMap.dispose();
+      felt.roughnessMap.dispose();
+      marbleFloorTex.dispose();
+      walnutTex.dispose();
+      leather.map.dispose();
+      leather.bumpMap.dispose();
       cardBackTex.dispose();
-      dieMats.forEach((m) => {
-        if (m.map) m.map.dispose();
-        m.dispose();
+      chipTexGold.dispose();
+      chipTexEmerald.dispose();
+      chipTexOxblood.dispose();
+      chipTexObsidian.dispose();
+      dieTextures.forEach((t) => t.dispose());
+      cardFaceCache.forEach((t) => t.dispose());
+      seatVisuals.forEach((sv) => sv.nameplateMat.map?.dispose());
+      envRT.dispose();
+
+      scene.traverse((obj) => {
+        if ((obj as THREE.Mesh).geometry) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+        const mat = (obj as THREE.Mesh).material;
+        if (Array.isArray(mat)) {
+          mat.forEach((m) => m.dispose());
+        } else if (mat) {
+          mat.dispose();
+        }
       });
-      seatVisuals.forEach((sv) => {
-        if (sv.plateMat.map) sv.plateMat.map.dispose();
-        sv.plateMat.dispose();
-      });
-      envTex.dispose();
-      pmrem.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -1860,12 +2276,5 @@ export const Sabacc3DScene: React.FC<Sabacc3DSceneProps> = (props) => {
     };
   }, []);
 
-  return (
-    <div
-      ref={mountRef}
-      className="absolute inset-0 w-full h-full overflow-hidden"
-      style={{ touchAction: 'none' }}
-      aria-label="3D Sabacc Table"
-    />
-  );
+  return <div ref={containerRef} className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing" />;
 };

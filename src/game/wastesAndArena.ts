@@ -30,6 +30,7 @@ import {
   buildVaporator,
 } from './architecture';
 import { buildCitizenNPC, buildRaiderModel, type CitizenActor, type JointedActorRig } from './actors';
+import { buildStarWarsAircraft } from './starWarsAircraft';
 
 export { MOS_ESPA_SEATS, type SeatAnchorDef };
 
@@ -504,10 +505,9 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   // Distant Skyline (dynamic twin-sun day/night sky dome is managed globally by the engine)
   group.add(buildSkylineBackdrop(tex));
 
-  // Cruising Skyhoppers overhead
+  // Lone X-Wing soaring across the desert horizon
   const skySkiffs = [
-    { group: buildSpeederModel(tex), baseZ: -24, baseY: 22, speed: 4.5, dir: 1 },
-    { group: buildSpeederModel(tex), baseZ: -52, baseY: 26, speed: 3.8, dir: -1 },
+    { group: buildStarWarsAircraft('xwing', tex, 1.1), baseZ: -38, baseY: 24, speed: 13.5, dir: 1 },
   ];
   skySkiffs.forEach((sk, idx) => {
     sk.group.position.set(-40 + idx * 45, sk.baseY, sk.baseZ);

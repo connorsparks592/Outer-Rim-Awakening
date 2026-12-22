@@ -127,6 +127,7 @@ export interface ServerRaceSnapshotDTO {
 
 export interface ServerActiveBet {
   playerId: string;
+  heatNumber?: number;
   racerId: string;
   racerName: string;
   amount: number;
@@ -210,12 +211,15 @@ export class ServerRoomSimulation {
     this.callout = `HEAT #${this.heatNumber} — TAKE A SEAT TO START`;
     this.calloutTimer = 4.5;
 
+    this.activeBets.clear();
     const conditions: ServerRacerCondition[] = ['PEAK', 'STEADY', 'TUNED', 'VOLATILE'];
     this.racers.forEach((r, idx) => {
       const cond = conditions[Math.floor(Math.random() * conditions.length)];
-      const variance = 0.88 + Math.random() * 0.26;
+      const condOddsMult =
+        cond === 'PEAK' ? 0.88 : cond === 'TUNED' ? 0.94 : cond === 'VOLATILE' ? 1.12 : 1.0;
+      const variance = 0.92 + Math.random() * 0.18;
       r.condition = cond;
-      r.odds = Number(clamp(r.spec.baseOdds * variance, 1.5, 6.5).toFixed(1));
+      r.odds = Number(clamp(r.spec.baseOdds * condOddsMult * variance, 1.5, 6.5).toFixed(1));
       r.formScore = cond === 'PEAK' ? 5 : cond === 'TUNED' ? 4 : cond === 'STEADY' ? 3 : 2;
       r.relProgress = r.gridRelT;
       r.lap = 1;
@@ -236,6 +240,8 @@ export class ServerRoomSimulation {
   public startRaceNow(): boolean {
     if (this.status !== 'OPEN') return false;
     this.status = 'LIVE';
+    this.waitingForSeat = false;
+    this.countdown = 0;
     this.elapsed = 0;
     this.finalLapAnnounced = false;
     for (const r of this.racers) {
@@ -263,12 +269,13 @@ export class ServerRoomSimulation {
     if (!racer) {
       return { ok: false, message: 'Invalid podracer selection.' };
     }
-    const amount = Math.floor(clamp(Number(amountRaw) || 0, 1, 50000));
+    const amount = Math.floor(clamp(Number(amountRaw) || 0, 0, 50000));
     if (amount <= 0) {
       return { ok: false, message: 'Invalid bet amount.' };
     }
     const bet: ServerActiveBet = {
       playerId,
+      heatNumber: this.heatNumber,
       racerId: racer.spec.id,
       racerName: racer.spec.name,
       amount,
@@ -276,6 +283,24 @@ export class ServerRoomSimulation {
     };
     this.activeBets.set(playerId, bet);
     return { ok: true, bet };
+  }
+
+  public cancelBet(
+    playerId: string
+  ): { ok: true; bet: ServerActiveBet } | { ok: false; message: string } {
+    if (this.status !== 'OPEN') {
+      return { ok: false, message: 'Cannot cancel ticket once the race has started.' };
+    }
+    const existing = this.activeBets.get(playerId);
+    if (!existing) {
+      return { ok: false, message: 'No active ticket to cancel.' };
+    }
+    this.activeBets.delete(playerId);
+    return { ok: true, bet: existing };
+  }
+
+  public removePlayerBet(playerId: string): void {
+    this.activeBets.delete(playerId);
   }
 
   public getPlayerBet(playerId: string): ServerActiveBet | null {
@@ -432,39 +457,54 @@ export class ServerRoomSimulation {
         this.status = 'FINISHED';
         this.countdown = 26.0;
 
-        const winner = sorted[0];
-        const runnerUp = sorted[1];
+        const winner = sorted.find((r) => !r.dnf) ?? null;
+        const runnerUp = sorted.find((r) => !r.dnf && r !== winner) ?? null;
         const closeGap =
           winner && runnerUp && runnerUp.finished
             ? Math.abs(runnerUp.finishTime - winner.finishTime) < 1.2
             : false;
-        this.callout = closeGap
+        this.callout = !winner
+          ? `HEAT #${this.heatNumber} VOIDED — ALL PODS DNF! WAGERS REFUNDED`
+          : closeGap
           ? `PHOTO FINISH! ${winner.spec.name.toUpperCase()} WINS — COOLDOWN LAP!`
           : `${winner.spec.name.toUpperCase()} WINS HEAT #${this.heatNumber} — COOLDOWN LAP!`;
         this.calloutTimer = 6.0;
 
-        if (winner) {
-          this.activeBets.forEach((bet) => {
-            const won = winner.spec.id === bet.racerId;
-            const payout = won ? Math.round(bet.amount * bet.odds) : 0;
-            const message = won
-              ? `PAYOUT! ${bet.racerName} won (+${payout} CR)`
-              : `Settled: ${winner.spec.name} took 1st (-${bet.amount} CR)`;
+        this.activeBets.forEach((bet) => {
+          if (!winner) {
             settlements.push({
               playerId: bet.playerId,
               heatNumber: this.heatNumber,
-              winnerId: winner.spec.id,
-              winnerName: winner.spec.name,
+              winnerId: 'void',
+              winnerName: 'Race Voided',
               racerId: bet.racerId,
               racerName: bet.racerName,
               amount: bet.amount,
-              payout,
-              won,
-              message,
+              payout: bet.amount,
+              won: false,
+              message: `Heat #${this.heatNumber} voided (all DNF) — Refunded +${bet.amount} CR`,
             });
+            return;
+          }
+          const won = winner.spec.id === bet.racerId;
+          const payout = won ? Math.round(bet.amount * bet.odds) : 0;
+          const message = won
+            ? `PAYOUT! ${bet.racerName} won (+${payout} CR)`
+            : `Settled: ${winner.spec.name} took 1st (-${bet.amount} CR)`;
+          settlements.push({
+            playerId: bet.playerId,
+            heatNumber: this.heatNumber,
+            winnerId: winner.spec.id,
+            winnerName: winner.spec.name,
+            racerId: bet.racerId,
+            racerName: bet.racerName,
+            amount: bet.amount,
+            payout,
+            won,
+            message,
           });
-          this.activeBets.clear();
-        }
+        });
+        this.activeBets.clear();
       }
     } else if (this.status === 'FINISHED') {
       this.countdown -= dt;

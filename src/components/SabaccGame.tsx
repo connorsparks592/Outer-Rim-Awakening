@@ -7,13 +7,36 @@ import {
   isValidSabaccTableId,
   type SabaccActionKind,
   type SabaccCard,
+  type SabaccSuit,
+  type SabaccTableConfig,
   type SabaccTableDTO,
   type SabaccTableEvent,
   type SabaccTableId,
 } from '../game/sabaccEngine';
+import {
+  createInitialSessionStats,
+  evaluateHandGuidance,
+  explainShowdown,
+  formatSignedTotal,
+  getDealerQuip,
+  getSuitVisualMeta,
+  recordSessionOutcome,
+  type DealerQuipEvent,
+  type SabaccCameraMode,
+  type SabaccSessionStats,
+} from '../game/sabaccPresentation';
 import { Sabacc3DScene } from './Sabacc3DScene';
+import baronKorrathImg from '../assets/images/sabacc_baron_korrath_1797976177072.jpg';
+import lanaVexImg from '../assets/images/sabacc_lana_vex_1797976178099.jpg';
+import bobbNineImg from '../assets/images/sabacc_bobb_nine_1797976178991.jpg';
 
 export const SABACC_TABLES = SABACC_TABLE_CONFIGS;
+
+const DEALER_PORTRAITS: Record<SabaccTableConfig['dealerKind'], string> = {
+  noble: baronKorrathImg,
+  pilot: lanaVexImg,
+  droid: bobbNineImg,
+};
 
 // ============================================================================
 // Procedural Web Audio Foley Synthesizer (Zero External Assets)
@@ -55,15 +78,15 @@ class SabaccAudio {
     osc.frequency.setValueAtTime(freq, t);
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), t + dur);
     gain.gain.setValueAtTime(0.0001, t);
-    gain.gain.linearRampToValueAtTime(vol, t + 0.008);
+    gain.gain.linearRampToValueAtTime(vol, t + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + dur + 0.02);
+    osc.stop(t + dur + 0.03);
   }
 
-  private playNoiseSnap(dur: number, freq: number, vol: number, muted: boolean, delay = 0) {
+  private playNoiseSnap(dur: number, freq: number, q: number, vol: number, muted: boolean, delay = 0) {
     if (muted) return;
     const ctx = this.ensure();
     if (!ctx) return;
@@ -71,14 +94,14 @@ class SabaccAudio {
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.28));
     }
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.value = freq;
-    filter.Q.value = 1.6;
+    filter.Q.value = q;
     const gain = ctx.createGain();
     gain.gain.value = vol;
     src.connect(filter);
@@ -88,53 +111,66 @@ class SabaccAudio {
   }
 
   public cardDeal(muted: boolean) {
-    this.playNoiseSnap(0.08, 2200, 0.08, muted, 0);
-    this.playNoiseSnap(0.08, 2600, 0.07, muted, 0.09);
+    // Layered baize card slide sweeps
+    this.playNoiseSnap(0.095, 1950, 1.3, 0.07, muted, 0);
+    this.playNoiseSnap(0.09, 2400, 1.5, 0.06, muted, 0.1);
+    this.playNoiseSnap(0.08, 2150, 1.4, 0.05, muted, 0.19);
   }
 
   public cardFlip(muted: boolean) {
-    this.playNoiseSnap(0.065, 2900, 0.08, muted);
-    this.playTone(420, 640, 0.07, 'triangle', 0.035, muted);
+    this.playNoiseSnap(0.07, 2900, 1.8, 0.075, muted);
+    this.playTone(360, 560, 0.075, 'triangle', 0.032, muted);
   }
 
   public chipClink(muted: boolean) {
-    this.playTone(2150, 1780, 0.07, 'sine', 0.04, muted);
-    this.playTone(2780, 2420, 0.08, 'triangle', 0.03, muted, 0.045);
+    this.playTone(2350, 1980, 0.065, 'sine', 0.038, muted);
+    this.playTone(2920, 2540, 0.08, 'triangle', 0.028, muted, 0.038);
+    this.playNoiseSnap(0.03, 3800, 3.0, 0.035, muted, 0.02);
   }
 
   public cubeRattle(muted: boolean) {
-    for (let i = 0; i < 4; i++) {
-      this.playNoiseSnap(0.045, 1600 + i * 280, 0.07, muted, i * 0.06);
-      this.playTone(620 + i * 110, 420, 0.04, 'square', 0.015, muted, i * 0.06);
+    const delays = [0, 0.065, 0.135, 0.215, 0.305];
+    for (let i = 0; i < delays.length; i++) {
+      const vol = 0.065 * Math.pow(0.84, i);
+      this.playNoiseSnap(0.042, 1450 + i * 260, 2.2, vol, muted, delays[i]);
+      this.playTone(540 + i * 85, 360, 0.045, 'triangle', vol * 0.45, muted, delays[i]);
     }
   }
 
   public shift(muted: boolean) {
-    this.playTone(280, 920, 0.34, 'triangle', 0.07, muted);
-    this.playTone(420, 1240, 0.3, 'sine', 0.05, muted, 0.06);
+    // Low resonant brass chord swell
+    this.playTone(146.8, 130.8, 0.52, 'sawtooth', 0.032, muted);
+    this.playTone(293.6, 587.3, 0.46, 'triangle', 0.055, muted, 0.02);
+    this.playTone(440, 880, 0.42, 'sine', 0.04, muted, 0.08);
   }
 
   public turnChime(muted: boolean) {
-    this.playTone(587, 587, 0.09, 'sine', 0.045, muted);
-    this.playTone(880, 880, 0.14, 'triangle', 0.04, muted, 0.07);
+    this.playTone(523.25, 523.25, 0.11, 'sine', 0.04, muted);
+    this.playTone(783.99, 783.99, 0.18, 'triangle', 0.032, muted, 0.075);
+  }
+
+  public timerTick(muted: boolean) {
+    this.playTone(980, 820, 0.045, 'sine', 0.026, muted);
   }
 
   public win(muted: boolean) {
-    this.playTone(440, 440, 0.12, 'triangle', 0.065, muted, 0);
-    this.playTone(554, 554, 0.12, 'triangle', 0.065, muted, 0.09);
-    this.playTone(659, 659, 0.28, 'triangle', 0.075, muted, 0.18);
+    const notes = [392, 493.88, 587.33, 783.99];
+    notes.forEach((f, i) => {
+      this.playTone(f, f * 1.005, 0.24, 'triangle', 0.055, muted, i * 0.075);
+    });
   }
 
   public pureSabacc(muted: boolean) {
-    this.playTone(523, 523, 0.14, 'triangle', 0.08, muted, 0);
-    this.playTone(659, 659, 0.14, 'triangle', 0.08, muted, 0.08);
-    this.playTone(784, 784, 0.14, 'triangle', 0.08, muted, 0.16);
-    this.playTone(1046, 1046, 0.45, 'triangle', 0.09, muted, 0.24);
+    const chord = [261.63, 392, 523.25, 659.25, 783.99, 1046.5];
+    chord.forEach((f, i) => {
+      this.playTone(f, f * 1.01, 0.48, 'triangle', 0.052, muted, i * 0.068);
+    });
+    this.playNoiseSnap(0.16, 4200, 2.2, 0.04, muted, 0.12);
   }
 
   public loss(muted: boolean) {
-    this.playTone(290, 196, 0.18, 'sawtooth', 0.045, muted, 0);
-    this.playTone(196, 130, 0.28, 'sawtooth', 0.045, muted, 0.14);
+    this.playTone(261.63, 220, 0.22, 'triangle', 0.045, muted);
+    this.playTone(207.65, 164.81, 0.34, 'triangle', 0.04, muted, 0.13);
   }
 
   public dispose() {
@@ -146,50 +182,196 @@ class SabaccAudio {
 }
 
 // ============================================================================
-// Card Pill Component (Compact Dock Readout — Zero Clutter over 3D Table)
+// Crisp Inline Art Deco SVG Suit Emblems & Animated Chance Cubes
 // ============================================================================
 
-function CardChip({
-  card,
-  index,
-  selectable,
-  selected,
-  onClick,
-}: {
+const SuitIcon: React.FC<{ suit: SabaccSuit; color: string; size?: number }> = ({
+  suit,
+  color,
+  size = 13,
+}) => {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {suit === 'Sand' && (
+        <path
+          d="M12 2L20 12L12 22L4 12L12 2ZM12 6.5L16 12L12 17.5L8 12L12 6.5Z"
+          stroke={color}
+          strokeWidth="1.8"
+          fill={`${color}33`}
+          strokeLinejoin="round"
+        />
+      )}
+      {suit === 'Flask' && (
+        <path
+          d="M9 3H15V7.5L19.5 16.5C20 18.8 18 21 12 21C6 21 4 18.8 4.5 16.5L9 7.5V3Z"
+          stroke={color}
+          strokeWidth="1.8"
+          fill={`${color}33`}
+          strokeLinejoin="round"
+        />
+      )}
+      {suit === 'Saber' && (
+        <path
+          d="M12 2L14 10H19L14 13V22H10V13H5L10 10L12 2Z"
+          stroke={color}
+          strokeWidth="1.8"
+          fill={`${color}33`}
+          strokeLinejoin="round"
+        />
+      )}
+      {suit === 'Stave' && (
+        <path
+          d="M12 2L15.5 7L13.5 10.5V22H10.5V10.5L8.5 7L12 2Z"
+          stroke={color}
+          strokeWidth="1.8"
+          fill={`${color}33`}
+          strokeLinejoin="round"
+        />
+      )}
+      {suit === 'Coin' && (
+        <>
+          <circle cx="12" cy="12" r="8.5" stroke={color} strokeWidth="1.8" fill={`${color}33`} />
+          <circle cx="12" cy="12" r="4.5" stroke={color} strokeWidth="1.4" />
+        </>
+      )}
+      {suit === 'Sylop' && (
+        <path
+          d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z"
+          stroke={color}
+          strokeWidth="1.8"
+          fill={`${color}44`}
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
+};
+
+const PIP_COORDS: Record<number, [number, number][]> = {
+  1: [[12, 12]],
+  2: [
+    [7, 7],
+    [17, 17],
+  ],
+  3: [
+    [7, 7],
+    [12, 12],
+    [17, 17],
+  ],
+  4: [
+    [7, 7],
+    [17, 7],
+    [7, 17],
+    [17, 17],
+  ],
+  5: [
+    [7, 7],
+    [17, 7],
+    [12, 12],
+    [7, 17],
+    [17, 17],
+  ],
+  6: [
+    [7, 6.5],
+    [17, 6.5],
+    [7, 12],
+    [17, 12],
+    [7, 17.5],
+    [17, 17.5],
+  ],
+};
+
+const ChanceCubeSVG: React.FC<{ value: number; isDouble: boolean }> = ({ value, isDouble }) => (
+  <svg
+    width="20"
+    height="20"
+    viewBox="0 0 24 24"
+    aria-label={`Cube showing ${value}`}
+    className="shrink-0"
+  >
+    <rect
+      x="1.5"
+      y="1.5"
+      width="21"
+      height="21"
+      rx="3"
+      fill="#191612"
+      stroke={isDouble ? '#52cca5' : '#c9a35a'}
+      strokeWidth="1.8"
+    />
+    {(PIP_COORDS[value] || PIP_COORDS[1]).map(([cx, cy], idx) => (
+      <circle key={idx} cx={cx} cy={cy} r="2" fill={isDouble ? '#8de2c6' : '#f2d99a'} />
+    ))}
+  </svg>
+);
+
+const DealerCrestFallback: React.FC<{ label: string }> = ({ label }) => (
+  <div className="w-11 h-11 flex items-center justify-center bg-[#181a20] border border-[#c9a35a]/60 shrink-0">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-label={label}>
+      <path d="M12 2L21 12L12 22L3 12L12 2Z" stroke="#c9a35a" strokeWidth="1.6" />
+      <circle cx="12" cy="12" r="3.5" fill="#c9a35a" />
+    </svg>
+  </div>
+);
+
+interface MiniCardProps {
   card: SabaccCard;
   index: number;
-  selectable: boolean;
-  selected: boolean;
+  selectable?: boolean;
+  selected?: boolean;
+  compact?: boolean;
+  hintSwap?: boolean;
   onClick?: () => void;
-}) {
-  const isSylop = card.value === 0;
-  const isPos = card.value > 0;
-  const palette = isSylop
-    ? 'border-emerald-300 bg-[#0d3b2e] text-emerald-100'
-    : isPos
-    ? 'border-amber-400 bg-[#321b09] text-amber-100'
-    : 'border-sky-400 bg-[#0c2538] text-sky-100';
-
-  const Tag = selectable ? 'button' : 'div';
-  return (
-    <Tag
-      type={selectable ? 'button' : undefined}
-      onClick={selectable ? onClick : undefined}
-      className={`min-h-[42px] min-w-[50px] px-2 py-1 border-2 flex flex-col items-center justify-center leading-none transition-transform select-none ${palette} ${
-        selectable ? 'cursor-pointer hover:-translate-y-1 active:scale-95' : ''
-      } ${selected ? 'ring-2 ring-amber-300 -translate-y-1' : ''}`}
-      title={selectable ? `Click to swap ${card.label} ${card.suit} [${index + 1}]` : `${card.label} ${card.suit}`}
-    >
-      <span className="text-sm font-hud-mono font-black tabular-nums">{card.label}</span>
-      <span className="text-[9px] font-hud-mono uppercase opacity-80 tracking-wider mt-0.5">
-        {isSylop ? 'SYLOP' : card.suit.slice(0, 5)}
-      </span>
-    </Tag>
-  );
 }
 
+const MiniArtDecoCard: React.FC<MiniCardProps> = ({
+  card,
+  index,
+  selectable = false,
+  selected = false,
+  compact = false,
+  hintSwap = false,
+  onClick,
+}) => {
+  const meta = getSuitVisualMeta(card.suit);
+  const wClass = compact ? 'w-[38px] h-[52px]' : 'w-[50px] h-[68px]';
+  const numClass = compact ? 'text-sm' : 'text-base';
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={!selectable}
+      title={selectable ? `Swap ${card.label} ${card.suit} [${index + 1}]` : `${card.label} ${card.suit}`}
+      style={{
+        background: `linear-gradient(160deg, ${meta.bgTop}, ${meta.bgBottom})`,
+        borderColor: selected ? '#62d2b4' : selectable ? '#e8c87e' : meta.chipBorder,
+        color: meta.ink,
+      }}
+      className={`${wClass} relative border flex flex-col items-center justify-between py-1 px-0.5 shrink-0 transition-transform duration-150 ${
+        selectable
+          ? 'cursor-pointer hover:-translate-y-1.5 shadow-[0_6px_14px_rgba(0,0,0,0.45)]'
+          : 'cursor-default shadow-[0_3px_8px_rgba(0,0,0,0.35)]'
+      } ${selected ? '-translate-y-2 ring-1 ring-[#62d2b4]' : ''} ${
+        hintSwap && selectable ? 'ring-1 ring-[#e8c87e]/80' : ''
+      }`}
+    >
+      <span
+        style={{ fontFamily: 'Georgia, serif' }}
+        className={`${numClass} font-bold leading-none tabular-nums`}
+      >
+        {card.label}
+      </span>
+      <SuitIcon suit={card.suit} color={meta.frame} size={compact ? 11 : 14} />
+      <span className="text-[7px] uppercase tracking-wider opacity-75 leading-none">
+        {selectable ? `[${index + 1}]` : card.suit.slice(0, 4)}
+      </span>
+    </button>
+  );
+};
+
 // ============================================================================
-// Main Sabacc Game Component
+// Public Sabacc Game Component Contract (100% Backwards Compatible)
 // ============================================================================
 
 export interface SabaccGameProps {
@@ -197,18 +379,18 @@ export interface SabaccGameProps {
   credits: number;
   muted: boolean;
   isCssRotatedLandscape?: boolean;
-  mpSelfId?: string;
-  mpStatus?: 'connecting' | 'connected' | 'reconnecting' | 'offline';
+  mpSelfId?: string | null;
+  mpStatus?: 'idle' | 'offline' | 'connecting' | 'reconnecting' | 'connected' | 'error';
   roomCode?: string;
   playerName?: string;
   remoteTable?: SabaccTableDTO | null;
   lastRemoteEvent?: SabaccTableEvent | null;
   occupancyCount?: number;
-  onJoinTable?: (tableId: string, stake?: number) => boolean;
+  onJoinTable?: (tableId: SabaccTableId, stake: number) => boolean;
   onLeaveTable?: () => void;
   onSetStake?: (stake: number) => void;
   onSetReady?: (ready: boolean) => void;
-  onDeal?: (stake?: number) => void;
+  onDeal?: (stake: number) => void;
   onAction?: (action: SabaccActionKind, opts?: { cardIndex?: number; amount?: number }) => void;
   onNextHand?: () => void;
   onCreditsDelta: (delta: number) => void;
@@ -217,13 +399,24 @@ export interface SabaccGameProps {
 
 const LOCAL_SELF_ID = '__LOCAL_PLAYER__';
 
+interface HandLogEntry {
+  id: number;
+  text: string;
+  tone: 'ivory' | 'brass' | 'emerald' | 'rose';
+}
+
+const CAMERA_CYCLE: { id: SabaccCameraMode; label: string }[] = [
+  { id: 'firstPerson', label: 'First-Person' },
+  { id: 'overhead', label: 'Overhead' },
+  { id: 'cinematic', label: 'Orbit' },
+];
+
 export const SabaccGame: React.FC<SabaccGameProps> = ({
   tableId,
   credits,
   muted,
-  isCssRotatedLandscape = false,
-  mpSelfId = '',
-  mpStatus = 'offline',
+  mpSelfId = null,
+  mpStatus = 'idle',
   roomCode = '',
   playerName = 'Spacer',
   remoteTable = null,
@@ -254,32 +447,66 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
     };
   }, []);
 
-  // Determine whether we are using live authoritative multiplayer or local solo engine
   const useMultiplayer = mpStatus === 'connected' && Boolean(onJoinTable);
-  const effectiveSelfId = useMultiplayer ? mpSelfId : LOCAL_SELF_ID;
+  const [forceSolo, setForceSolo] = useState(false);
+  const useMultiplayerActive = useMultiplayer && !forceSolo;
+  const effectiveId = useMultiplayerActive ? mpSelfId : LOCAL_SELF_ID;
 
-  // Local fallback engine for offline / solo mode (same deterministic rules!)
   const localEngineRef = useRef<SabaccTableEngine | null>(null);
   const [localDTO, setLocalDTO] = useState<SabaccTableDTO | null>(null);
 
   const [selectedStake, setSelectedStake] = useState<number>(cfg.minStake);
   const [swapMode, setSwapMode] = useState(false);
   const [selectedCardIdx, setSelectedCardIdx] = useState<number | null>(null);
+  const [raiseOpen, setRaiseOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
+  const [cameraMode, setCameraMode] = useState<SabaccCameraMode>('firstPerson');
   const [shiftFlashSeq, setShiftFlashSeq] = useState(0);
-  const [banner, setBanner] = useState<{ text: string; tone: 'gold' | 'emerald' | 'rose' | 'sky' } | null>(null);
+  const [victoryBurstSeq, setVictoryBurstSeq] = useState(0);
+  const [banner, setBanner] = useState<{ text: string; tone: 'brass' | 'emerald' | 'rose' } | null>(null);
   const [copiedRoom, setCopiedRoom] = useState(false);
+  const [portraitBroken, setPortraitBroken] = useState(false);
+  const [stats, setStats] = useState<SabaccSessionStats>(() => createInitialSessionStats());
+  const [actionLog, setActionLog] = useState<HandLogEntry[]>([]);
+  const logSeqRef = useRef(1);
+  const [dealerQuip, setDealerQuip] = useState<string>(() =>
+    getDealerQuip(cfg.dealerKind, 'greeting', 1)
+  );
+  const quipSeedRef = useRef(2);
+  const bannerTimerRef = useRef<number | null>(null);
 
-  const showBanner = useCallback(
-    (text: string, tone: 'gold' | 'emerald' | 'rose' | 'sky', ms = 2200) => {
-      setBanner({ text, tone });
-      window.setTimeout(() => {
-        setBanner((cur) => (cur && cur.text === text ? null : cur));
-      }, ms);
+  useEffect(() => {
+    setPortraitBroken(false);
+    setDealerQuip(getDealerQuip(cfg.dealerKind, 'greeting', quipSeedRef.current++));
+  }, [cfg.dealerKind]);
+
+  const appendLog = useCallback((text: string, tone: HandLogEntry['tone'] = 'ivory') => {
+    const id = logSeqRef.current++;
+    setActionLog((prev) => [{ id, text, tone }, ...prev].slice(0, 28));
+  }, []);
+
+  const updateQuip = useCallback(
+    (event: DealerQuipEvent) => {
+      setDealerQuip(getDealerQuip(cfg.dealerKind, event, quipSeedRef.current++));
     },
-    []
+    [cfg.dealerKind]
   );
 
-  // Sound & flash reaction to an engine event
+  const showBanner = useCallback((text: string, tone: 'brass' | 'emerald' | 'rose', ms = 2200) => {
+    setBanner({ text, tone });
+    if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+    bannerTimerRef.current = window.setTimeout(() => {
+      setBanner((cur) => (cur && cur.text === text ? null : cur));
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
   const handleEventFX = useCallback(
     (ev: SabaccTableEvent, isSelfTurnNow: boolean) => {
       const a = audioRef.current;
@@ -287,35 +514,62 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
       switch (ev.kind) {
         case 'deal':
           a.cardDeal(localMuted);
-          showBanner(`HAND DEALT · ${ev.message.split('Main Pot:')[1]?.trim() || ''}`, 'gold', 1600);
+          updateQuip('deal');
+          appendLog(ev.message, 'brass');
+          showBanner('Hand Dealt', 'brass', 1400);
           break;
         case 'draw':
+          a.cardFlip(localMuted);
+          updateQuip('draw');
+          appendLog(ev.message, 'ivory');
+          break;
         case 'swap':
           a.cardFlip(localMuted);
+          updateQuip('swap');
+          appendLog(ev.message, 'ivory');
+          break;
+        case 'stand':
+          updateQuip('stand');
+          appendLog(ev.message, 'ivory');
           break;
         case 'raise':
+          a.chipClink(localMuted);
+          updateQuip('raise');
+          appendLog(ev.message, 'brass');
+          showBanner(ev.message, 'brass', 1800);
+          break;
         case 'call':
           a.chipClink(localMuted);
-          showBanner(ev.message, 'gold', 1700);
+          updateQuip('call');
+          appendLog(ev.message, 'ivory');
           break;
         case 'cubes':
           a.cubeRattle(localMuted);
+          appendLog(ev.message, 'brass');
           break;
         case 'shift':
           a.shift(localMuted);
           setShiftFlashSeq((s) => s + 1);
-          showBanner(ev.message, 'gold', 3000);
+          updateQuip('shift');
+          appendLog(ev.message, 'brass');
+          showBanner('Sabacc Shift', 'brass', 2800);
           break;
         case 'sabacc':
           a.pureSabacc(localMuted);
           setShiftFlashSeq((s) => s + 1);
-          showBanner(ev.message, 'emerald', 3800);
+          setVictoryBurstSeq((s) => s + 1);
+          updateQuip('sabacc');
+          appendLog(ev.message, 'emerald');
+          showBanner('Pure Sabacc', 'emerald', 3600);
           break;
         case 'showdown':
-          showBanner(ev.message, 'emerald', 3400);
+          a.cardFlip(localMuted);
+          appendLog(ev.message, 'emerald');
+          showBanner(ev.message, 'emerald', 3200);
           break;
         case 'fold':
-          showBanner(ev.message, 'rose', 1600);
+          updateQuip('fold');
+          appendLog(ev.message, 'rose');
           break;
         case 'turn':
           if (isSelfTurnNow) a.turnChime(localMuted);
@@ -325,15 +579,10 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
           break;
       }
     },
-    [localMuted, showBanner]
+    [localMuted, showBanner, appendLog, updateQuip]
   );
 
-  // Join multiplayer table when connected (retrying if host handshake just finished),
-  // or boot local engine when offline/solo
-  const [forceSolo, setForceSolo] = useState(false);
-  const useMultiplayerActive = useMultiplayer && !forceSolo;
-  const effectiveId = useMultiplayerActive ? mpSelfId : LOCAL_SELF_ID;
-
+  // Join multiplayer table when connected, or run local deterministic engine
   useEffect(() => {
     if (!useMultiplayerActive) return;
     let active = true;
@@ -365,22 +614,18 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
     }
 
     const eng = new SabaccTableEngine(safeTableId);
-    eng.join(LOCAL_SELF_ID, playerName || 'Spacer', '#fbbf24', cfg.minStake);
+    eng.join(LOCAL_SELF_ID, playerName || 'Spacer', '#e5c16c', cfg.minStake);
     localEngineRef.current = eng;
     setLocalDTO(eng.getDTOForViewer(LOCAL_SELF_ID));
 
     const timer = window.setInterval(() => {
       const res = eng.step(0.15);
       if (res.changed || res.payouts.length > 0 || res.events.length > 0) {
-        for (const p of res.payouts) {
-          onCreditsDelta(p.delta);
-        }
+        for (const p of res.payouts) onCreditsDelta(p.delta);
         const nextDto = eng.getDTOForViewer(LOCAL_SELF_ID);
         setLocalDTO(nextDto);
         const selfIsTurn = nextDto.seats.some((s) => s.playerId === LOCAL_SELF_ID && s.isTurn);
-        for (const ev of res.events) {
-          handleEventFX(ev, selfIsTurn);
-        }
+        for (const ev of res.events) handleEventFX(ev, selfIsTurn);
       }
     }, 150);
 
@@ -391,7 +636,6 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useMultiplayerActive, safeTableId]);
 
-  // React to incoming remote events
   const lastProcessedSeqRef = useRef<number>(-1);
   useEffect(() => {
     if (!useMultiplayerActive || !lastRemoteEvent) return;
@@ -403,22 +647,45 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
     handleEventFX(lastRemoteEvent, isSelfTurnNow);
   }, [useMultiplayerActive, lastRemoteEvent, remoteTable, effectiveId, handleEventFX]);
 
-  // Play win/loss sting when transitioning into RESULT
-  const lastOutcomeHandRef = useRef<number>(-1);
   const table = useMultiplayerActive ? remoteTable : localDTO;
+  const lastOutcomeHandRef = useRef<number>(-1);
+  const lastTimerSecRef = useRef<number>(99);
 
+  // Subtle tick when turn timer is low (<= 8s)
+  useEffect(() => {
+    if (!table || table.phase !== 'PLAYING') {
+      lastTimerSecRef.current = 99;
+      return;
+    }
+    const selfTurn = table.seats.some((s) => s.playerId === effectiveId && s.isTurn);
+    if (selfTurn && table.turnTimerSec <= 8 && table.turnTimerSec > 0 && table.turnTimerSec !== lastTimerSecRef.current) {
+      lastTimerSecRef.current = table.turnTimerSec;
+      audioRef.current?.timerTick(localMuted);
+    }
+  }, [table, effectiveId, localMuted]);
+
+  // Track outcome stats, audio fanfare, dealer quip & victory burst
   useEffect(() => {
     if (!table || table.phase !== 'RESULT') return;
     if (lastOutcomeHandRef.current === table.handId) return;
     lastOutcomeHandRef.current = table.handId;
     const me = table.seats.find((s) => s.playerId === effectiveId);
     if (!me || me.status === 'waiting') return;
-    if (me.isPureSabacc && me.isWinner) audioRef.current?.pureSabacc(localMuted);
-    else if (me.isWinner) audioRef.current?.win(localMuted);
-    else audioRef.current?.loss(localMuted);
-  }, [table, effectiveId, localMuted]);
+    setStats((prev) => recordSessionOutcome(prev, me, table.winnerSeatIndices.length));
+    if (me.isPureSabacc && me.isWinner) {
+      audioRef.current?.pureSabacc(localMuted);
+      setVictoryBurstSeq((s) => s + 1);
+      updateQuip('sabacc');
+    } else if (me.isWinner) {
+      audioRef.current?.win(localMuted);
+      setVictoryBurstSeq((s) => s + 1);
+      updateQuip('win');
+    } else {
+      audioRef.current?.loss(localMuted);
+      updateQuip('loss');
+    }
+  }, [table, effectiveId, localMuted, updateQuip]);
 
-  // Clear swap mode when turn ends or phase changes
   const mySeat = useMemo(
     () => table?.seats.find((s) => s.playerId === effectiveId) ?? null,
     [table, effectiveId]
@@ -428,18 +695,15 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
   useEffect(() => {
     if (!isMyTurn) {
       setSwapMode(false);
+      setRaiseOpen(false);
       setSelectedCardIdx(null);
     }
   }, [isMyTurn, table?.round]);
 
-  // Sync local stake display when table stake updates
   useEffect(() => {
-    if (table && table.tableStake) {
-      setSelectedStake(table.tableStake);
-    }
+    if (table && table.tableStake) setSelectedStake(table.tableStake);
   }, [table?.tableStake]);
 
-  // Dispatch helper for local engine
   const applyLocal = useCallback(
     (fn: (eng: SabaccTableEngine) => ReturnType<SabaccTableEngine['deal']>) => {
       const eng = localEngineRef.current;
@@ -449,20 +713,15 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
         showBanner(res.error.message, 'rose', 1900);
         return;
       }
-      for (const p of res.payouts) {
-        onCreditsDelta(p.delta);
-      }
+      for (const p of res.payouts) onCreditsDelta(p.delta);
       const next = eng.getDTOForViewer(LOCAL_SELF_ID);
       setLocalDTO(next);
       const selfIsTurn = next.seats.some((s) => s.playerId === LOCAL_SELF_ID && s.isTurn);
-      for (const ev of res.events) {
-        handleEventFX(ev, selfIsTurn);
-      }
+      for (const ev of res.events) handleEventFX(ev, selfIsTurn);
     },
     [onCreditsDelta, handleEventFX, showBanner]
   );
 
-  // Unified player verbs
   const handleSelectStake = useCallback(
     (amount: number) => {
       audioRef.current?.chipClink(localMuted);
@@ -482,10 +741,11 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
 
   const handleDeal = useCallback(() => {
     if (credits < selectedStake) {
-      showBanner(`Need ${selectedStake} CR to ante in!`, 'rose', 2000);
+      showBanner(`Need ${selectedStake} CR to ante in`, 'rose', 2000);
       return;
     }
     setSwapMode(false);
+    setRaiseOpen(false);
     setSelectedCardIdx(null);
     if (useMultiplayerActive) onDeal?.(selectedStake);
     else applyLocal((e) => e.deal(LOCAL_SELF_ID, selectedStake));
@@ -497,7 +757,7 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
       if (action === 'call') {
         const diff = Math.max(0, (table?.currentBet ?? 0) - (mySeat?.bet ?? 0));
         if (credits < diff) {
-          showBanner(`Need ${diff} CR to call!`, 'rose', 1900);
+          showBanner(`Need ${diff} CR to call`, 'rose', 1900);
           return;
         }
       }
@@ -505,11 +765,12 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
         const diff = Math.max(0, (table?.currentBet ?? 0) - (mySeat?.bet ?? 0));
         const bump = opts?.amount ?? table?.tableStake ?? cfg.minStake;
         if (credits < diff + bump) {
-          showBanner(`Need ${diff + bump} CR to raise!`, 'rose', 1900);
+          showBanner(`Need ${diff + bump} CR to raise`, 'rose', 1900);
           return;
         }
       }
       setSwapMode(false);
+      setRaiseOpen(false);
       setSelectedCardIdx(null);
       if (useMultiplayerActive) onAction?.(action, opts);
       else applyLocal((e) => e.performAction(LOCAL_SELF_ID, action, opts));
@@ -528,10 +789,18 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
 
   const handleNextHand = useCallback(() => {
     setSwapMode(false);
+    setRaiseOpen(false);
     setSelectedCardIdx(null);
     if (useMultiplayerActive) onNextHand?.();
     else applyLocal((e) => e.nextHand(LOCAL_SELF_ID));
   }, [useMultiplayerActive, onNextHand, applyLocal]);
+
+  const handleCycleCamera = useCallback(() => {
+    setCameraMode((prev) => {
+      const idx = CAMERA_CYCLE.findIndex((c) => c.id === prev);
+      return CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length].id;
+    });
+  }, []);
 
   const handleCopyRoomCode = useCallback(() => {
     if (!roomCode) return;
@@ -540,14 +809,21 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
     window.setTimeout(() => setCopiedRoom(false), 1600);
   }, [roomCode]);
 
-  // Keyboard bindings
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const k = e.key.toLowerCase();
       if (k === 'escape') {
-        if (swapMode) setSwapMode(false);
+        if (rulesOpen) setRulesOpen(false);
+        else if (logOpen) setLogOpen(false);
+        else if (raiseOpen) setRaiseOpen(false);
+        else if (swapMode) setSwapMode(false);
         else onLeave();
+        return;
+      }
+      if (k === 'v') {
+        handleCycleCamera();
         return;
       }
       if (!table) return;
@@ -566,8 +842,8 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
         return;
       }
       if (table.phase === 'PLAYING' && isMyTurn) {
-        const toCall = Math.max(0, table.currentBet - (mySeat?.bet ?? 0));
-        if (toCall > 0) {
+        const toCallNow = Math.max(0, table.currentBet - (mySeat?.bet ?? 0));
+        if (toCallNow > 0) {
           if (k === 'c' || k === 'enter') handleAction('call');
           else if (k === 'f') handleAction('fold');
           return;
@@ -580,41 +856,71 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
         if (k === 'd') handleAction('draw');
         else if (k === 'w') setSwapMode((m) => !m);
         else if (k === 's') handleAction('stand');
+        else if (k === 'r') setRaiseOpen((o) => !o);
         else if (k === 'f') handleAction('fold');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [table, isMyTurn, mySeat, swapMode, handleDeal, handleNextHand, handleAction, handleCardSelect, onLeave]);
+  }, [
+    table,
+    isMyTurn,
+    mySeat,
+    swapMode,
+    raiseOpen,
+    rulesOpen,
+    logOpen,
+    handleDeal,
+    handleNextHand,
+    handleAction,
+    handleCardSelect,
+    handleCycleCamera,
+    onLeave,
+  ]);
+
+  const handGuidance = useMemo(
+    () => evaluateHandGuidance(mySeat?.hand ?? []),
+    [mySeat?.hand]
+  );
+
+  const showdownReason = useMemo(() => {
+    if (!table || table.phase !== 'RESULT') return '';
+    return explainShowdown(table.seats, table.winnerSeatIndices);
+  }, [table]);
 
   // Loading state while waiting for first multiplayer sync
   if (!table) {
     return (
       <div
-        className="fixed inset-0 z-40 flex items-center justify-center bg-[#0d0806]"
+        className="fixed inset-0 z-40 flex items-center justify-center bg-[#0f1217]"
         role="dialog"
         aria-modal="true"
         aria-label="Joining Sabacc Table"
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-5 border-2 border-amber-500/80 bg-[#17100b] text-amber-100 text-center shadow-2xl">
-          <div className="text-xs font-hud-mono uppercase tracking-[0.22em] text-emerald-400">
-            Krayt&apos;s Luck Casino
+        <div className="px-7 py-6 border border-[#c9a35a]/70 bg-[#14171d] text-[#f3ead8] text-center shadow-2xl max-w-sm">
+          <div className="text-[10px] uppercase tracking-[0.26em] text-[#52cca5]">
+            Krayt&apos;s Luck Salon
           </div>
-          <div className="text-lg font-bold mt-1">Seating at {cfg.label}...</div>
-          <div className="mt-4 flex items-center justify-center gap-2">
+          <div
+            style={{ fontFamily: 'Georgia, serif' }}
+            className="text-xl font-bold mt-1.5"
+          >
+            Taking Seat at {cfg.label}
+          </div>
+          <div className="mt-5 flex items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={() => setForceSolo(true)}
-              className="min-h-[38px] px-4 border border-emerald-500/80 bg-emerald-950/90 text-xs font-hud-mono font-bold text-emerald-200 cursor-pointer"
+              className="min-h-[40px] px-4 border border-[#52cca5]/80 bg-[#0d322a] hover:bg-[#14473c] text-xs font-semibold text-[#e6f5ef] whitespace-nowrap cursor-pointer"
             >
-              Play Solo vs House
+              Play Solo
             </button>
             <button
               type="button"
               onClick={onLeave}
-              className="min-h-[38px] px-4 border border-amber-700 bg-[#261910] text-xs font-hud-mono text-amber-200 cursor-pointer"
+              className="min-h-[40px] px-4 border border-[#c9a35a]/50 bg-[#1d2027] hover:bg-[#2a2e38] text-xs text-[#f3ead8] whitespace-nowrap cursor-pointer"
             >
               Cancel
             </button>
@@ -625,28 +931,28 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
   }
 
   const toCall = Math.max(0, table.currentBet - (mySeat?.bet ?? 0));
-  const myTotal = mySeat?.handTotal ?? null;
   const occupiedSeats = table.seats.filter((s) => s.playerId !== null);
-  const canRaise = isMyTurn && !mySeat?.hasRaisedThisRound && credits >= toCall + table.tableStake;
+  const activeSeat = table.turnSeatIndex !== null ? table.seats[table.turnSeatIndex] : null;
+  const isDouble = table.cubes[0] === table.cubes[1];
+  const minRaiseBump = table.tableStake;
+  const maxRaiseBump = Math.max(minRaiseBump, Math.min(credits - toCall, table.maxStake));
+  const canRaise = isMyTurn && !mySeat?.hasRaisedThisRound && credits >= toCall + minRaiseBump;
   const timerPct =
     table.turnTimeoutSec > 0
       ? Math.max(0, Math.min(100, (table.turnTimerSec / table.turnTimeoutSec) * 100))
       : 0;
-  const activeSeat =
-    table.turnSeatIndex !== null ? table.seats[table.turnSeatIndex] : null;
+  const currentCamLabel = CAMERA_CYCLE.find((c) => c.id === cameraMode)?.label ?? 'First-Person';
 
   return (
     <div
-      className={`fixed inset-0 z-40 overflow-hidden bg-[#0c0705] text-amber-50 select-none ${
-        isCssRotatedLandscape ? '' : ''
-      }`}
+      className="fixed inset-0 z-40 overflow-hidden bg-[#0f1217] text-[#f3ead8] select-none"
       role="dialog"
       aria-modal="true"
       aria-label={`${cfg.label} Sabacc`}
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
     >
-      {/* Full-Bleed Live 3D Octagonal Sabacc Table */}
+      {/* Full-Bleed Live 3D First-Person Sabacc Salon */}
       <Sabacc3DScene
         table={table}
         selfPlayerId={effectiveId}
@@ -654,78 +960,123 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
         selectedCardIdx={selectedCardIdx}
         onSelectCard={handleCardSelect}
         shiftFlashSeq={shiftFlashSeq}
+        cameraMode={cameraMode}
+        victoryBurstSeq={victoryBurstSeq}
       />
 
-      {/* Pointer-Pass-Through HUD Frame (Zero backdrop-filter!) */}
-      <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2 sm:p-3.5 safe-modal-inset">
-        {/* ==================== TOP BAR ==================== */}
+      {/* Pointer-Pass-Through Art Deco HUD Frame */}
+      <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-2.5 sm:p-4 safe-modal-inset">
+        {/* ==================== TOP BAR (3 CLEAN ZONES) ==================== */}
         <div className="flex flex-wrap items-start justify-between gap-2">
-          {/* Left: Table plaque + live seats + room invite code */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 sm:gap-2 bg-[#140c08]/92 border border-amber-500/70 px-2.5 py-1.5 shadow-lg">
-            <div className="pr-2 border-r border-amber-800/60">
-              <div className="text-[9px] font-hud-mono uppercase tracking-[0.2em] text-emerald-400 leading-none">
-                {table.humanCount >= 2 ? 'Multiplayer Table' : 'Krayt\u2019s Luck'}
+          {/* Zone 1: Table plaque & room code */}
+          <div className="pointer-events-auto flex items-center gap-3 bg-[#121419]/92 border border-[#c9a35a]/45 px-3 py-2 shadow-xl">
+            <div className="leading-tight">
+              <div className="text-[9px] uppercase tracking-[0.22em] text-[#52cca5]">
+                {table.humanCount >= 2 ? 'Live Table' : 'Krayt\u2019s Luck'}
               </div>
-              <div className="text-xs sm:text-sm font-bold text-amber-200 leading-tight mt-0.5">
+              <div
+                style={{ fontFamily: 'Georgia, serif' }}
+                className="text-sm font-semibold text-[#f3ead8] whitespace-nowrap"
+              >
                 {cfg.label}
               </div>
             </div>
-
-            <div className="px-2 py-0.5 bg-emerald-950/90 border border-emerald-500/60 text-[10px] font-hud-mono font-bold text-emerald-200 tabular-nums">
-              {Math.max(table.humanCount, occupancyCount)}/{SABACC_MAX_SEATS} SEATS
-            </div>
-
+            <span className="h-6 w-px bg-[#c9a35a]/30" />
+            <span className="text-[11px] tabular-nums text-[#d6c6a5] whitespace-nowrap">
+              {Math.max(table.humanCount, occupancyCount)}/{SABACC_MAX_SEATS} Seated
+            </span>
             {useMultiplayerActive && roomCode && (
-              <button
-                type="button"
-                onClick={handleCopyRoomCode}
-                className="px-2 py-0.5 bg-[#20160f] hover:bg-amber-900/60 border border-amber-600/60 text-[10px] font-hud-mono text-amber-200 cursor-pointer tabular-nums"
-                title="Copy Room Code so friends can join this table"
-              >
-                {copiedRoom ? 'COPIED' : `ROOM ${roomCode}`}
-              </button>
+              <>
+                <span className="h-6 w-px bg-[#c9a35a]/30" />
+                <button
+                  type="button"
+                  onClick={handleCopyRoomCode}
+                  className="text-[11px] font-medium text-[#e8c87e] hover:text-white whitespace-nowrap cursor-pointer tabular-nums"
+                  title="Copy room code"
+                >
+                  {copiedRoom ? 'Copied' : `Room ${roomCode}`}
+                </button>
+              </>
             )}
           </div>
 
-          {/* Center: Pots & Round Readout */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 bg-[#120b07]/92 border border-amber-600/65 px-2.5 sm:px-3.5 py-1.5 shadow-lg">
-            <div className="text-center leading-none">
-              <div className="text-[9px] font-hud-mono uppercase text-amber-400/80">Main Pot</div>
-              <div className="text-sm sm:text-base font-hud-mono font-black text-amber-200 tabular-nums mt-0.5">
+          {/* Zone 2: Center Pot, Round & SVG Chance Cubes */}
+          <div className="flex items-center gap-3.5 bg-[#121419]/92 border border-[#c9a35a]/45 px-3.5 py-2 shadow-xl">
+            <div className="leading-none text-center">
+              <div className="text-[9px] uppercase tracking-[0.16em] text-[#c9a35a]">Main Pot</div>
+              <div className="text-sm sm:text-base font-bold tabular-nums text-[#f3ead8] mt-1">
                 {table.mainPot}
               </div>
             </div>
-            <div className="h-6 w-px bg-amber-800/60" />
-            <div className="text-center leading-none">
-              <div className="text-[9px] font-hud-mono uppercase text-emerald-400/85">Sabacc Pot</div>
-              <div className="text-sm sm:text-base font-hud-mono font-black text-emerald-300 tabular-nums mt-0.5">
+            <span className="h-6 w-px bg-[#c9a35a]/25" />
+            <div className="leading-none text-center">
+              <div className="text-[9px] uppercase tracking-[0.16em] text-[#52cca5]">Sabacc Pot</div>
+              <div className="text-sm sm:text-base font-bold tabular-nums text-[#94e6cb] mt-1">
                 {table.sabaccPot}
               </div>
             </div>
-            <div className="h-6 w-px bg-amber-800/60" />
-            <div className="text-center leading-none">
-              <div className="text-[9px] font-hud-mono uppercase text-sky-300/80">Round</div>
-              <div className="text-sm sm:text-base font-hud-mono font-black text-sky-200 tabular-nums mt-0.5">
-                {table.phase === 'PLAYING' ? `${table.round}/${table.maxRounds}` : table.phase === 'RESULT' ? 'END' : 'PRE'}
+            <span className="h-6 w-px bg-[#c9a35a]/25" />
+            <div className="leading-none text-center">
+              <div className="text-[9px] uppercase tracking-[0.16em] text-[#b9c2cf]">Round</div>
+              <div className="text-sm sm:text-base font-bold tabular-nums text-[#f3ead8] mt-1">
+                {table.phase === 'PLAYING'
+                  ? `${table.round}/${table.maxRounds}`
+                  : table.phase === 'RESULT'
+                  ? 'Show'
+                  : 'Open'}
               </div>
             </div>
-            <div className="hidden sm:block h-6 w-px bg-amber-800/60" />
-            <div className="hidden sm:block text-center leading-none">
-              <div className="text-[9px] font-hud-mono uppercase text-amber-300/80">Cubes</div>
-              <div className="text-sm font-hud-mono font-black text-amber-300 tabular-nums mt-0.5">
-                {table.cubes[0]}·{table.cubes[1]}
-              </div>
+            <span className="hidden sm:block h-6 w-px bg-[#c9a35a]/25" />
+            <div className="hidden sm:flex items-center gap-1.5" title={isDouble ? 'Doubles — Sabacc Shift!' : 'Chance Cubes'}>
+              <ChanceCubeSVG value={table.cubes[0]} isDouble={isDouble} />
+              <ChanceCubeSVG value={table.cubes[1]} isDouble={isDouble} />
             </div>
           </div>
 
-          {/* Right: Credits + Mute + Leave */}
+          {/* Zone 3: Credits & Utility Controls */}
           <div className="pointer-events-auto flex items-center gap-1.5">
-            <div className="bg-[#140c08]/92 border border-amber-500/70 px-2.5 py-1.5 text-right leading-none shadow-lg">
-              <div className="text-[9px] font-hud-mono uppercase text-amber-400/80">Credits</div>
-              <div className="text-sm font-hud-mono font-black text-amber-200 tabular-nums mt-0.5">
+            <div className="bg-[#121419]/92 border border-[#c9a35a]/55 px-3 py-1.5 text-right leading-none shadow-xl">
+              <div className="text-[9px] uppercase tracking-[0.16em] text-[#c9a35a]">Credits</div>
+              <div className="text-sm font-bold tabular-nums text-[#f3ead8] mt-0.5">
                 {credits}
               </div>
             </div>
+            <button
+              type="button"
+              onClick={handleCycleCamera}
+              title="Switch camera view [V]"
+              className="min-h-[40px] px-2.5 bg-[#121419]/92 hover:bg-[#1e222b] border border-[#c9a35a]/45 text-[11px] font-medium text-[#e8c87e] whitespace-nowrap shrink-0 cursor-pointer shadow-xl"
+            >
+              {currentCamLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLogOpen(false);
+                setRulesOpen((o) => !o);
+              }}
+              className={`min-h-[40px] px-2.5 border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer shadow-xl ${
+                rulesOpen
+                  ? 'bg-[#c9a35a] border-[#f2d99a] text-[#14110c]'
+                  : 'bg-[#121419]/92 hover:bg-[#1e222b] border-[#c9a35a]/45 text-[#f3ead8]'
+              }`}
+            >
+              Rules
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRulesOpen(false);
+                setLogOpen((o) => !o);
+              }}
+              className={`hidden sm:inline-flex items-center min-h-[40px] px-2.5 border text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer shadow-xl ${
+                logOpen
+                  ? 'bg-[#c9a35a] border-[#f2d99a] text-[#14110c]'
+                  : 'bg-[#121419]/92 hover:bg-[#1e222b] border-[#c9a35a]/45 text-[#f3ead8]'
+              }`}
+            >
+              Log
+            </button>
             <button
               type="button"
               tabIndex={-1}
@@ -734,118 +1085,136 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
                 setLocalMuted((m) => !m);
               }}
               aria-label={localMuted ? 'Unmute Sabacc audio' : 'Mute Sabacc audio'}
-              className="min-h-[40px] min-w-[40px] px-2 bg-[#1c120c]/92 hover:bg-amber-900/60 border border-amber-600/65 text-xs font-hud-mono text-amber-200 cursor-pointer flex items-center justify-center shadow-lg"
+              className="min-h-[40px] px-2.5 bg-[#121419]/92 hover:bg-[#1e222b] border border-[#c9a35a]/45 text-[11px] text-[#d6c6a5] whitespace-nowrap shrink-0 cursor-pointer shadow-xl"
             >
-              {localMuted ? 'OFF' : 'SFX'}
+              {localMuted ? 'Muted' : 'Audio'}
             </button>
             <button
               type="button"
               onClick={onLeave}
-              className="min-h-[40px] px-3 bg-[#28130d]/95 hover:bg-rose-900/70 border border-rose-500/65 text-xs font-hud-mono font-bold text-rose-100 cursor-pointer shadow-lg"
+              className="min-h-[40px] px-3 bg-[#36141a]/95 hover:bg-[#4e1d26] border border-[#b85a68]/70 text-[11px] font-semibold text-[#f8e6e9] whitespace-nowrap shrink-0 cursor-pointer shadow-xl"
             >
               Leave
             </button>
           </div>
         </div>
 
-        {/* ==================== MIDDLE: SEAT STRIP + DRAMATIC EVENT BANNER ==================== */}
-        <div className="flex-1 flex flex-col justify-between py-1.5 min-h-0">
-          {/* Compact top-left seat rail showing all players around the table */}
+        {/* ==================== MIDDLE: PORTRAIT QUIP + TURN RAIL + BANNER ==================== */}
+        <div className="flex-1 flex flex-col justify-between py-2 min-h-0 relative">
           <div className="flex items-start justify-between gap-2">
-            <div className="flex flex-wrap sm:flex-col gap-1 max-w-[340px]">
-              {occupiedSeats.map((s) => {
-                const isSelf = s.playerId === effectiveId;
-                const badgeText =
-                  table.phase === 'RESULT' && s.isWinner
-                    ? s.isPureSabacc
-                      ? 'SABACC!'
-                      : `+${s.lastPayout}`
-                    : s.isTurn
-                    ? isSelf
-                      ? 'YOUR TURN'
-                      : `TURN ${table.turnTimerSec}s`
-                    : s.status === 'folded'
-                    ? 'FOLD'
-                    : s.status === 'stood'
-                    ? 'STOOD'
-                    : s.status === 'waiting'
-                    ? 'NEXT'
-                    : s.isBot
-                    ? 'HOUSE AI'
-                    : s.isReady
-                    ? 'READY'
-                    : 'WAIT';
-
-                return (
-                  <div
-                    key={s.seatIndex}
-                    className={`flex items-center gap-2 px-2 py-1 border text-[10px] font-hud-mono leading-none ${
-                      s.isTurn
-                        ? 'bg-[#2c1a06]/92 border-amber-400 text-amber-100 shadow-md'
-                        : s.isWinner && table.phase === 'RESULT'
-                        ? 'bg-[#072a20]/92 border-emerald-400 text-emerald-100'
-                        : 'bg-[#120b08]/85 border-amber-800/60 text-amber-200/85'
-                    }`}
-                  >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: s.accentColor }}
-                    />
-                    <span className="font-bold truncate max-w-[84px]">
-                      {isSelf ? `${s.name} (You)` : s.name}
-                    </span>
-                    <span className="tabular-nums text-amber-300/90">
-                      {s.bet > 0 ? `${s.bet}` : `${s.wins}W`}
-                    </span>
-                    <span
-                      className={`px-1 py-0.5 text-[9px] font-bold ${
-                        s.isTurn
-                          ? 'bg-amber-400 text-[#1a0f04]'
-                          : s.isWinner && table.phase === 'RESULT'
-                          ? 'bg-emerald-400 text-[#052118]'
-                          : 'bg-black/45 text-amber-200/80'
-                      }`}
-                    >
-                      {badgeText}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Right: Active turn timer bar when playing */}
-            {table.phase === 'PLAYING' && activeSeat && (
-              <div className="bg-[#120b08]/88 border border-amber-600/60 px-2.5 py-1.5 min-w-[126px] shadow-md">
-                <div className="flex items-center justify-between text-[9px] font-hud-mono uppercase text-amber-300">
-                  <span className="truncate max-w-[84px]">
-                    {isMyTurn ? 'Your Move' : activeSeat.name}
-                  </span>
-                  <span className="tabular-nums font-bold">{table.turnTimerSec}s</span>
-                </div>
-                <div className="mt-1 h-1.5 w-full bg-black/60 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-150 ${
-                      table.turnTimerSec <= 8 ? 'bg-rose-500' : 'bg-amber-400'
-                    }`}
-                    style={{ width: `${timerPct}%` }}
+            {/* Compact Rival Portrait & Reactive Voice Line */}
+            <div className="flex flex-col gap-1.5 max-w-[310px]">
+              <div className="flex items-center gap-2.5 bg-[#121419]/90 border border-[#c9a35a]/45 p-2 shadow-lg">
+                {portraitBroken ? (
+                  <DealerCrestFallback label={cfg.opponentName} />
+                ) : (
+                  <img
+                    src={DEALER_PORTRAITS[cfg.dealerKind]}
+                    alt={cfg.opponentName}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPortraitBroken(true)}
+                    className="w-11 h-11 object-cover border border-[#c9a35a]/60 shrink-0"
                   />
+                )}
+                <div className="min-w-0 leading-snug">
+                  <div
+                    style={{ fontFamily: 'Georgia, serif' }}
+                    className="text-xs font-semibold text-[#f3ead8] truncate"
+                  >
+                    {cfg.opponentName}
+                  </div>
+                  <p className="text-[11px] text-[#d6c6a5] italic line-clamp-2 mt-0.5">
+                    &ldquo;{dealerQuip}&rdquo;
+                  </p>
                 </div>
               </div>
-            )}
+
+              {/* Clean unboxed seat status rail */}
+              <div className="bg-[#121419]/82 border border-[#c9a35a]/28 px-2.5 py-1.5 space-y-1 text-[11px]">
+                {occupiedSeats.map((s) => {
+                  const isSelf = s.playerId === effectiveId;
+                  const stateLabel =
+                    table.phase === 'RESULT' && s.isWinner
+                      ? s.isPureSabacc
+                        ? 'Pure Sabacc'
+                        : `+${s.lastPayout}`
+                      : s.isTurn
+                      ? isSelf
+                        ? 'Your Turn'
+                        : `${table.turnTimerSec}s`
+                      : s.status === 'folded'
+                      ? 'Folded'
+                      : s.status === 'stood'
+                      ? 'Stood'
+                      : s.bet > 0
+                      ? `${s.bet} CR`
+                      : `${s.wins}W`;
+
+                  return (
+                    <div
+                      key={s.seatIndex}
+                      className={`flex items-center justify-between gap-3 ${
+                        s.isTurn
+                          ? 'text-[#f2d99a] font-semibold'
+                          : s.isWinner && table.phase === 'RESULT'
+                          ? 'text-[#7fdcc0] font-semibold'
+                          : 'text-[#d4c9b2]'
+                      }`}
+                    >
+                      <span className="truncate max-w-[130px]">
+                        {isSelf ? `${s.name} (You)` : s.name}
+                      </span>
+                      <span className="tabular-nums opacity-90 shrink-0">{stateLabel}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: Turn Timer & Quiet Session Stats */}
+            <div className="flex flex-col items-end gap-1.5">
+              {table.phase === 'PLAYING' && activeSeat && (
+                <div className="bg-[#121419]/90 border border-[#c9a35a]/45 px-3 py-2 min-w-[138px] shadow-lg">
+                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#e8c87e]">
+                    <span className="truncate max-w-[88px]">
+                      {isMyTurn ? 'Your Move' : activeSeat.name}
+                    </span>
+                    <span className="tabular-nums font-bold">{table.turnTimerSec}s</span>
+                  </div>
+                  <div className="mt-1.5 h-1 w-full bg-white/10 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        table.turnTimerSec <= 8 ? 'bg-[#d46072]' : 'bg-[#c9a35a]'
+                      }`}
+                      style={{ width: `${timerPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {stats.handsPlayed > 0 && (
+                <div className="bg-[#121419]/80 border border-[#c9a35a]/25 px-2.5 py-1 text-[10px] tabular-nums text-[#cfc2a6] whitespace-nowrap">
+                  {stats.handsPlayed}H · {stats.wins}W-{stats.losses}L ·{' '}
+                  <span className={stats.netCredits >= 0 ? 'text-[#7fdcc0]' : 'text-[#e08b97]'}>
+                    {stats.netCredits >= 0 ? `+${stats.netCredits}` : stats.netCredits} CR
+                  </span>
+                  {stats.bestStreak >= 2 ? ` · ${stats.bestStreak} Streak` : ''}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Center dramatic beat banner (only briefly shown on events) */}
-          <div className="flex items-center justify-center my-auto">
+          {/* Center Event Banner (subtle, temporary) */}
+          <div className="flex items-center justify-center pointer-events-none">
             {banner && (
               <div
-                className={`px-4 py-1.5 border-2 text-xs sm:text-sm font-hud-mono font-black uppercase tracking-wider shadow-2xl ${
+                style={{ fontFamily: 'Georgia, serif' }}
+                className={`px-5 py-2 border text-sm sm:text-base font-semibold tracking-wider shadow-2xl ${
                   banner.tone === 'emerald'
-                    ? 'bg-[#062b21]/95 border-emerald-400 text-emerald-100'
+                    ? 'bg-[#0b2a22]/94 border-[#52cca5] text-[#e5f7f0]'
                     : banner.tone === 'rose'
-                    ? 'bg-[#2c0d10]/95 border-rose-400 text-rose-100'
-                    : banner.tone === 'sky'
-                    ? 'bg-[#092030]/95 border-sky-400 text-sky-100'
-                    : 'bg-[#2b1a06]/95 border-amber-400 text-amber-100'
+                    ? 'bg-[#2f1217]/94 border-[#c96272] text-[#f8e6e9]'
+                    : 'bg-[#1f1911]/94 border-[#d4af65] text-[#f5e7c4]'
                 }`}
               >
                 {banner.text}
@@ -853,24 +1222,123 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
             )}
           </div>
 
-          {/* Status line pinned subtly right above the action dock */}
+          {/* Quiet table status / drag-to-look cue */}
           <div className="flex justify-center">
-            <div className="px-3 py-1 bg-[#120b08]/88 border border-amber-800/65 text-[11px] font-hud-mono text-amber-100/95 text-center max-w-[640px]">
+            <div className="px-3 py-1 bg-[#121419]/82 border border-[#c9a35a]/25 text-[11px] text-[#e4d7be] text-center max-w-[600px]">
               {swapMode
-                ? 'Click one of your cards (on the 3D table or below) to swap it with the deck.'
+                ? 'Select a card in your hand or on the table to swap with the shoe.'
+                : cameraMode === 'firstPerson' && table.phase === 'PLAYING'
+                ? `${table.statusMessage} · Drag view to look around`
                 : table.statusMessage}
             </div>
           </div>
+
+          {/* Collapsible Rules & Hand Hierarchy Drawer */}
+          {rulesOpen && (
+            <div className="pointer-events-auto absolute right-0 top-0 bottom-0 w-full max-w-[340px] bg-[#121419]/96 border border-[#c9a35a]/60 p-4 shadow-2xl overflow-y-auto z-20">
+              <div className="flex items-center justify-between border-b border-[#c9a35a]/30 pb-2">
+                <h2 style={{ fontFamily: 'Georgia, serif' }} className="text-base font-semibold text-[#f2d99a]">
+                  Sabacc Rules
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setRulesOpen(false)}
+                  className="text-xs text-[#d6c6a5] hover:text-white cursor-pointer px-2 py-1"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="mt-3 space-y-3 text-xs text-[#dfd5c1] leading-relaxed">
+                <p>
+                  Aim for a hand total closest to <strong className="text-[#f2d99a]">zero</strong> after three rounds. Hitting exact <strong className="text-[#7fdcc0]">0 (Pure Sabacc)</strong> sweeps both the Main Pot and Sabacc Pot.
+                </p>
+                <div className="border-t border-[#c9a35a]/20 pt-2.5">
+                  <div className="text-[10px] uppercase tracking-widest text-[#c9a35a] mb-1.5">
+                    Tie-Break Order
+                  </div>
+                  <ol className="list-decimal list-inside space-y-1 text-[#d2c6b0]">
+                    <li>Smallest distance from zero</li>
+                    <li>More cards in hand</li>
+                    <li>Positive total beats negative (+2 beats -2)</li>
+                    <li>Highest single card value</li>
+                  </ol>
+                </div>
+                <div className="border-t border-[#c9a35a]/20 pt-2.5">
+                  <div className="text-[10px] uppercase tracking-widest text-[#c9a35a] mb-1.5">
+                    Chance Cubes &amp; Shift
+                  </div>
+                  <p className="text-[#d2c6b0]">
+                    Between rounds, the brass Chance Cubes roll. Any doubles trigger a <strong className="text-[#f2d99a]">Sabacc Shift</strong> — all active hands swap to fresh cards.
+                  </p>
+                </div>
+                <div className="border-t border-[#c9a35a]/20 pt-2.5">
+                  <div className="text-[10px] uppercase tracking-widest text-[#c9a35a] mb-1.5">
+                    Controls
+                  </div>
+                  <div className="grid grid-cols-2 gap-y-1 text-[11px] text-[#cfc2a6]">
+                    <span>D — Draw</span>
+                    <span>W — Swap Mode</span>
+                    <span>S — Stand</span>
+                    <span>R — Raise Options</span>
+                    <span>C — Call</span>
+                    <span>F — Fold</span>
+                    <span>1–5 — Pick Card</span>
+                    <span>V — Camera View</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Hand Action Log Drawer */}
+          {logOpen && (
+            <div className="pointer-events-auto absolute right-0 top-0 bottom-0 w-full max-w-[300px] bg-[#121419]/96 border border-[#c9a35a]/60 p-4 shadow-2xl overflow-y-auto z-20">
+              <div className="flex items-center justify-between border-b border-[#c9a35a]/30 pb-2">
+                <h2 style={{ fontFamily: 'Georgia, serif' }} className="text-base font-semibold text-[#f2d99a]">
+                  Table Log
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setLogOpen(false)}
+                  className="text-xs text-[#d6c6a5] hover:text-white cursor-pointer px-2 py-1"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="mt-2.5 space-y-1.5 text-[11px]">
+                {actionLog.length === 0 ? (
+                  <p className="text-[#9e9585] italic">No actions recorded yet.</p>
+                ) : (
+                  actionLog.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`border-b border-white/5 pb-1.5 leading-snug ${
+                        entry.tone === 'emerald'
+                          ? 'text-[#84dfc3]'
+                          : entry.tone === 'brass'
+                          ? 'text-[#e8c87e]'
+                          : entry.tone === 'rose'
+                          ? 'text-[#e396a2]'
+                          : 'text-[#d8cdb8]'
+                      }`}
+                    >
+                      {entry.text}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ==================== BOTTOM UNIFIED ACTION DOCK ==================== */}
-        <div className="pointer-events-auto bg-[#140c08]/95 border-2 border-amber-500/80 px-2.5 sm:px-4 py-2 sm:py-2.5 shadow-2xl">
+        <div className="pointer-events-auto bg-[#121419]/94 border border-[#c9a35a]/60 px-3 sm:px-4 py-2.5 shadow-2xl">
           {/* BETTING / LOBBY PHASE */}
           {(table.phase === 'BETTING' || table.phase === 'LOBBY') && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-hud-mono uppercase tracking-wider text-amber-400 mr-1">
-                  Ante:
+                <span className="text-[10px] uppercase tracking-[0.18em] text-[#c9a35a] mr-1">
+                  Ante
                 </span>
                 {cfg.presets.map((amt) => (
                   <button
@@ -878,10 +1346,10 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
                     type="button"
                     onClick={() => handleSelectStake(amt)}
                     disabled={credits < amt}
-                    className={`min-h-[40px] px-3 border text-xs font-hud-mono font-bold tabular-nums cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`min-h-[40px] px-3 border text-xs font-semibold tabular-nums whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       selectedStake === amt
-                        ? 'bg-amber-500 border-amber-200 text-[#1c1005]'
-                        : 'bg-[#23150e] border-amber-700/70 text-amber-200 hover:bg-amber-900/55'
+                        ? 'bg-[#c9a35a] border-[#f2d99a] text-[#15110a]'
+                        : 'bg-[#1a1d24] border-[#c9a35a]/40 text-[#efe5cf] hover:bg-[#262a34]'
                     }`}
                   >
                     {amt} CR
@@ -894,13 +1362,13 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
                   <button
                     type="button"
                     onClick={handleToggleReady}
-                    className={`min-h-[42px] px-3.5 border text-xs font-hud-mono font-bold cursor-pointer ${
+                    className={`min-h-[42px] px-4 border text-xs font-semibold whitespace-nowrap cursor-pointer ${
                       mySeat?.isReady
-                        ? 'bg-emerald-700/90 border-emerald-300 text-emerald-50'
-                        : 'bg-[#241710] border-amber-600 text-amber-200 hover:bg-amber-900/55'
+                        ? 'bg-[#0f4538] border-[#62d2b4] text-[#e8f7f2]'
+                        : 'bg-[#1b1e25] border-[#c9a35a]/55 text-[#f3ead8] hover:bg-[#262a34]'
                     }`}
                   >
-                    {mySeat?.isReady ? 'READY' : 'READY UP'}
+                    {mySeat?.isReady ? 'Ready' : 'Ready Up'}
                   </button>
                 )}
                 <button
@@ -908,7 +1376,7 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
                   onClick={handleDeal}
                   disabled={credits < selectedStake}
                   data-sabacc-deal="true"
-                  className="min-h-[42px] px-5 bg-amber-400 hover:bg-amber-300 border-2 border-amber-100 text-[#1d1004] text-xs sm:text-sm font-hud-mono font-black uppercase tracking-wider cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="min-h-[42px] px-6 bg-[#c9a35a] hover:bg-[#dab870] border border-[#f2d99a] text-[#14100a] text-xs sm:text-sm font-bold tracking-wide whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Deal Hand ({selectedStake} CR)
                 </button>
@@ -918,166 +1386,223 @@ export const SabaccGame: React.FC<SabaccGameProps> = ({
 
           {/* PLAYING PHASE */}
           {table.phase === 'PLAYING' && mySeat && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              {/* Compact hand readout + clickable swap chips */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0">
-                <div className="shrink-0 pr-2 border-r border-amber-800/70 leading-tight">
-                  <div className="text-[9px] font-hud-mono uppercase text-amber-400/85">
-                    Your Hand
-                  </div>
-                  <div
-                    className={`text-lg font-hud-mono font-black tabular-nums ${
-                      myTotal === 0
-                        ? 'text-emerald-300'
-                        : myTotal !== null && Math.abs(myTotal) <= 2
-                        ? 'text-amber-200'
-                        : 'text-sky-200'
-                    }`}
+            <div className="flex flex-col gap-2">
+              {/* Raise Sizing Popover Row */}
+              {raiseOpen && canRaise && toCall === 0 && (
+                <div className="flex flex-wrap items-center justify-end gap-1.5 border-b border-[#c9a35a]/25 pb-2">
+                  <span className="text-[10px] uppercase tracking-wider text-[#c9a35a] mr-1">
+                    Raise Amount
+                  </span>
+                  {[
+                    { label: `Min +${minRaiseBump}`, amt: minRaiseBump },
+                    { label: `2× +${minRaiseBump * 2}`, amt: minRaiseBump * 2 },
+                    { label: `Max +${maxRaiseBump}`, amt: maxRaiseBump },
+                  ]
+                    .filter((opt, idx, arr) => opt.amt <= credits - toCall && arr.findIndex((o) => o.amt === opt.amt) === idx)
+                    .map((opt) => (
+                      <button
+                        key={opt.amt}
+                        type="button"
+                        onClick={() => handleAction('raise', { amount: opt.amt })}
+                        className="min-h-[36px] px-3 bg-[#2c2112] hover:bg-[#3f2f18] border border-[#c9a35a]/65 text-xs font-semibold tabular-nums text-[#f3e1b3] whitespace-nowrap cursor-pointer"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  <button
+                    type="button"
+                    onClick={() => setRaiseOpen(false)}
+                    className="min-h-[36px] px-2.5 text-xs text-[#b8afa0] hover:text-white cursor-pointer"
                   >
-                    {myTotal === null ? '—' : myTotal > 0 ? `+${myTotal}` : `${myTotal}`}
-                  </div>
+                    Cancel
+                  </button>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {mySeat.hand.map((card, i) => (
-                    <CardChip
-                      key={card.id}
-                      card={card}
-                      index={i}
-                      selectable={isMyTurn && swapMode && toCall === 0}
-                      selected={selectedCardIdx === i}
-                      onClick={() => handleCardSelect(i)}
-                    />
-                  ))}
-                </div>
-              </div>
+              )}
 
-              {/* Action buttons */}
-              <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                {!isMyTurn ? (
-                  <div className="px-3 py-2 border border-amber-800/60 bg-black/40 text-xs font-hud-mono text-amber-200/85">
-                    Waiting for {activeSeat?.name || 'opponent'}...
-                  </div>
-                ) : toCall > 0 ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleAction('call')}
-                      disabled={credits < toCall}
-                      className="min-h-[42px] px-4 bg-emerald-500 hover:bg-emerald-400 border border-emerald-200 text-[#052118] text-xs font-hud-mono font-black cursor-pointer disabled:opacity-40"
-                    >
-                      Call +{toCall} [C]
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAction('fold')}
-                      className="min-h-[42px] px-4 bg-[#381414] hover:bg-rose-800 border border-rose-500 text-rose-100 text-xs font-hud-mono font-bold cursor-pointer"
-                    >
-                      Fold [F]
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleAction('draw')}
-                      disabled={mySeat.hand.length >= 5}
-                      data-sabacc-action="draw"
-                      className="min-h-[42px] px-3.5 bg-emerald-600 hover:bg-emerald-500 border border-emerald-300 text-white text-xs font-hud-mono font-bold cursor-pointer disabled:opacity-40"
-                    >
-                      Draw [D]
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSwapMode((m) => !m)}
-                      data-sabacc-action="swap"
-                      className={`min-h-[42px] px-3.5 border text-xs font-hud-mono font-bold cursor-pointer ${
-                        swapMode
-                          ? 'bg-sky-500 border-sky-200 text-[#051a27]'
-                          : 'bg-[#10293a] hover:bg-sky-900 border-sky-400 text-sky-100'
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                {/* Compact hand readout + tactical guidance + accessible mini cards */}
+                <div className="flex items-center gap-3 overflow-x-auto pb-0.5 sm:pb-0">
+                  <div className="shrink-0 pr-3 border-r border-[#c9a35a]/30 leading-tight">
+                    <div className="text-[9px] uppercase tracking-[0.18em] text-[#c9a35a]">
+                      {handGuidance.statusLabel}
+                    </div>
+                    <div
+                      style={{ fontFamily: 'Georgia, serif' }}
+                      className={`text-xl font-bold tabular-nums leading-none mt-0.5 ${
+                        handGuidance.isPureSabacc
+                          ? 'text-[#7fdcc0]'
+                          : handGuidance.tone === 'brass'
+                          ? 'text-[#f2d99a]'
+                          : 'text-[#d9e1eb]'
                       }`}
                     >
-                      {swapMode ? 'Cancel Swap' : 'Swap [W]'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAction('stand')}
-                      data-sabacc-action="stand"
-                      className="min-h-[42px] px-3.5 bg-amber-500 hover:bg-amber-400 border border-amber-200 text-[#1d1004] text-xs font-hud-mono font-black cursor-pointer"
-                    >
-                      Stand [S]
-                    </button>
-                    {canRaise && (
+                      {formatSignedTotal(mySeat.handTotal)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {mySeat.hand.map((card, i) => (
+                      <MiniArtDecoCard
+                        key={card.id}
+                        card={card}
+                        index={i}
+                        compact={cameraMode === 'firstPerson' && !swapMode}
+                        selectable={isMyTurn && swapMode && toCall === 0}
+                        selected={selectedCardIdx === i}
+                        hintSwap={handGuidance.bestSwapIndex === i}
+                        onClick={() => handleCardSelect(i)}
+                      />
+                    ))}
+                  </div>
+                  <span className="hidden lg:block text-[11px] text-[#c5b9a2] max-w-[200px] leading-snug">
+                    {handGuidance.hint}
+                  </span>
+                </div>
+
+                {/* Action buttons */}
+                <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                  {!isMyTurn ? (
+                    <div className="px-3 py-2 text-xs text-[#d6c6a5] whitespace-nowrap">
+                      Waiting for {activeSeat?.name || 'opponent'}...
+                    </div>
+                  ) : toCall > 0 ? (
+                    <>
                       <button
                         type="button"
-                        onClick={() => handleAction('raise', { amount: table.tableStake })}
-                        className="min-h-[42px] px-3 bg-[#35220a] hover:bg-amber-800 border border-amber-500 text-amber-200 text-xs font-hud-mono font-bold cursor-pointer tabular-nums"
+                        onClick={() => handleAction('call')}
+                        disabled={credits < toCall}
+                        className="min-h-[42px] px-4 bg-[#145242] hover:bg-[#1a6a55] border border-[#62d2b4] text-[#ecfaf5] text-xs font-semibold tabular-nums whitespace-nowrap cursor-pointer disabled:opacity-40"
                       >
-                        Raise +{table.tableStake}
+                        Call +{toCall} [C]
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleAction('fold')}
-                      className="min-h-[42px] px-3 bg-[#381414] hover:bg-rose-800 border border-rose-500/80 text-rose-100 text-xs font-hud-mono font-bold cursor-pointer"
-                    >
-                      Fold [F]
-                    </button>
-                  </>
-                )}
+                      <button
+                        type="button"
+                        onClick={() => handleAction('fold')}
+                        className="min-h-[42px] px-4 bg-[#3a161d] hover:bg-[#4f1e27] border border-[#c26373] text-[#f8e6e9] text-xs font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        Fold [F]
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleAction('draw')}
+                        disabled={mySeat.hand.length >= 5}
+                        data-sabacc-action="draw"
+                        className="min-h-[42px] px-3.5 bg-[#124a3c] hover:bg-[#196350] border border-[#5ac4a5] text-[#ecf9f5] text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-40"
+                      >
+                        Draw [D]
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSwapMode((m) => !m)}
+                        data-sabacc-action="swap"
+                        className={`min-h-[42px] px-3.5 border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                          swapMode
+                            ? 'bg-[#c9a35a] border-[#f2d99a] text-[#14100a]'
+                            : 'bg-[#1a222b] hover:bg-[#25303d] border-[#6b95b0] text-[#dcebf4]'
+                        }`}
+                      >
+                        {swapMode ? 'Cancel' : 'Swap [W]'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAction('stand')}
+                        data-sabacc-action="stand"
+                        className="min-h-[42px] px-4 bg-[#c9a35a] hover:bg-[#dab870] border border-[#f2d99a] text-[#14100a] text-xs font-bold whitespace-nowrap cursor-pointer"
+                      >
+                        Stand [S]
+                      </button>
+                      {canRaise && (
+                        <button
+                          type="button"
+                          onClick={() => setRaiseOpen((o) => !o)}
+                          className={`min-h-[42px] px-3 border text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                            raiseOpen
+                              ? 'bg-[#3d2d15] border-[#f2d99a] text-[#f5e4bc]'
+                              : 'bg-[#211b13] hover:bg-[#312718] border-[#c9a35a]/65 text-[#ead4a1]'
+                          }`}
+                        >
+                          Raise [R]
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleAction('fold')}
+                        className="min-h-[42px] px-3 bg-[#32141a] hover:bg-[#491d26] border border-[#a95462]/80 text-[#f5dfe3] text-xs font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        Fold [F]
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           )}
 
           {/* RESULT / SHOWDOWN PHASE */}
           {table.phase === 'RESULT' && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <span
-                  className={`px-2.5 py-1 text-xs font-hud-mono font-black uppercase border ${
-                    mySeat?.isWinner
-                      ? 'bg-emerald-950 border-emerald-400 text-emerald-200'
-                      : 'bg-[#2a1414] border-rose-500/70 text-rose-200'
-                  }`}
-                >
-                  {mySeat?.isPureSabacc && mySeat.isWinner
-                    ? 'PURE SABACC!'
-                    : mySeat?.isWinner
-                    ? `WON +${mySeat.lastPayout} CR`
-                    : 'HOUSE / RIVAL WIN'}
-                </span>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-hud-mono text-amber-100">
-                  {occupiedSeats
-                    .filter((s) => s.status !== 'waiting')
-                    .map((s) => (
-                      <span
-                        key={s.seatIndex}
-                        className={`px-2 py-0.5 border tabular-nums ${
-                          s.isWinner
-                            ? 'border-emerald-400 bg-emerald-950/70 text-emerald-100 font-bold'
-                            : 'border-amber-800/60 bg-black/35 text-amber-200/80'
-                        }`}
-                      >
-                        {s.playerId === effectiveId ? 'You' : s.name}:{' '}
-                        {s.status === 'folded'
-                          ? 'Fold'
-                          : s.handTotal === null
-                          ? '—'
-                          : s.handTotal > 0
-                          ? `+${s.handTotal}`
-                          : s.handTotal}
-                      </span>
-                    ))}
+            <div className="flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#c9a35a]/25 pb-2">
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span
+                    style={{ fontFamily: 'Georgia, serif' }}
+                    className={`text-base font-bold ${
+                      mySeat?.isWinner ? 'text-[#7fdcc0]' : 'text-[#e8c87e]'
+                    }`}
+                  >
+                    {mySeat?.isPureSabacc && mySeat.isWinner
+                      ? 'Pure Sabacc'
+                      : mySeat?.isWinner
+                      ? `Won +${mySeat.lastPayout} CR`
+                      : 'Showdown Complete'}
+                  </span>
+                  <span className="text-xs text-[#d6c6a5]">{showdownReason}</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleNextHand}
+                  data-sabacc-next="true"
+                  className="min-h-[42px] px-6 bg-[#c9a35a] hover:bg-[#dab870] border border-[#f2d99a] text-[#14100a] text-xs sm:text-sm font-bold tracking-wide whitespace-nowrap cursor-pointer"
+                >
+                  Next Hand
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={handleNextHand}
-                data-sabacc-next="true"
-                className="min-h-[42px] px-5 bg-amber-400 hover:bg-amber-300 border-2 border-amber-100 text-[#1d1004] text-xs sm:text-sm font-hud-mono font-black uppercase tracking-wider cursor-pointer ml-auto"
-              >
-                Next Hand
-              </button>
+              <div className="flex flex-wrap items-stretch gap-2.5 overflow-x-auto pb-0.5">
+                {occupiedSeats
+                  .filter((s) => s.status !== 'waiting')
+                  .map((s) => (
+                    <div
+                      key={s.seatIndex}
+                      className={`flex flex-col gap-1.5 px-2.5 py-2 border min-w-[140px] ${
+                        s.isWinner
+                          ? 'bg-[#0b2a22]/85 border-[#52cca5]'
+                          : 'bg-[#171920]/85 border-[#c9a35a]/25'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold truncate max-w-[100px]">
+                          {s.playerId === effectiveId ? 'You' : s.name}
+                        </span>
+                        <span
+                          className={`font-bold tabular-nums ${
+                            s.isWinner ? 'text-[#7fdcc0]' : 'text-[#d6c6a5]'
+                          }`}
+                        >
+                          {s.status === 'folded' ? 'Fold' : formatSignedTotal(s.handTotal)}
+                        </span>
+                      </div>
+                      {s.status !== 'folded' && s.hand.length > 0 && (
+                        <div className="flex items-center gap-1">
+                          {s.hand.map((card, i) => (
+                            <MiniArtDecoCard key={card.id} card={card} index={i} compact />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+              </div>
             </div>
           )}
         </div>

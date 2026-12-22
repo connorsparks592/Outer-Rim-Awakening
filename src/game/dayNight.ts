@@ -111,7 +111,7 @@ const KEYFRAMES: SkyKeyframe[] = [
     mid: 0x8ab8db,
     horizon: 0xffb878,
     ground: 0xcc6528,
-    fog: 0xf0aa6a,
+    fog: 0xec9e58,
     sunColor: 0xffdca8,
     sunIntensity: 2.05,
     hemiSky: 0xcce3ff,
@@ -120,61 +120,61 @@ const KEYFRAMES: SkyKeyframe[] = [
     fillColor: 0xffe2bd,
     fillIntensity: 0.45,
     nightFactor: 0.16,
-    fogNearScale: 1.0,
-    fogFarScale: 1.05,
+    fogNearScale: 0.94,
+    fogFarScale: 1.06,
     practicalBoost: 0.72,
-    exposure: 1.08,
+    exposure: 1.06,
   },
-  // 09:00 Bright Desert Morning — crisp turquoise sky & vivid sunlit orange sand
+  // 09:00 Bright Desert Morning — crisp turquoise sky & suspended orange sand haze
   {
     t: 0.375,
     zenith: 0x2d87d4,
     mid: 0x7ac3ed,
-    horizon: 0xf7cfa0,
+    horizon: 0xf7c288,
     ground: 0xe07b34,
-    fog: 0xf2c692,
+    fog: 0xf0ad6c,
     sunColor: 0xfff5dc,
     sunIntensity: 2.65,
     hemiSky: 0xdff2ff,
     hemiGround: 0xd97530,
-    hemiIntensity: 1.24,
+    hemiIntensity: 1.04,
     fillColor: 0xbde0ff,
-    fillIntensity: 0.56,
+    fillIntensity: 0.44,
     nightFactor: 0.0,
-    fogNearScale: 1.05,
-    fogFarScale: 1.16,
+    fogNearScale: 0.98,
+    fogFarScale: 1.12,
     practicalBoost: 0.32,
-    exposure: 1.1,
+    exposure: 1.08,
   },
-  // 12:30 Blazing Tatooine Midday — bright open desert sky, luminous orange-sand bounce
+  // 12:30 Blazing Tatooine Midday — crisp high-res sky, luminous airborne sand haze
   {
     t: 0.52,
     zenith: 0x2682d6,
     mid: 0x78c7f2,
-    horizon: 0xfcdab0,
+    horizon: 0xfcc990,
     ground: 0xe8863c,
-    fog: 0xf5ce9e,
+    fog: 0xf2b574,
     sunColor: 0xfffaf0,
     sunIntensity: 2.95,
     hemiSky: 0xe8f6ff,
     hemiGround: 0xe07b34,
-    hemiIntensity: 1.36,
+    hemiIntensity: 1.08,
     fillColor: 0xcce8ff,
-    fillIntensity: 0.62,
+    fillIntensity: 0.46,
     nightFactor: 0.0,
-    fogNearScale: 1.12,
-    fogFarScale: 1.24,
+    fogNearScale: 1.04,
+    fogFarScale: 1.16,
     practicalBoost: 0.24,
-    exposure: 1.12,
+    exposure: 1.08,
   },
-  // 16:00 Golden Desert Afternoon — rich sunlit orange sandstone & crisp slate-blue shadows
+  // 16:00 Golden Desert Afternoon — rich sunlit orange sandstone & dusty amber haze
   {
     t: 0.667,
     zenith: 0x2c78c4,
     mid: 0x7cb4e0,
-    horizon: 0xfcc07e,
+    horizon: 0xfcb56b,
     ground: 0xd8702c,
-    fog: 0xeda868,
+    fog: 0xea9a54,
     sunColor: 0xffe2a8,
     sunIntensity: 2.9,
     hemiSky: 0xcbe4ff,
@@ -183,19 +183,19 @@ const KEYFRAMES: SkyKeyframe[] = [
     fillColor: 0x9ac4f0,
     fillIntensity: 0.42,
     nightFactor: 0.0,
-    fogNearScale: 1.1,
-    fogFarScale: 1.22,
+    fogNearScale: 0.96,
+    fogFarScale: 1.08,
     practicalBoost: 0.55,
     exposure: 1.04,
   },
-  // 17:18 Iconic Binary Sunset — dramatic amber-orange key light vs cool twilight shadows
+  // 17:18 Iconic Binary Sunset — dramatic amber-orange key light through dusty air
   {
     t: 0.721,
     zenith: 0x244d8f,
     mid: 0x926e8a,
-    horizon: 0xff9f52,
+    horizon: 0xff9845,
     ground: 0xbe5a22,
-    fog: 0xe08a4c,
+    fog: 0xdc7f40,
     sunColor: 0xffc275,
     sunIntensity: 2.55,
     hemiSky: 0xc0b2de,
@@ -204,8 +204,8 @@ const KEYFRAMES: SkyKeyframe[] = [
     fillColor: 0x8cb0e0,
     fillIntensity: 0.46,
     nightFactor: 0.16,
-    fogNearScale: 1.04,
-    fogFarScale: 1.16,
+    fogNearScale: 0.92,
+    fogFarScale: 1.04,
     practicalBoost: 1.15,
     exposure: 1.05,
   },
@@ -514,9 +514,15 @@ export function createDynamicSkyDome(): DynamicSkyRig {
         float glow2 = pow(s2, 18.0) * 0.28 + pow(s2, 260.0) * 0.58;
         col += (vec3(1.0, 0.62, 0.30) * glow2 + vec3(1.0, 0.78, 0.50) * disc2 * 2.0) * vis2 * (1.0 - uNightFactor * 0.85);
 
+        // Atmospheric sand haze suspended along the lower desert horizon (zero fill-rate bloat!)
+        float dustBand = exp(-max(h, 0.0) * 5.2) * (1.0 - uNightFactor * 0.65);
+        float dustDrift = 0.88 + 0.12 * sin(atan(dir.z, dir.x) * 3.0 + uTime * 0.18);
+        vec3 sandHazeCol = mix(uHorizonColor, vec3(0.94, 0.56, 0.28), 0.42);
+        col = mix(col, sandHazeCol, dustBand * 0.46 * dustDrift);
+
         // Subtle atmospheric horizon scatter band during dusk & dawn
-        float horizonGlow = exp(-abs(h) * 6.5) * (0.14 + (1.0 - uNightFactor) * 0.08);
-        col += uHorizonColor * horizonGlow * 0.16;
+        float horizonGlow = exp(-abs(h) * 6.0) * (0.22 + (1.0 - uNightFactor) * 0.12);
+        col += uHorizonColor * horizonGlow * 0.2;
 
         gl_FragColor = vec4(col, 1.0);
       }

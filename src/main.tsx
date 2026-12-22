@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { CloudErrorBoundary } from './components/CloudErrorBoundary.tsx';
 import './index.css';
 
 interface ErrorBoundaryState {
@@ -64,6 +65,8 @@ class AppErrorBoundary extends React.Component<
 
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
-    <App />
+    <CloudErrorBoundary>
+      <App />
+    </CloudErrorBoundary>
   </AppErrorBoundary>
 );

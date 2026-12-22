@@ -1062,7 +1062,7 @@ function createStreetFlagstoneTextures(): {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 4;
+    t.anisotropy = 12;
     if (isColor) t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };

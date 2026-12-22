@@ -6,7 +6,7 @@ import {
   computeClassStats,
   getClassDef,
   isValidClassId,
-} from './classes';
+} from './classes.ts';
 import {
   EMPTY_ROOM_TTL_MS,
   ROOM_CODE_ALPHABET,
@@ -19,14 +19,20 @@ import {
   routeHostClientMessage,
   sanitizeDisplayName,
   type ServerMessage,
-} from './multiplayerProtocol';
+} from './multiplayerProtocol.ts';
 import {
   applyRadialDeadzone,
   createGamepadEdgeState,
   pollXboxGamepad,
-} from './gamepad';
-import { ServerRoomSimulation } from './serverRaceSim';
-import { createAnnouncerTracker, deriveRaceAnnouncements } from './raceAnnouncer';
+} from './gamepad.ts';
+import { ServerRoomSimulation } from './serverRaceSim.ts';
+import { createAnnouncerTracker, deriveRaceAnnouncements } from './raceAnnouncer.ts';
+import { getMaxTradeableQty } from './items.ts';
+import {
+  CombatSimulation,
+  KRAYT_TELEGRAPH_COOLDOWN_SEC,
+  KRAYT_TELEGRAPH_DURATION_SEC,
+} from './combatEngine.ts';
 
 test('all playable classes exist with valid stats', () => {
   assert.equal(CLASS_ORDER.length, 4);
@@ -139,7 +145,7 @@ import {
   getSeatSlotTransform,
   mapRotatedPointerDelta,
   mapRotatedStickVector,
-} from './seats';
+} from './seats.ts';
 import {
   cameraYawForBodyYaw,
   createPerfGovernor,
@@ -148,7 +154,7 @@ import {
   recordPerfSample,
   selectInitialPerfTier,
   shouldRenderPodraceBroadcast,
-} from './perfOptimizer';
+} from './perfOptimizer.ts';
 
 test('dual seat slots sit side-by-side without overlapping and podiums face viewers', () => {
   for (const seat of MOS_ESPA_SEATS) {
@@ -229,7 +235,7 @@ test('perfOptimizer picks device tier and adapts smoothly on frame drops', () =>
   }
   assert.equal(changed, true);
   assert.equal(gov.tier, 'balanced');
-  assert.ok(getPerfConfig('balanced').pixelRatioCap < getPerfConfig('high').pixelRatioCap);
+  assert.ok(getPerfConfig('balanced').shadowMapInterval > getPerfConfig('high').shadowMapInterval);
 
   // Recover back to high only after sustained fast frames
   let recovered = false;
@@ -275,7 +281,7 @@ import {
   computeTaxiFare,
   getDroidColorPreset,
   sanitizeCompanionDroid,
-} from './droids';
+} from './droids.ts';
 
 test('companion droids expose 8 distinct colors and meaningful active/passive perks', () => {
   assert.ok(DROID_COLORS.length >= 8);
@@ -352,7 +358,7 @@ test('RoomRegistry manages party invites, shared mission credit, companion sync,
   assert.equal(p2After?.partyId, null);
 });
 
-test('getEffectiveBroadcastIntervalSec delivers 60fps seat monitors on real GPUs', () => {
+test('getEffectiveBroadcastIntervalSec delivers 30fps+ seat monitors on real GPUs', () => {
   const perfCfg = getPerfConfig('performance');
   assert.equal(
     getEffectiveBroadcastIntervalSec(perfCfg, {
@@ -360,7 +366,7 @@ test('getEffectiveBroadcastIntervalSec delivers 60fps seat monitors on real GPUs
       spectatorCamMode: 'stand',
       isSoftwareGl: false,
     }),
-    0
+    0.033
   );
   assert.equal(
     getEffectiveBroadcastIntervalSec(perfCfg, {
@@ -376,7 +382,7 @@ test('getEffectiveBroadcastIntervalSec delivers 60fps seat monitors on real GPUs
       spectatorCamMode: 'stand',
       isSoftwareGl: true,
     }),
-    perfCfg.broadcastIntervalSec
+    Math.max(perfCfg.broadcastIntervalSec, 0.1)
   );
 });
 
@@ -401,6 +407,36 @@ test('ServerRoomSimulation drives authoritative podraces, wagers, and settlement
   assert.equal(settled.length, 1);
   assert.equal(settled[0].playerId, 'p1');
   assert.ok(sim.dayTime !== initialDayTime);
+  assert.equal(sim.status, 'FINISHED');
+});
+
+test('ServerRoomSimulation supports canceling open bets and refunds all-DNF voided heats', () => {
+  const sim = new ServerRoomSimulation();
+  const first = sim.placeBet('p1', 'twin_sun', 60);
+  assert.equal(first.ok, true);
+  if (first.ok) assert.equal(first.bet.heatNumber, sim.heatNumber);
+
+  const cancelled = sim.cancelBet('p1');
+  assert.equal(cancelled.ok, true);
+  if (cancelled.ok) assert.equal(cancelled.bet.amount, 60);
+  assert.equal(sim.getPlayerBet('p1'), null);
+
+  // Re-bet after canceling, then start and verify cancel is blocked once LIVE
+  const second = sim.placeBet('p1', 'crimson_dart', 45);
+  assert.equal(second.ok, true);
+  assert.equal(sim.startRaceNow(), true);
+  assert.equal(sim.cancelBet('p1').ok, false);
+
+  // Simulate all pods DNF -> heat voids and bettor receives full refund
+  for (const r of sim.racers) {
+    r.dnf = true;
+    r.speed = 0;
+  }
+  const settlements = sim.step(0.1, true);
+  assert.equal(settlements.length, 1);
+  assert.equal(settlements[0].won, false);
+  assert.equal(settlements[0].payout, 45);
+  assert.match(settlements[0].message, /refund/i);
   assert.equal(sim.status, 'FINISHED');
 });
 
@@ -628,11 +664,446 @@ test('routeHostClientMessage runs authoritative Host-as-Server room, party, seat
     1090
   );
   assert.ok(inbox.p1.some((m) => m.type === 'race:betResult' && m.ok && m.bet?.amount === 40));
+  routeHostClientMessage(reg, 'p1', { type: 'race:cancelBet' }, sendToPlayer, broadcastToRoom, 1095);
+  assert.ok(inbox.p1.some((m) => m.type === 'race:cancelResult' && m.ok && m.refundAmount === 40));
+  routeHostClientMessage(
+    reg,
+    'p1',
+    { type: 'race:bet', racerId: 'dune_viper', amount: 55 },
+    sendToPlayer,
+    broadcastToRoom,
+    1098
+  );
+  assert.ok(inbox.p1.some((m) => m.type === 'race:betResult' && m.ok && m.bet?.amount === 55));
   routeHostClientMessage(reg, 'p1', { type: 'race:start' }, sendToPlayer, broadcastToRoom, 1100);
   assert.ok(inbox.p2.some((m) => m.type === 'race:sync' && m.snapshot.status === 'LIVE'));
+  routeHostClientMessage(reg, 'p1', { type: 'race:cancelBet' }, sendToPlayer, broadcastToRoom, 1110);
+  assert.ok(inbox.p1.some((m) => m.type === 'race:cancelResult' && !m.ok));
 });
 
+test('chat channels, sanitization, rate limits, recent history, and emotes route properly', () => {
+  const reg = new RoomRegistry();
+  const inbox: Record<string, ServerMessage[]> = { p1: [], p2: [], p3: [], p4: [] };
+  const sendToPlayer = (targetId: string, payload: ServerMessage) => {
+    if (!inbox[targetId]) inbox[targetId] = [];
+    inbox[targetId].push(payload);
+  };
+  const broadcastToRoom = (roomCode: string, payload: ServerMessage, excludeId?: string) => {
+    for (const p of reg.getRoomPlayers(roomCode)) {
+      if (p.id !== excludeId) sendToPlayer(p.id, payload);
+    }
+  };
 
+  routeHostClientMessage(
+    reg,
+    'p1',
+    { type: 'room:join', roomCode: 'CANT01', player: { name: 'Han', classId: 'smuggler', zone: 'cantina', x: 0, y: 0, z: 0, yaw: 0, hp: 95, maxHp: 95 } },
+    sendToPlayer,
+    broadcastToRoom,
+    1000
+  );
+  routeHostClientMessage(
+    reg,
+    'p2',
+    { type: 'room:join', roomCode: 'CANT01', player: { name: 'Luke', classId: 'bounty_hunter', zone: 'cantina', x: 2, y: 0, z: 0, yaw: 0, hp: 120, maxHp: 120 } },
+    sendToPlayer,
+    broadcastToRoom,
+    1010
+  );
+  routeHostClientMessage(
+    reg,
+    'p3',
+    { type: 'room:join', roomCode: 'CANT01', player: { name: 'Leia', classId: 'shadow_scout', zone: 'spaceport', x: 0, y: 0, z: 0, yaw: 0, hp: 100, maxHp: 100 } },
+    sendToPlayer,
+    broadcastToRoom,
+    1020
+  );
 
+  // Room chat reaches all players in room, sanitized
+  routeHostClientMessage(reg, 'p1', { type: 'chat:send', channel: 'room', text: '  Meet\u0007 at   the bar!  ' }, sendToPlayer, broadcastToRoom, 2000);
+  assert.ok(inbox.p3.some((m) => m.type === 'chat:message' && m.message.channel === 'room' && m.message.text === 'Meet at the bar!'));
 
+  // Rate limit blocks immediate follow-up (<300ms)
+  routeHostClientMessage(reg, 'p1', { type: 'chat:send', channel: 'room', text: 'Spam' }, sendToPlayer, broadcastToRoom, 2100);
+  assert.ok(inbox.p1.some((m) => m.type === 'chat:error'));
 
+  // Zone chat from cantina reaches p1 & p2, NOT p3 in spaceport
+  routeHostClientMessage(reg, 'p1', { type: 'chat:send', channel: 'zone', text: 'Drinks on me' }, sendToPlayer, broadcastToRoom, 2500);
+  assert.ok(inbox.p2.some((m) => m.type === 'chat:message' && m.message.channel === 'zone' && m.message.text === 'Drinks on me'));
+  assert.equal(inbox.p3.some((m) => m.type === 'chat:message' && m.message.channel === 'zone'), false);
+
+  // Party chat requires a party, then filters to party members only
+  routeHostClientMessage(reg, 'p1', { type: 'chat:send', channel: 'party', text: 'Secret' }, sendToPlayer, broadcastToRoom, 3000);
+  assert.ok(inbox.p1.some((m) => m.type === 'chat:error' && /party/i.test(m.message)));
+
+  routeHostClientMessage(reg, 'p1', { type: 'party:invite', targetId: 'p2' }, sendToPlayer, broadcastToRoom, 3100);
+  routeHostClientMessage(reg, 'p2', { type: 'party:respond', fromId: 'p1', accept: true }, sendToPlayer, broadcastToRoom, 3200);
+  routeHostClientMessage(reg, 'p1', { type: 'chat:send', channel: 'party', text: 'Squad move out' }, sendToPlayer, broadcastToRoom, 3500);
+  assert.ok(inbox.p2.some((m) => m.type === 'chat:message' && m.message.channel === 'party' && m.message.text === 'Squad move out'));
+  assert.equal(inbox.p3.some((m) => m.type === 'chat:message' && m.message.channel === 'party'), false);
+
+  // New joiner receives recent non-party chat history filtered to room + their zone
+  routeHostClientMessage(
+    reg,
+    'p4',
+    { type: 'room:join', roomCode: 'CANT01', player: { name: 'Lando', classId: 'smuggler', zone: 'cantina', x: 1, y: 0, z: 1, yaw: 0, hp: 95, maxHp: 95 } },
+    sendToPlayer,
+    broadcastToRoom,
+    3600
+  );
+  const initP4 = inbox.p4.find((m) => m.type === 'room:init');
+  assert.ok(initP4 && initP4.type === 'room:init');
+  assert.equal(initP4.recentChat?.length, 2);
+  assert.equal(initP4.recentChat?.some((m) => m.channel === 'party'), false);
+
+  // Emote broadcasts and records activeEmote on player state
+  routeHostClientMessage(reg, 'p2', { type: 'player:emote', emoteId: 'toast' }, sendToPlayer, broadcastToRoom, 4000);
+  assert.ok(inbox.p1.some((m) => m.type === 'player:emoted' && m.event.playerId === 'p2' && m.event.emoteId === 'toast'));
+  const p2State = reg.getRoomPlayers('CANT01').find((p) => p.id === 'p2');
+  assert.equal(p2State?.activeEmote, 'toast');
+});
+
+test('locked trade escrow prevents bait-and-switch, enforces tradeable limits, commits atomically, and cleans up on leave', () => {
+  assert.equal(getMaxTradeableQty('dl18_blaster', 1), 0);
+  assert.equal(getMaxTradeableQty('dl18_blaster', 2), 1);
+  assert.equal(getMaxTradeableQty('bounty_puck', 1), 0);
+  assert.equal(getMaxTradeableQty('bacta_vial', 3), 3);
+
+  const reg = new RoomRegistry();
+  const inbox: Record<string, ServerMessage[]> = { a: [], b: [] };
+  const sendToPlayer = (targetId: string, payload: ServerMessage) => {
+    if (!inbox[targetId]) inbox[targetId] = [];
+    inbox[targetId].push(payload);
+  };
+  const broadcastToRoom = (roomCode: string, payload: ServerMessage, excludeId?: string) => {
+    for (const p of reg.getRoomPlayers(roomCode)) {
+      if (p.id !== excludeId) sendToPlayer(p.id, payload);
+    }
+  };
+
+  routeHostClientMessage(
+    reg,
+    'a',
+    { type: 'room:join', roomCode: 'TRD001', player: { name: 'Din', classId: 'bounty_hunter', zone: 'cantina', x: 0, y: 0, z: 0, yaw: 0, hp: 120, maxHp: 120 } },
+    sendToPlayer,
+    broadcastToRoom,
+    1000
+  );
+  routeHostClientMessage(
+    reg,
+    'b',
+    { type: 'room:join', roomCode: 'TRD001', player: { name: 'Peli', classId: 'smuggler', zone: 'cantina', x: 1, y: 0, z: 0, yaw: 0, hp: 95, maxHp: 95 } },
+    sendToPlayer,
+    broadcastToRoom,
+    1010
+  );
+
+  // Request trade with holdings snapshot
+  routeHostClientMessage(
+    reg,
+    'a',
+    {
+      type: 'trade:request',
+      targetId: 'b',
+      credits: 200,
+      items: [
+        { id: 'bacta_vial', qty: 3 },
+        { id: 'bounty_puck', qty: 1 }, // non-tradeable, must be stripped
+        { id: 'dl18_blaster', qty: 1 }, // keepMinQty=1, max tradeable=0
+      ],
+    },
+    sendToPlayer,
+    broadcastToRoom,
+    1100
+  );
+  const invited = inbox.b.find((m) => m.type === 'trade:invited');
+  assert.ok(invited && invited.type === 'trade:invited');
+  const tradeId = invited.tradeId;
+
+  routeHostClientMessage(
+    reg,
+    'b',
+    {
+      type: 'trade:respond',
+      tradeId,
+      accept: true,
+      credits: 50,
+      items: [{ id: 'beskar_charm', qty: 1 }],
+    },
+    sendToPlayer,
+    broadcastToRoom,
+    1200
+  );
+  assert.ok(inbox.a.some((m) => m.type === 'trade:sync' && m.session.status === 'active'));
+
+  // Offer update clamps to holdings and strips non-tradeable items
+  routeHostClientMessage(
+    reg,
+    'a',
+    {
+      type: 'trade:updateOffer',
+      tradeId,
+      credits: 500, // clamped to 200
+      items: [
+        { id: 'bacta_vial', qty: 2 },
+        { id: 'bounty_puck', qty: 1 },
+      ],
+    },
+    sendToPlayer,
+    broadcastToRoom,
+    1300
+  );
+  routeHostClientMessage(
+    reg,
+    'b',
+    {
+      type: 'trade:updateOffer',
+      tradeId,
+      credits: 0,
+      items: [{ id: 'beskar_charm', qty: 1 }],
+    },
+    sendToPlayer,
+    broadcastToRoom,
+    1310
+  );
+
+  // Lock both sides
+  routeHostClientMessage(reg, 'a', { type: 'trade:setLocked', tradeId, locked: true }, sendToPlayer, broadcastToRoom, 1400);
+  routeHostClientMessage(reg, 'b', { type: 'trade:setLocked', tradeId, locked: true }, sendToPlayer, broadcastToRoom, 1410);
+
+  // Player A confirms first
+  routeHostClientMessage(reg, 'a', { type: 'trade:confirm', tradeId }, sendToPlayer, broadcastToRoom, 1420);
+  const afterAConfirm = inbox.b[inbox.b.length - 1];
+  assert.ok(afterAConfirm.type === 'trade:sync' && afterAConfirm.session.a.confirmed && afterAConfirm.session.b.locked);
+
+  // Anti-bait-and-switch: editing an offer unlocks AND unconfirms BOTH sides
+  routeHostClientMessage(
+    reg,
+    'b',
+    { type: 'trade:updateOffer', tradeId, credits: 0, items: [] },
+    sendToPlayer,
+    broadcastToRoom,
+    1430
+  );
+  const afterEdit = inbox.a[inbox.a.length - 1];
+  assert.ok(
+    afterEdit.type === 'trade:sync' &&
+      !afterEdit.session.a.locked &&
+      !afterEdit.session.a.confirmed &&
+      !afterEdit.session.b.locked &&
+      !afterEdit.session.b.confirmed
+  );
+
+  // Confirm must fail while unlocked
+  routeHostClientMessage(reg, 'a', { type: 'trade:confirm', tradeId }, sendToPlayer, broadcastToRoom, 1440);
+  assert.ok(inbox.a.some((m) => m.type === 'trade:error' && /lock/i.test(m.message)));
+
+  // Re-offer, dual lock, and dual confirm -> atomic commit with shared txId
+  routeHostClientMessage(
+    reg,
+    'b',
+    { type: 'trade:updateOffer', tradeId, credits: 0, items: [{ id: 'beskar_charm', qty: 1 }] },
+    sendToPlayer,
+    broadcastToRoom,
+    1450
+  );
+  routeHostClientMessage(reg, 'a', { type: 'trade:setLocked', tradeId, locked: true }, sendToPlayer, broadcastToRoom, 1460);
+  routeHostClientMessage(reg, 'b', { type: 'trade:setLocked', tradeId, locked: true }, sendToPlayer, broadcastToRoom, 1470);
+  routeHostClientMessage(reg, 'a', { type: 'trade:confirm', tradeId }, sendToPlayer, broadcastToRoom, 1480);
+  routeHostClientMessage(reg, 'b', { type: 'trade:confirm', tradeId }, sendToPlayer, broadcastToRoom, 1490);
+
+  const commitA = inbox.a.find((m) => m.type === 'trade:committed');
+  const commitB = inbox.b.find((m) => m.type === 'trade:committed');
+  assert.ok(commitA && commitA.type === 'trade:committed');
+  assert.ok(commitB && commitB.type === 'trade:committed');
+  assert.equal(commitA.payload.txId, commitB.payload.txId);
+  assert.equal(commitA.payload.sentCredits, 200);
+  assert.deepEqual(commitA.payload.sentItems, [{ id: 'bacta_vial', qty: 2 }]);
+  assert.deepEqual(commitA.payload.receivedItems, [{ id: 'beskar_charm', qty: 1 }]);
+  assert.equal(commitB.payload.receivedCredits, 200);
+  assert.deepEqual(commitB.payload.receivedItems, [{ id: 'bacta_vial', qty: 2 }]);
+  assert.deepEqual(commitB.payload.sentItems, [{ id: 'beskar_charm', qty: 1 }]);
+
+  // Disconnect / room:leave cancels an active trade and notifies partner
+  routeHostClientMessage(
+    reg,
+    'a',
+    { type: 'trade:request', targetId: 'b', credits: 10, items: [] },
+    sendToPlayer,
+    broadcastToRoom,
+    2000
+  );
+  const inv2 = [...inbox.b].reverse().find((m) => m.type === 'trade:invited');
+  assert.ok(inv2 && inv2.type === 'trade:invited');
+  routeHostClientMessage(
+    reg,
+    'b',
+    { type: 'trade:respond', tradeId: inv2.tradeId, accept: true, credits: 10, items: [] },
+    sendToPlayer,
+    broadcastToRoom,
+    2010
+  );
+  routeHostClientMessage(reg, 'a', { type: 'room:leave' }, sendToPlayer, broadcastToRoom, 2020);
+  assert.ok(inbox.b.some((m) => m.type === 'trade:closed' && m.tradeId === inv2.tradeId));
+});
+
+test('CombatSimulation tracks threat/aggro, Krayt Phase 2 enrage, Seismic Slam telegraphs, loot drops, and boss respawn', () => {
+  const sim = new CombatSimulation();
+  const p1 = { id: 'p1', name: 'Din', zone: 'jundland', x: -0.6, y: 0, z: -26, hp: 120 };
+  const p2 = { id: 'p2', name: 'Fennec', zone: 'jundland', x: 2.0, y: 0, z: -26, hp: 100 };
+  const players = [p1, p2];
+
+  // Damage clamps to [1..68] and flags crit >= 34
+  const clamped = sim.hitEnemy(p1, 'krayt_apex_boss', 999, undefined, players, 1000);
+  assert.equal(clamped.ok, true);
+  if (!clamped.ok) return;
+  assert.equal(clamped.damageEvent.amount, 68);
+  assert.equal(clamped.damageEvent.isCrit, true);
+  assert.equal(clamped.damageEvent.aggroTargetId, 'p1');
+
+  // Higher cumulative threat from p2 swaps boss aggro to p2
+  sim.hitEnemy(p2, 'krayt_apex_boss', 50, undefined, players, 1200);
+  const swapHit = sim.hitEnemy(p2, 'krayt_apex_boss', 50, undefined, players, 1400);
+  assert.equal(swapHit.ok, true);
+  if (swapHit.ok) {
+    assert.equal(swapHit.damageEvent.aggroTargetId, 'p2');
+  }
+
+  // Step until Krayt Seismic Slam telegraph starts, progresses, and emits AoE burst
+  let sawTelegraph = false;
+  let burstCount = 0;
+  const totalSteps = Math.ceil((KRAYT_TELEGRAPH_COOLDOWN_SEC + KRAYT_TELEGRAPH_DURATION_SEC + 1) / 0.1);
+  for (let i = 0; i < totalSteps; i++) {
+    const step = sim.step(0.1, players, 2000 + i * 100);
+    if (step.snapshot.raidBossStatus.telegraphActive) sawTelegraph = true;
+    burstCount += step.aoeBursts.length;
+  }
+  assert.equal(sawTelegraph, true);
+  assert.ok(burstCount >= 1);
+
+  // Drive boss below 50% HP -> Phase 2 Enraged, then kill for participant loot cache (krayt_pearl)
+  let t = 20_000;
+  let killedBoss = false;
+  let lootId = '';
+  for (let i = 0; i < 15; i++) {
+    t += 150;
+    const hit = sim.hitEnemy(i % 2 === 0 ? p1 : p2, 'krayt_apex_boss', 60, undefined, players, t);
+    if (hit.ok && hit.defeatedEvent) {
+      killedBoss = true;
+      assert.equal(hit.defeatedEvent.lootDrop?.itemId, 'krayt_pearl');
+      assert.ok(hit.defeatedEvent.participantIds.includes('p1'));
+      assert.ok(hit.defeatedEvent.participantIds.includes('p2'));
+      lootId = hit.defeatedEvent.lootDrop?.id ?? '';
+      break;
+    }
+    const snap = sim.getSnapshot(t);
+    if (snap.raidBossStatus.alive && snap.raidBossStatus.hp <= 360) {
+      assert.equal(snap.raidBossStatus.phase, 2);
+    }
+  }
+  assert.equal(killedBoss, true);
+  assert.ok(lootId.length > 0);
+
+  // Move players onto boss drop at (-0.6, -33.8) so both participants can claim once
+  p1.z = -33.5;
+  p2.z = -33.5;
+  const c1 = sim.claimLootDrop(p1, lootId, t + 100);
+  assert.equal(c1.ok, true);
+  if (c1.ok) {
+    assert.equal(c1.event.itemId, 'krayt_pearl');
+    assert.equal(c1.fullyClaimed, false);
+  }
+  const dup = sim.claimLootDrop(p1, lootId, t + 150);
+  assert.equal(dup.ok, false);
+  const c2 = sim.claimLootDrop(p2, lootId, t + 200);
+  assert.equal(c2.ok, true);
+  if (c2.ok) assert.equal(c2.fullyClaimed, true);
+
+  // Captain Skar kill sets bountyStageCredited = true
+  const spPlayer = { id: 'p1', name: 'Din', zone: 'spaceport', x: 0, y: 0, z: -50, hp: 120 };
+  let skarKilled = false;
+  for (let i = 0; i < 4; i++) {
+    t += 150;
+    const hit = sim.hitEnemy(spPlayer, 'captain_skar', 55, undefined, [spPlayer], t);
+    if (hit.ok && hit.defeatedEvent) {
+      skarKilled = true;
+      assert.equal(hit.defeatedEvent.bountyStageCredited, true);
+    }
+  }
+  assert.equal(skarKilled, true);
+
+  // Stepping 90s respawns the Krayt Raid Boss
+  let bossRespawned = false;
+  for (let i = 0; i < 460; i++) {
+    const s = sim.step(0.2, [], t + 1000 + i * 200);
+    if (s.respawnedBoss) {
+      bossRespawned = true;
+      break;
+    }
+  }
+  assert.equal(bossRespawned, true);
+  assert.equal(sim.getSnapshot(t + 100_000).raidBossStatus.alive, true);
+});
+
+test('routeHostClientMessage handles shared crates, loot claims, and teammate revival', () => {
+  const reg = new RoomRegistry();
+  const inbox: Record<string, ServerMessage[]> = { p1: [], p2: [] };
+  const sendToPlayer = (targetId: string, payload: ServerMessage) => {
+    if (!inbox[targetId]) inbox[targetId] = [];
+    inbox[targetId].push(payload);
+  };
+  const broadcastToRoom = (roomCode: string, payload: ServerMessage, excludeId?: string) => {
+    for (const p of reg.getRoomPlayers(roomCode)) {
+      if (p.id !== excludeId) sendToPlayer(p.id, payload);
+    }
+  };
+
+  routeHostClientMessage(
+    reg,
+    'p1',
+    {
+      type: 'room:join',
+      roomCode: 'RAID01',
+      player: { name: 'Din', classId: 'bounty_hunter', zone: 'spaceport', x: 18, y: 0, z: -15, yaw: 0, hp: 120, maxHp: 120 },
+    },
+    sendToPlayer,
+    broadcastToRoom,
+    1000
+  );
+  routeHostClientMessage(
+    reg,
+    'p2',
+    {
+      type: 'room:join',
+      roomCode: 'RAID01',
+      player: { name: 'BoKatan', classId: 'heavy_trooper', zone: 'spaceport', x: 19, y: 0, z: -15, yaw: 0, hp: 145, maxHp: 145 },
+    },
+    sendToPlayer,
+    broadcastToRoom,
+    1010
+  );
+
+  // Crate damage -> broken event + respawn after 60s
+  routeHostClientMessage(reg, 'p1', { type: 'combat:hitCrate', crateId: 'crate_1', damage: 25 }, sendToPlayer, broadcastToRoom, 1100);
+  assert.ok(inbox.p2.some((m) => m.type === 'combat:crateBroken' && m.event.crateId === 'crate_1' && m.event.credits === 30));
+  for (let i = 0; i < 310; i++) {
+    reg.stepRooms(0.2, 1200 + i * 200);
+  }
+  const crateSnap = reg.getRoomPlayers('RAID01');
+  assert.equal(crateSnap.length, 2);
+  const checkBreakAgain = reg.combatHitCrate('p1', 'crate_1', 25, 80_000);
+  assert.equal(checkBreakAgain.ok, true);
+
+  // Downed player revival restores 50% HP and clears downed flag
+  routeHostClientMessage(reg, 'p2', { type: 'player:update', state: { hp: 0, downed: true, x: 20, z: -15 } }, sendToPlayer, broadcastToRoom, 81_000);
+  routeHostClientMessage(reg, 'p1', { type: 'combat:revive', targetId: 'p2' }, sendToPlayer, broadcastToRoom, 81_100);
+  assert.ok(inbox.p2.some((m) => m.type === 'combat:revived' && m.event.targetId === 'p2' && m.event.hp === 73));
+  const p2After = reg.getRoomPlayers('RAID01').find((p) => p.id === 'p2');
+  assert.equal(p2After?.downed, false);
+  assert.equal(p2After?.hp, 73);
+
+  // Out-of-range revive fails with combat:error
+  routeHostClientMessage(reg, 'p2', { type: 'player:update', state: { hp: 0, downed: true, x: 45, z: -15 } }, sendToPlayer, broadcastToRoom, 82_000);
+  routeHostClientMessage(reg, 'p1', { type: 'combat:revive', targetId: 'p2' }, sendToPlayer, broadcastToRoom, 82_100);
+  assert.ok(inbox.p1.some((m) => m.type === 'combat:error' && /closer/i.test(m.message)));
+});

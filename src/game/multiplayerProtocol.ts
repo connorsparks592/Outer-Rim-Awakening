@@ -22,6 +22,35 @@ import {
   type SabaccTableEvent,
   type SabaccTableId,
 } from './sabaccEngine.ts';
+import { getMaxTradeableQty } from './items.ts';
+import {
+  EMOTE_DEFS,
+  isValidChatChannel,
+  isValidEmoteId,
+  sanitizeChatText,
+  type ChatChannel,
+  type ChatMessagePayload,
+  type EmoteEventPayload,
+  type EmoteId,
+  type TradeCommittedPayload,
+  type TradeItemEntry,
+  type TradeParticipantOffer,
+  type TradeSessionDTO,
+} from './socialTypes.ts';
+import {
+  CombatSimulation,
+  type CombatPlayerProxy,
+} from './combatEngine.ts';
+import type {
+  CombatAoeBurstEvent,
+  CombatCrateBrokenEvent,
+  CombatDamageEvent,
+  CombatEnemyDefeatedEvent,
+  CombatLootClaimedEvent,
+  CombatRevivedEvent,
+  CombatSnapshotDTO,
+  EnemyShotEvent,
+} from './combatTypes.ts';
 
 export type SyncZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino';
 export type PartyQuestKey = 'bounty' | 'droid';
@@ -84,10 +113,16 @@ export interface RemotePlayerState {
   gunDrawn: boolean;
   hp: number;
   maxHp: number;
+  downed?: boolean;
   seatId?: string | null;
   seatSlot?: SeatSlotIndex | null;
   partyId?: string | null;
   companion?: CompanionDroidConfig | null;
+  credits?: number;
+  questStage?: number;
+  activeEmote?: EmoteId | null;
+  emoteStartedAt?: number;
+  emoteUntil?: number;
   updatedAt: number;
 }
 
@@ -113,6 +148,8 @@ export type ClientMessage =
         yaw: number;
         hp: number;
         maxHp: number;
+        credits?: number;
+        questStage?: number;
       };
     }
   | {
@@ -130,7 +167,10 @@ export type ClientMessage =
         gunDrawn?: boolean;
         hp?: number;
         maxHp?: number;
+        downed?: boolean;
         companion?: CompanionDroidConfig | null;
+        credits?: number;
+        questStage?: number;
       };
     }
   | {
@@ -171,6 +211,9 @@ export type ClientMessage =
       amount: number;
     }
   | {
+      type: 'race:cancelBet';
+    }
+  | {
       type: 'race:start';
     }
   | {
@@ -202,6 +245,66 @@ export type ClientMessage =
   | {
       type: 'sabacc:nextHand';
     }
+  | {
+      type: 'chat:send';
+      channel: ChatChannel;
+      text: string;
+    }
+  | {
+      type: 'player:emote';
+      emoteId: EmoteId;
+    }
+  | {
+      type: 'trade:request';
+      targetId: string;
+      credits: number;
+      items: TradeItemEntry[];
+    }
+  | {
+      type: 'trade:respond';
+      tradeId: string;
+      accept: boolean;
+      credits?: number;
+      items?: TradeItemEntry[];
+    }
+  | {
+      type: 'trade:updateOffer';
+      tradeId: string;
+      credits: number;
+      items: TradeItemEntry[];
+    }
+  | {
+      type: 'trade:setLocked';
+      tradeId: string;
+      locked: boolean;
+    }
+  | {
+      type: 'trade:confirm';
+      tradeId: string;
+    }
+  | {
+      type: 'trade:cancel';
+      tradeId: string;
+    }
+  | {
+      type: 'combat:hitEnemy';
+      enemyId: string;
+      damage: number;
+      hitPos?: [number, number, number];
+    }
+  | {
+      type: 'combat:hitCrate';
+      crateId: string;
+      damage: number;
+    }
+  | {
+      type: 'combat:claimLoot';
+      dropId: string;
+    }
+  | {
+      type: 'combat:revive';
+      targetId: string;
+    }
   | { type: 'room:leave' }
   | { type: 'ping'; ts: number };
 
@@ -215,6 +318,8 @@ export type ServerMessage =
       dayTime: number;
       raceSnapshot: ServerRaceSnapshotDTO;
       sabaccOccupancy?: Record<string, number>;
+      recentChat?: ChatMessagePayload[];
+      combatSnapshot?: CombatSnapshotDTO;
     }
   | {
       type: 'player:joined';
@@ -253,6 +358,12 @@ export type ServerMessage =
       type: 'race:betResult';
       ok: boolean;
       bet?: Omit<ServerActiveBet, 'playerId'>;
+      message?: string;
+    }
+  | {
+      type: 'race:cancelResult';
+      ok: boolean;
+      refundAmount?: number;
       message?: string;
     }
   | {
@@ -297,6 +408,90 @@ export type ServerMessage =
       message: string;
     }
   | {
+      type: 'chat:message';
+      roomCode: string;
+      message: ChatMessagePayload;
+    }
+  | {
+      type: 'chat:error';
+      message: string;
+    }
+  | {
+      type: 'player:emoted';
+      roomCode: string;
+      event: EmoteEventPayload;
+    }
+  | {
+      type: 'trade:invited';
+      tradeId: string;
+      fromId: string;
+      fromName: string;
+    }
+  | {
+      type: 'trade:sync';
+      session: TradeSessionDTO;
+    }
+  | {
+      type: 'trade:committed';
+      payload: TradeCommittedPayload;
+    }
+  | {
+      type: 'trade:closed';
+      tradeId: string;
+      reason: string;
+    }
+  | {
+      type: 'trade:error';
+      message: string;
+    }
+  | {
+      type: 'combat:sync';
+      roomCode: string;
+      snapshot: CombatSnapshotDTO;
+    }
+  | {
+      type: 'combat:damage';
+      roomCode: string;
+      event: CombatDamageEvent;
+    }
+  | {
+      type: 'combat:enemyShot';
+      roomCode: string;
+      shot: EnemyShotEvent;
+    }
+  | {
+      type: 'combat:aoeBurst';
+      roomCode: string;
+      burst: CombatAoeBurstEvent;
+    }
+  | {
+      type: 'combat:enemyDefeated';
+      roomCode: string;
+      event: CombatEnemyDefeatedEvent;
+    }
+  | {
+      type: 'combat:crateBroken';
+      roomCode: string;
+      event: CombatCrateBrokenEvent;
+    }
+  | {
+      type: 'combat:lootClaimed';
+      event: CombatLootClaimedEvent;
+    }
+  | {
+      type: 'combat:revived';
+      roomCode: string;
+      event: CombatRevivedEvent;
+    }
+  | {
+      type: 'combat:bossRespawned';
+      roomCode: string;
+    }
+  | {
+      type: 'combat:error';
+      message: string;
+    }
+  | {
       type: 'room:error';
       message: string;
     }
@@ -313,6 +508,23 @@ export interface SabaccDispatchBundle {
   error?: { playerId: string; message: string };
 }
 
+interface TradeHoldings {
+  credits: number;
+  items: Record<string, number>;
+}
+
+interface InternalTradeSession {
+  tradeId: string;
+  roomCode: string;
+  status: 'pending' | 'active';
+  initiatorId: string;
+  targetId: string;
+  a: TradeParticipantOffer;
+  b: TradeParticipantOffer;
+  holdings: Record<string, TradeHoldings>;
+  updatedAt: number;
+}
+
 interface RoomRecord {
   code: string;
   hostId: string;
@@ -320,8 +532,13 @@ interface RoomRecord {
   createdAt: number;
   emptyAt: number | null;
   sim: ServerRoomSimulation;
+  combat: CombatSimulation;
   sabaccTables: Map<SabaccTableId, SabaccTableEngine>;
   playerToSabaccTable: Map<string, SabaccTableId>;
+  recentChat: ChatMessagePayload[];
+  lastChatByPlayer: Map<string, number>;
+  trades: Map<string, InternalTradeSession>;
+  playerToTrade: Map<string, string>;
 }
 
 /**
@@ -343,12 +560,14 @@ export class RoomRegistry {
         hostId: string;
         dayTime: number;
         raceSnapshot: ServerRaceSnapshotDTO;
-        sabaccOccupancy: Record<string, number>;
-        player: RemotePlayerState;
-        snapshot: RemotePlayerState[];
-        leftRoom?: { roomCode: string; hostId: string };
-      }
-    | { ok: false; message: string } {
+      sabaccOccupancy?: Record<string, number>;
+      recentChat?: ChatMessagePayload[];
+      combatSnapshot?: CombatSnapshotDTO;
+      player: RemotePlayerState;
+      snapshot: RemotePlayerState[];
+      leftRoom?: { roomCode: string; hostId: string };
+    }
+  | { ok: false; message: string } {
     const roomCode = normalizeRoomCode(rawRoomCode);
     if (!isValidRoomCode(roomCode)) {
       return { ok: false, message: 'Room code must be 4-8 letters or numbers.' };
@@ -377,8 +596,13 @@ export class RoomRegistry {
         createdAt: now,
         emptyAt: null,
         sim: new ServerRoomSimulation(),
+        combat: new CombatSimulation(),
         sabaccTables,
         playerToSabaccTable: new Map(),
+        recentChat: [],
+        lastChatByPlayer: new Map(),
+        trades: new Map(),
+        playerToTrade: new Map(),
       };
       this.rooms.set(roomCode, room);
     } else if (!room.players.has(playerId) && room.players.size >= MAX_PLAYERS_PER_ROOM) {
@@ -402,10 +626,16 @@ export class RoomRegistry {
       gunDrawn: Boolean(initial.gunDrawn),
       hp: Math.round(clampFinite(initial.hp, maxHp, 0, maxHp)),
       maxHp,
+      downed: Boolean(initial.downed),
       seatId: null,
       seatSlot: null,
       partyId: null,
       companion: sanitizeCompanionDroid(initial.companion),
+      credits: Math.round(clampFinite(initial.credits, 0, 0, 100_000_000)),
+      questStage: Math.round(clampFinite(initial.questStage, 0, 0, 10)),
+      activeEmote: null,
+      emoteStartedAt: 0,
+      emoteUntil: 0,
       updatedAt: now,
     };
 
@@ -415,6 +645,9 @@ export class RoomRegistry {
     this.playerToRoom.set(playerId, roomCode);
 
     const raceSnapshot = room.sim.getSnapshot();
+    const recentChat = room.recentChat.filter(
+      (m) => m.channel === 'room' || (m.channel === 'zone' && m.zone === player.zone)
+    );
     return {
       ok: true,
       roomCode,
@@ -422,6 +655,8 @@ export class RoomRegistry {
       dayTime: raceSnapshot.dayTime,
       raceSnapshot,
       sabaccOccupancy: this.getSabaccOccupancy(room),
+      recentChat,
+      combatSnapshot: room.combat.getSnapshot(now),
       player: { ...player },
       snapshot: Array.from(room.players.values(), (p) => ({ ...p })),
       leftRoom,
@@ -605,7 +840,14 @@ export class RoomRegistry {
     if (patch.gunDrawn !== undefined) current.gunDrawn = Boolean(patch.gunDrawn);
     if (patch.maxHp !== undefined) current.maxHp = Math.round(clampFinite(patch.maxHp, current.maxHp, 1, 500));
     if (patch.hp !== undefined) current.hp = Math.round(clampFinite(patch.hp, current.hp, 0, current.maxHp));
+    if (patch.downed !== undefined) current.downed = Boolean(patch.downed);
     if (patch.companion !== undefined) current.companion = sanitizeCompanionDroid(patch.companion);
+    if (patch.credits !== undefined) current.credits = Math.round(clampFinite(patch.credits, current.credits ?? 0, 0, 100_000_000));
+    if (patch.questStage !== undefined) current.questStage = Math.round(clampFinite(patch.questStage, current.questStage ?? 0, 0, 10));
+    if (patch.moving || patch.gunDrawn) {
+      current.activeEmote = null;
+      current.emoteUntil = 0;
+    }
     current.updatedAt = now;
 
     return { roomCode, player: { ...current } };
@@ -874,6 +1116,32 @@ export class RoomRegistry {
       ok: true,
       roomCode,
       bet: {
+        heatNumber: res.bet.heatNumber,
+        racerId: res.bet.racerId,
+        racerName: res.bet.racerName,
+        amount: res.bet.amount,
+        odds: res.bet.odds,
+      },
+    };
+  }
+
+  public cancelRaceBet(
+    playerId: string
+  ):
+    | { ok: true; roomCode: string; refundAmount: number; bet: Omit<ServerActiveBet, 'playerId'> }
+    | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    if (!roomCode) return { ok: false, message: 'Not connected to a multiplayer room.' };
+    const room = this.rooms.get(roomCode);
+    if (!room) return { ok: false, message: 'Room not found.' };
+    const res = room.sim.cancelBet(playerId);
+    if (!res.ok) return res;
+    return {
+      ok: true,
+      roomCode,
+      refundAmount: res.bet.amount,
+      bet: {
+        heatNumber: res.bet.heatNumber,
         racerId: res.bet.racerId,
         racerName: res.bet.racerName,
         amount: res.bet.amount,
@@ -892,25 +1160,50 @@ export class RoomRegistry {
   }
 
   public stepRooms(
-    dtSec: number
+    dtSec: number,
+    now = Date.now()
   ): {
     roomCode: string;
     snapshot: ServerRaceSnapshotDTO;
     settlements: ServerBetSettlement[];
     sabaccUpdates: SabaccDispatchBundle[];
+    combatUpdate: {
+      snapshot: CombatSnapshotDTO;
+      shots: EnemyShotEvent[];
+      aoeBursts: CombatAoeBurstEvent[];
+      respawnedBoss: boolean;
+    } | null;
   }[] {
     const updates: {
       roomCode: string;
       snapshot: ServerRaceSnapshotDTO;
       settlements: ServerBetSettlement[];
       sabaccUpdates: SabaccDispatchBundle[];
+      combatUpdate: {
+        snapshot: CombatSnapshotDTO;
+        shots: EnemyShotEvent[];
+        aoeBursts: CombatAoeBurstEvent[];
+        respawnedBoss: boolean;
+      } | null;
     }[] = [];
     this.rooms.forEach((room) => {
       let hasSeatedSpectator = false;
+      const combatProxies: CombatPlayerProxy[] = [];
       room.players.forEach((p) => {
         if (p.zone === 'mos_espa' && Boolean(p.seatId)) {
           hasSeatedSpectator = true;
         }
+        combatProxies.push({
+          id: p.id,
+          name: p.name,
+          zone: p.zone,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          hp: p.hp,
+          downed: p.downed,
+          partyId: p.partyId,
+        });
       });
       const settlements = room.sim.step(dtSec, hasSeatedSpectator);
       const sabaccUpdates: SabaccDispatchBundle[] = [];
@@ -920,16 +1213,141 @@ export class RoomRegistry {
           sabaccUpdates.push(this.makeSabaccBundle(room, table, res));
         }
       });
-      if (room.players.size > 0 || settlements.length > 0 || sabaccUpdates.length > 0) {
+      const combatStep = room.combat.step(dtSec, combatProxies, now);
+      const combatUpdate =
+        combatStep.changed ||
+        combatStep.shots.length > 0 ||
+        combatStep.aoeBursts.length > 0 ||
+        combatStep.respawnedBoss
+          ? {
+              snapshot: combatStep.snapshot,
+              shots: combatStep.shots,
+              aoeBursts: combatStep.aoeBursts,
+              respawnedBoss: combatStep.respawnedBoss,
+            }
+          : null;
+      if (room.players.size > 0 || settlements.length > 0 || sabaccUpdates.length > 0 || combatUpdate) {
         updates.push({
           roomCode: room.code,
           snapshot: room.sim.getSnapshot(),
           settlements,
           sabaccUpdates,
+          combatUpdate,
         });
       }
     });
     return updates;
+  }
+
+  private toCombatProxy(p: RemotePlayerState): CombatPlayerProxy {
+    return {
+      id: p.id,
+      name: p.name,
+      zone: p.zone,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      hp: p.hp,
+      downed: p.downed,
+      partyId: p.partyId,
+    };
+  }
+
+  public combatHitEnemy(
+    playerId: string,
+    enemyId: string,
+    damage: number,
+    hitPos?: [number, number, number],
+    now = Date.now()
+  ) {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const player = room?.players.get(playerId);
+    if (!roomCode || !room || !player) {
+      return { ok: false as const, reason: 'Not connected to a room.' };
+    }
+    const allProxies = Array.from(room.players.values(), (p) => this.toCombatProxy(p));
+    const res = room.combat.hitEnemy(this.toCombatProxy(player), enemyId, damage, hitPos, allProxies, now);
+    if (!res.ok) return res;
+    return {
+      ok: true as const,
+      roomCode,
+      damageEvent: res.damageEvent,
+      defeatedEvent: res.defeatedEvent,
+      snapshot: room.combat.getSnapshot(now),
+    };
+  }
+
+  public combatHitCrate(playerId: string, crateId: string, damage: number, now = Date.now()) {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const player = room?.players.get(playerId);
+    if (!roomCode || !room || !player) {
+      return { ok: false as const, reason: 'Not connected to a room.' };
+    }
+    const res = room.combat.hitCrate(this.toCombatProxy(player), crateId, damage, now);
+    if (!res.ok) return res;
+    return {
+      ok: true as const,
+      roomCode,
+      broken: res.broken,
+      snapshot: room.combat.getSnapshot(now),
+    };
+  }
+
+  public combatClaimLoot(playerId: string, dropId: string, now = Date.now()) {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const player = room?.players.get(playerId);
+    if (!roomCode || !room || !player) {
+      return { ok: false as const, message: 'Not connected to a room.' };
+    }
+    const res = room.combat.claimLootDrop(this.toCombatProxy(player), dropId, now);
+    if (!res.ok) return res;
+    return {
+      ok: true as const,
+      roomCode,
+      event: res.event,
+      snapshot: room.combat.getSnapshot(now),
+    };
+  }
+
+  public combatRevivePlayer(reviverId: string, targetId: string, now = Date.now()) {
+    if (reviverId === targetId) {
+      return { ok: false as const, message: 'You cannot revive yourself.' };
+    }
+    const roomCode = this.playerToRoom.get(reviverId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const reviver = room?.players.get(reviverId);
+    const target = room?.players.get(targetId);
+    if (!roomCode || !room || !reviver || !target) {
+      return { ok: false as const, message: 'Target player not in room.' };
+    }
+    if (reviver.downed || reviver.hp <= 0) {
+      return { ok: false as const, message: 'You must be standing to revive a teammate.' };
+    }
+    if (!target.downed && target.hp > 0) {
+      return { ok: false as const, message: `${target.name} does not need reviving.` };
+    }
+    if (reviver.zone !== target.zone || Math.hypot(reviver.x - target.x, reviver.z - target.z) > 4.8) {
+      return { ok: false as const, message: `Move closer to revive ${target.name}.` };
+    }
+    const restoredHp = Math.max(20, Math.round(target.maxHp * 0.5));
+    target.downed = false;
+    target.hp = restoredHp;
+    target.updatedAt = now;
+    return {
+      ok: true as const,
+      roomCode,
+      target: { ...target },
+      event: {
+        targetId: target.id,
+        targetName: target.name,
+        byId: reviver.id,
+        byName: reviver.name,
+        hp: restoredHp,
+      },
+    };
   }
 
   public pruneExpiredRooms(now = Date.now(), ttlMs = EMPTY_ROOM_TTL_MS): string[] {
@@ -943,29 +1361,484 @@ export class RoomRegistry {
     return removed;
   }
 
+  public sendChat(
+    playerId: string,
+    rawChannel: unknown,
+    rawText: unknown,
+    now = Date.now()
+  ):
+    | { ok: true; roomCode: string; recipientIds: string[]; message: ChatMessagePayload }
+    | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const sender = room?.players.get(playerId);
+    if (!roomCode || !room || !sender) {
+      return { ok: false, message: 'Join a room first to chat.' };
+    }
+    const channel: ChatChannel = isValidChatChannel(rawChannel) ? rawChannel : 'room';
+    const text = sanitizeChatText(rawText);
+    if (!text) {
+      return { ok: false, message: 'Message cannot be empty.' };
+    }
+    const prevAt = room.lastChatByPlayer.get(playerId) ?? 0;
+    if (now - prevAt < 300) {
+      return { ok: false, message: 'Slow down slightly before sending another message.' };
+    }
+    if (channel === 'party' && !sender.partyId) {
+      return { ok: false, message: 'Join a party first to use Party chat.' };
+    }
+
+    room.lastChatByPlayer.set(playerId, now);
+    const payload: ChatMessagePayload = {
+      id: `msg_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      senderId: sender.id,
+      senderName: sender.name,
+      classId: sender.classId,
+      channel,
+      zone: sender.zone,
+      text,
+      ts: now,
+    };
+
+    const recipientIds: string[] = [];
+    room.players.forEach((p) => {
+      if (channel === 'room') {
+        recipientIds.push(p.id);
+      } else if (channel === 'zone') {
+        if (p.zone === sender.zone) recipientIds.push(p.id);
+      } else if (channel === 'party') {
+        if (sender.partyId && p.partyId === sender.partyId) recipientIds.push(p.id);
+      }
+    });
+
+    if (channel !== 'party') {
+      room.recentChat.push(payload);
+      if (room.recentChat.length > 25) {
+        room.recentChat.shift();
+      }
+    }
+
+    return { ok: true, roomCode, recipientIds, message: payload };
+  }
+
+  public triggerEmote(
+    playerId: string,
+    rawEmoteId: unknown,
+    now = Date.now()
+  ):
+    | { ok: true; roomCode: string; event: EmoteEventPayload; player: RemotePlayerState }
+    | { ok: false; message: string } {
+    if (!isValidEmoteId(rawEmoteId)) {
+      return { ok: false, message: 'Unknown emote.' };
+    }
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const player = room?.players.get(playerId);
+    if (!roomCode || !room || !player) {
+      return { ok: false, message: 'Not connected to a room.' };
+    }
+    const def = EMOTE_DEFS[rawEmoteId];
+    const durationMs = Math.round(def.durationSec * 1000);
+    player.activeEmote = rawEmoteId;
+    player.emoteStartedAt = now;
+    player.emoteUntil = now + durationMs;
+    player.updatedAt = now;
+
+    return {
+      ok: true,
+      roomCode,
+      event: {
+        playerId: player.id,
+        playerName: player.name,
+        classId: player.classId,
+        zone: player.zone,
+        emoteId: rawEmoteId,
+        startedAt: now,
+        durationMs,
+      },
+      player: { ...player },
+    };
+  }
+
+  private sanitizeHoldings(rawCredits: unknown, rawItems: unknown): TradeHoldings {
+    const credits = Math.round(clampFinite(rawCredits, 0, 0, 100_000_000));
+    const items: Record<string, number> = {};
+    if (Array.isArray(rawItems)) {
+      for (const entry of rawItems.slice(0, 64)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const id = typeof (entry as TradeItemEntry).id === 'string' ? (entry as TradeItemEntry).id : '';
+        const qty = Math.round(clampFinite((entry as TradeItemEntry).qty, 0, 0, 999));
+        if (!id || qty <= 0) continue;
+        const allowed = getMaxTradeableQty(id, (items[id] ?? 0) + qty);
+        if (allowed > 0) {
+          items[id] = allowed;
+        }
+      }
+    }
+    return { credits, items };
+  }
+
+  private sanitizeTradeOffer(
+    rawCredits: unknown,
+    rawItems: unknown,
+    holdings: TradeHoldings
+  ): { credits: number; items: TradeItemEntry[] } {
+    const credits = Math.round(clampFinite(rawCredits, 0, 0, holdings.credits));
+    const aggregated = new Map<string, number>();
+    if (Array.isArray(rawItems)) {
+      for (const entry of rawItems.slice(0, 32)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const id = typeof (entry as TradeItemEntry).id === 'string' ? (entry as TradeItemEntry).id : '';
+        const rawQty = Math.round(clampFinite((entry as TradeItemEntry).qty, 0, 0, 999));
+        if (!id || rawQty <= 0) continue;
+        const maxHold = holdings.items[id] ?? 0;
+        if (maxHold <= 0) continue;
+        const next = Math.min(maxHold, (aggregated.get(id) ?? 0) + rawQty);
+        if (next > 0) aggregated.set(id, next);
+      }
+    }
+    const items: TradeItemEntry[] = [];
+    aggregated.forEach((qty, id) => {
+      items.push({ id, qty });
+    });
+    return { credits, items };
+  }
+
+  private toTradeDTO(session: InternalTradeSession): TradeSessionDTO {
+    return {
+      tradeId: session.tradeId,
+      roomCode: session.roomCode,
+      status: session.status,
+      initiatorId: session.initiatorId,
+      targetId: session.targetId,
+      a: {
+        playerId: session.a.playerId,
+        playerName: session.a.playerName,
+        credits: session.a.credits,
+        items: session.a.items.map((i) => ({ ...i })),
+        locked: session.a.locked,
+        confirmed: session.a.confirmed,
+      },
+      b: {
+        playerId: session.b.playerId,
+        playerName: session.b.playerName,
+        credits: session.b.credits,
+        items: session.b.items.map((i) => ({ ...i })),
+        locked: session.b.locked,
+        confirmed: session.b.confirmed,
+      },
+      updatedAt: session.updatedAt,
+    };
+  }
+
+  public requestTrade(
+    fromId: string,
+    targetId: string,
+    rawCredits: unknown,
+    rawItems: unknown,
+    now = Date.now()
+  ):
+    | { ok: true; tradeId: string; fromId: string; fromName: string; targetId: string }
+    | { ok: false; message: string } {
+    if (fromId === targetId) {
+      return { ok: false, message: 'You cannot trade with yourself.' };
+    }
+    const roomCode = this.playerToRoom.get(fromId);
+    if (!roomCode || roomCode !== this.playerToRoom.get(targetId)) {
+      return { ok: false, message: 'That player is not in your room.' };
+    }
+    const room = this.rooms.get(roomCode);
+    const sender = room?.players.get(fromId);
+    const target = room?.players.get(targetId);
+    if (!room || !sender || !target) {
+      return { ok: false, message: 'Player not found in room.' };
+    }
+    if (room.playerToTrade.has(fromId)) {
+      return { ok: false, message: 'Finish or cancel your current trade first.' };
+    }
+    if (room.playerToTrade.has(targetId)) {
+      return { ok: false, message: `${target.name} is already busy in another trade.` };
+    }
+
+    const tradeId = `trd_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    const holdingsA = this.sanitizeHoldings(rawCredits, rawItems);
+    const session: InternalTradeSession = {
+      tradeId,
+      roomCode,
+      status: 'pending',
+      initiatorId: fromId,
+      targetId,
+      a: {
+        playerId: fromId,
+        playerName: sender.name,
+        credits: 0,
+        items: [],
+        locked: false,
+        confirmed: false,
+      },
+      b: {
+        playerId: targetId,
+        playerName: target.name,
+        credits: 0,
+        items: [],
+        locked: false,
+        confirmed: false,
+      },
+      holdings: {
+        [fromId]: holdingsA,
+        [targetId]: { credits: 0, items: {} },
+      },
+      updatedAt: now,
+    };
+    room.trades.set(tradeId, session);
+    room.playerToTrade.set(fromId, tradeId);
+    room.playerToTrade.set(targetId, tradeId);
+    return { ok: true, tradeId, fromId, fromName: sender.name, targetId };
+  }
+
+  public respondTrade(
+    responderId: string,
+    tradeId: string,
+    accept: boolean,
+    rawCredits: unknown,
+    rawItems: unknown,
+    now = Date.now()
+  ):
+    | { ok: true; accepted: true; session: TradeSessionDTO }
+    | { ok: true; accepted: false; tradeId: string; notifyIds: string[]; reason: string }
+    | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(responderId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const session = room?.trades.get(tradeId);
+    if (!room || !session) {
+      return { ok: false, message: 'Trade request expired.' };
+    }
+    if (session.targetId !== responderId || session.status !== 'pending') {
+      return { ok: false, message: 'You cannot respond to that trade.' };
+    }
+    if (!accept) {
+      room.trades.delete(tradeId);
+      room.playerToTrade.delete(session.initiatorId);
+      room.playerToTrade.delete(session.targetId);
+      return {
+        ok: true,
+        accepted: false,
+        tradeId,
+        notifyIds: [session.initiatorId, session.targetId],
+        reason: `${session.b.playerName} declined the trade request.`,
+      };
+    }
+    session.holdings[responderId] = this.sanitizeHoldings(rawCredits, rawItems);
+    session.status = 'active';
+    session.updatedAt = now;
+    return { ok: true, accepted: true, session: this.toTradeDTO(session) };
+  }
+
+  public updateTradeOffer(
+    playerId: string,
+    tradeId: string,
+    rawCredits: unknown,
+    rawItems: unknown,
+    now = Date.now()
+  ): { ok: true; session: TradeSessionDTO } | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const session = room?.trades.get(tradeId);
+    if (!room || !session || session.status !== 'active') {
+      return { ok: false, message: 'No active trade session.' };
+    }
+    if (playerId !== session.initiatorId && playerId !== session.targetId) {
+      return { ok: false, message: 'Not a participant in this trade.' };
+    }
+    const side = session.a.playerId === playerId ? session.a : session.b;
+    const holdings = session.holdings[playerId] ?? { credits: 0, items: {} };
+    const clean = this.sanitizeTradeOffer(rawCredits, rawItems, holdings);
+    side.credits = clean.credits;
+    side.items = clean.items;
+    // Anti-bait-and-switch: any edit unlocks & unconfirms BOTH sides
+    session.a.locked = false;
+    session.a.confirmed = false;
+    session.b.locked = false;
+    session.b.confirmed = false;
+    session.updatedAt = now;
+    return { ok: true, session: this.toTradeDTO(session) };
+  }
+
+  public setTradeLocked(
+    playerId: string,
+    tradeId: string,
+    locked: boolean,
+    now = Date.now()
+  ): { ok: true; session: TradeSessionDTO } | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const session = room?.trades.get(tradeId);
+    if (!room || !session || session.status !== 'active') {
+      return { ok: false, message: 'No active trade session.' };
+    }
+    if (playerId !== session.initiatorId && playerId !== session.targetId) {
+      return { ok: false, message: 'Not a participant in this trade.' };
+    }
+    const side = session.a.playerId === playerId ? session.a : session.b;
+    side.locked = Boolean(locked);
+    if (!side.locked) {
+      session.a.confirmed = false;
+      session.b.confirmed = false;
+    }
+    session.updatedAt = now;
+    return { ok: true, session: this.toTradeDTO(session) };
+  }
+
+  public confirmTrade(
+    playerId: string,
+    tradeId: string,
+    now = Date.now()
+  ):
+    | { ok: true; committed: false; session: TradeSessionDTO }
+    | {
+        ok: true;
+        committed: true;
+        aPayload: TradeCommittedPayload;
+        bPayload: TradeCommittedPayload;
+        aId: string;
+        bId: string;
+      }
+    | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const session = room?.trades.get(tradeId);
+    if (!room || !session || session.status !== 'active') {
+      return { ok: false, message: 'No active trade session.' };
+    }
+    if (playerId !== session.initiatorId && playerId !== session.targetId) {
+      return { ok: false, message: 'Not a participant in this trade.' };
+    }
+    if (!session.a.locked || !session.b.locked) {
+      return { ok: false, message: 'Both players must lock their offers before confirming.' };
+    }
+    const side = session.a.playerId === playerId ? session.a : session.b;
+    side.confirmed = true;
+    session.updatedAt = now;
+
+    if (!session.a.confirmed || !session.b.confirmed) {
+      return { ok: true, committed: false, session: this.toTradeDTO(session) };
+    }
+
+    const totalOffered =
+      session.a.credits +
+      session.b.credits +
+      session.a.items.length +
+      session.b.items.length;
+    if (totalOffered === 0) {
+      session.a.confirmed = false;
+      session.b.confirmed = false;
+      return { ok: false, message: 'Add at least 1 credit or item before completing a trade.' };
+    }
+
+    // Validate both offers strictly against escrow holdings before atomic commit
+    const holdA = session.holdings[session.a.playerId] ?? { credits: 0, items: {} };
+    const holdB = session.holdings[session.b.playerId] ?? { credits: 0, items: {} };
+    const validA =
+      session.a.credits <= holdA.credits &&
+      session.a.items.every((i) => i.qty > 0 && i.qty <= (holdA.items[i.id] ?? 0));
+    const validB =
+      session.b.credits <= holdB.credits &&
+      session.b.items.every((i) => i.qty > 0 && i.qty <= (holdB.items[i.id] ?? 0));
+    if (!validA || !validB) {
+      session.a.locked = false;
+      session.a.confirmed = false;
+      session.b.locked = false;
+      session.b.confirmed = false;
+      return { ok: false, message: 'Trade validation failed — check available items or credits.' };
+    }
+
+    room.trades.delete(tradeId);
+    room.playerToTrade.delete(session.initiatorId);
+    room.playerToTrade.delete(session.targetId);
+
+    const txId = `tx_${tradeId}_${now}`;
+    const aItems = session.a.items.map((i) => ({ ...i }));
+    const bItems = session.b.items.map((i) => ({ ...i }));
+
+    return {
+      ok: true,
+      committed: true,
+      aId: session.a.playerId,
+      bId: session.b.playerId,
+      aPayload: {
+        txId,
+        tradeId,
+        partnerId: session.b.playerId,
+        partnerName: session.b.playerName,
+        sentCredits: session.a.credits,
+        receivedCredits: session.b.credits,
+        sentItems: aItems,
+        receivedItems: bItems,
+      },
+      bPayload: {
+        txId,
+        tradeId,
+        partnerId: session.a.playerId,
+        partnerName: session.a.playerName,
+        sentCredits: session.b.credits,
+        receivedCredits: session.a.credits,
+        sentItems: bItems,
+        receivedItems: aItems,
+      },
+    };
+  }
+
+  public cancelTrade(
+    playerId: string,
+    tradeId?: string,
+    reason = 'Trade cancelled.'
+  ): { tradeId: string; notifyIds: string[]; reason: string } | null {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    if (!room) return null;
+    const activeTradeId = tradeId ?? room.playerToTrade.get(playerId);
+    if (!activeTradeId) return null;
+    const session = room.trades.get(activeTradeId);
+    if (!session) return null;
+    if (session.initiatorId !== playerId && session.targetId !== playerId) return null;
+    room.trades.delete(activeTradeId);
+    room.playerToTrade.delete(session.initiatorId);
+    room.playerToTrade.delete(session.targetId);
+    return {
+      tradeId: activeTradeId,
+      notifyIds: [session.initiatorId, session.targetId],
+      reason,
+    };
+  }
+
   public leaveRoom(playerId: string, now = Date.now()): {
     roomCode: string;
     hostId: string;
     sabaccUpdate?: SabaccDispatchBundle | null;
+    tradeClosed?: { tradeId: string; notifyIds: string[]; reason: string } | null;
     partyUpdates?: { remainingMemberIds: string[]; updatedPlayers: RemotePlayerState[] };
   } | null {
     const roomCode = this.playerToRoom.get(playerId);
     if (!roomCode) return null;
     const sabaccUpdate = this.leaveSabaccTable(playerId);
+    const tradeClosed = this.cancelTrade(playerId, undefined, 'Trade cancelled — partner left room.');
     const partyLeave = this.leaveParty(playerId, now);
     this.playerToRoom.delete(playerId);
     const room = this.rooms.get(roomCode);
     if (!room) return null;
+    room.lastChatByPlayer.delete(playerId);
+    room.sim.removePlayerBet(playerId);
     room.players.delete(playerId);
     if (room.players.size === 0) {
       room.emptyAt = now;
-      return { roomCode, hostId: SERVER_HOST_ID, sabaccUpdate };
+      return { roomCode, hostId: SERVER_HOST_ID, sabaccUpdate, tradeClosed };
     }
     room.hostId = SERVER_HOST_ID;
     return {
       roomCode,
       hostId: SERVER_HOST_ID,
       sabaccUpdate,
+      tradeClosed,
       partyUpdates: partyLeave
         ? {
             remainingMemberIds: partyLeave.remainingMemberIds,
@@ -1047,6 +1920,8 @@ export function routeHostClientMessage(
       dayTime: joined.dayTime,
       raceSnapshot: joined.raceSnapshot,
       sabaccOccupancy: joined.sabaccOccupancy,
+      recentChat: joined.recentChat,
+      combatSnapshot: joined.combatSnapshot,
     });
     broadcastToRoom(
       joined.roomCode,
@@ -1230,6 +2105,17 @@ export function routeHostClientMessage(
     return;
   }
 
+  if (msg.type === 'race:cancelBet') {
+    const res = registry.cancelRaceBet(playerId);
+    sendToPlayer(playerId, {
+      type: 'race:cancelResult',
+      ok: res.ok,
+      refundAmount: res.ok ? res.refundAmount : undefined,
+      message: res.ok ? undefined : res.message,
+    });
+    return;
+  }
+
   if (msg.type === 'race:start') {
     const started = registry.startRace(playerId);
     if (started && started.ok) {
@@ -1301,11 +2187,207 @@ export function routeHostClientMessage(
     return;
   }
 
+  if (msg.type === 'chat:send') {
+    const res = registry.sendChat(playerId, msg.channel, msg.text, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'chat:error', message: res.message });
+      return;
+    }
+    for (const tid of res.recipientIds) {
+      sendToPlayer(tid, {
+        type: 'chat:message',
+        roomCode: res.roomCode,
+        message: res.message,
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'player:emote') {
+    const res = registry.triggerEmote(playerId, msg.emoteId, now);
+    if (!res.ok) return;
+    broadcastToRoom(res.roomCode, {
+      type: 'player:emoted',
+      roomCode: res.roomCode,
+      event: res.event,
+    });
+    return;
+  }
+
+  if (msg.type === 'trade:request') {
+    const res = registry.requestTrade(playerId, msg.targetId, msg.credits, msg.items, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'trade:error', message: res.message });
+      return;
+    }
+    sendToPlayer(res.targetId, {
+      type: 'trade:invited',
+      tradeId: res.tradeId,
+      fromId: res.fromId,
+      fromName: res.fromName,
+    });
+    return;
+  }
+
+  if (msg.type === 'trade:respond') {
+    const res = registry.respondTrade(playerId, msg.tradeId, Boolean(msg.accept), msg.credits, msg.items, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'trade:error', message: res.message });
+      return;
+    }
+    if (!res.accepted) {
+      for (const nid of res.notifyIds) {
+        sendToPlayer(nid, { type: 'trade:closed', tradeId: res.tradeId, reason: res.reason });
+      }
+      return;
+    }
+    sendToPlayer(res.session.a.playerId, { type: 'trade:sync', session: res.session });
+    sendToPlayer(res.session.b.playerId, { type: 'trade:sync', session: res.session });
+    return;
+  }
+
+  if (msg.type === 'trade:updateOffer') {
+    const res = registry.updateTradeOffer(playerId, msg.tradeId, msg.credits, msg.items, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'trade:error', message: res.message });
+      return;
+    }
+    sendToPlayer(res.session.a.playerId, { type: 'trade:sync', session: res.session });
+    sendToPlayer(res.session.b.playerId, { type: 'trade:sync', session: res.session });
+    return;
+  }
+
+  if (msg.type === 'trade:setLocked') {
+    const res = registry.setTradeLocked(playerId, msg.tradeId, Boolean(msg.locked), now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'trade:error', message: res.message });
+      return;
+    }
+    sendToPlayer(res.session.a.playerId, { type: 'trade:sync', session: res.session });
+    sendToPlayer(res.session.b.playerId, { type: 'trade:sync', session: res.session });
+    return;
+  }
+
+  if (msg.type === 'trade:confirm') {
+    const res = registry.confirmTrade(playerId, msg.tradeId, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'trade:error', message: res.message });
+      return;
+    }
+    if (!res.committed) {
+      sendToPlayer(res.session.a.playerId, { type: 'trade:sync', session: res.session });
+      sendToPlayer(res.session.b.playerId, { type: 'trade:sync', session: res.session });
+      return;
+    }
+    sendToPlayer(res.aId, { type: 'trade:committed', payload: res.aPayload });
+    sendToPlayer(res.bId, { type: 'trade:committed', payload: res.bPayload });
+    return;
+  }
+
+  if (msg.type === 'trade:cancel') {
+    const closed = registry.cancelTrade(playerId, msg.tradeId);
+    if (closed) {
+      for (const nid of closed.notifyIds) {
+        sendToPlayer(nid, { type: 'trade:closed', tradeId: closed.tradeId, reason: closed.reason });
+      }
+    }
+    return;
+  }
+
+  if (msg.type === 'combat:hitEnemy') {
+    const res = registry.combatHitEnemy(playerId, msg.enemyId, msg.damage, msg.hitPos, now);
+    if (!res.ok) return;
+    broadcastToRoom(res.roomCode, {
+      type: 'combat:damage',
+      roomCode: res.roomCode,
+      event: res.damageEvent,
+    });
+    if (res.defeatedEvent) {
+      broadcastToRoom(res.roomCode, {
+        type: 'combat:enemyDefeated',
+        roomCode: res.roomCode,
+        event: res.defeatedEvent,
+      });
+    }
+    broadcastToRoom(res.roomCode, {
+      type: 'combat:sync',
+      roomCode: res.roomCode,
+      snapshot: res.snapshot,
+    });
+    return;
+  }
+
+  if (msg.type === 'combat:hitCrate') {
+    const res = registry.combatHitCrate(playerId, msg.crateId, msg.damage, now);
+    if (!res.ok) return;
+    if (res.broken) {
+      broadcastToRoom(res.roomCode, {
+        type: 'combat:crateBroken',
+        roomCode: res.roomCode,
+        event: res.broken,
+      });
+    }
+    broadcastToRoom(res.roomCode, {
+      type: 'combat:sync',
+      roomCode: res.roomCode,
+      snapshot: res.snapshot,
+    });
+    return;
+  }
+
+  if (msg.type === 'combat:claimLoot') {
+    const res = registry.combatClaimLoot(playerId, msg.dropId, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'combat:error', message: res.message });
+      return;
+    }
+    sendToPlayer(playerId, {
+      type: 'combat:lootClaimed',
+      event: res.event,
+    });
+    broadcastToRoom(res.roomCode, {
+      type: 'combat:sync',
+      roomCode: res.roomCode,
+      snapshot: res.snapshot,
+    });
+    return;
+  }
+
+  if (msg.type === 'combat:revive') {
+    const res = registry.combatRevivePlayer(playerId, msg.targetId, now);
+    if (!res.ok) {
+      sendToPlayer(playerId, { type: 'combat:error', message: res.message });
+      return;
+    }
+    broadcastToRoom(res.roomCode, {
+      type: 'combat:revived',
+      roomCode: res.roomCode,
+      event: res.event,
+    });
+    broadcastToRoom(res.roomCode, {
+      type: 'player:updated',
+      roomCode: res.roomCode,
+      player: res.target,
+    });
+    return;
+  }
+
   if (msg.type === 'room:leave') {
     const left = registry.leaveRoom(playerId, now);
     if (left) {
       if (left.sabaccUpdate) {
         dispatchSabaccBundle(left.sabaccUpdate, sendToPlayer, broadcastToRoom);
+      }
+      if (left.tradeClosed) {
+        for (const nid of left.tradeClosed.notifyIds) {
+          if (nid !== playerId) {
+            sendToPlayer(nid, {
+              type: 'trade:closed',
+              tradeId: left.tradeClosed.tradeId,
+              reason: left.tradeClosed.reason,
+            });
+          }
+        }
       }
       broadcastToRoom(left.roomCode, {
         type: 'player:left',

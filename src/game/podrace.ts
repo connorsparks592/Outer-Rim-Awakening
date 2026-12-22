@@ -136,6 +136,7 @@ export interface PodraceHudState {
   totalLaps: number;
   callout: string | null;
   activeBet: {
+    heatNumber?: number;
     racerId: string;
     racerName: string;
     amount: number;
@@ -1135,7 +1136,7 @@ export function buildPodracerModel(
   group: THREE.Group;
   flameL: THREE.Mesh;
   flameR: THREE.Mesh;
-  engineLight: THREE.PointLight;
+  engineLight?: THREE.PointLight | null;
   spinners: THREE.Object3D[];
   binder: THREE.Mesh;
 } {
@@ -2185,12 +2186,22 @@ export class PodraceController {
       tr.mesh.visible = false;
     }
 
+    if (
+      this.activeBet &&
+      typeof this.activeBet.heatNumber === 'number' &&
+      this.activeBet.heatNumber !== this.heatNumber
+    ) {
+      this.activeBet = null;
+    }
+
     const conditions: RacerCondition[] = ['PEAK', 'STEADY', 'TUNED', 'VOLATILE'];
     this.racers.forEach((r, idx) => {
       const cond = conditions[Math.floor(Math.random() * conditions.length)];
-      const variance = 0.88 + Math.random() * 0.26;
+      const condOddsMult =
+        cond === 'PEAK' ? 0.88 : cond === 'TUNED' ? 0.94 : cond === 'VOLATILE' ? 1.12 : 1.0;
+      const variance = 0.92 + Math.random() * 0.18;
       r.condition = cond;
-      r.odds = Number(THREE.MathUtils.clamp(r.spec.baseOdds * variance, 1.5, 6.5).toFixed(1));
+      r.odds = Number(THREE.MathUtils.clamp(r.spec.baseOdds * condOddsMult * variance, 1.5, 6.5).toFixed(1));
       r.formScore = cond === 'PEAK' ? 5 : cond === 'TUNED' ? 4 : cond === 'STEADY' ? 3 : 2;
       r.progress = r.gridT;
       r.lap = 1;
@@ -2216,6 +2227,8 @@ export class PodraceController {
   public startRaceNow() {
     if (this.status !== 'OPEN') return;
     this.status = 'LIVE';
+    this.waitingForSeat = false;
+    this.countdown = 0;
     this.elapsed = 0;
     this.finalLapAnnounced = false;
     this.racers.forEach((r) => {
@@ -2450,6 +2463,7 @@ export class PodraceController {
    */
   public applyServerSnapshot(snap: ServerRaceSnapshotDTO) {
     const prevStatus = this.status;
+    const prevHeat = this.heatNumber;
     this.serverSyncActive = true;
     this.heatNumber = snap.heatNumber;
     this.status = snap.status;
@@ -2459,7 +2473,16 @@ export class PodraceController {
     this.callout = snap.callout;
     this.calloutTimer = snap.callout ? 2.5 : 0;
 
-    if (prevStatus !== snap.status) {
+    if (
+      this.activeBet &&
+      typeof this.activeBet.heatNumber === 'number' &&
+      this.activeBet.heatNumber !== snap.heatNumber &&
+      snap.status === 'OPEN'
+    ) {
+      this.activeBet = null;
+    }
+
+    if (prevHeat !== snap.heatNumber || prevStatus !== snap.status) {
       if (snap.status === 'LIVE') {
         this.broadcastMode = 'chase';
         this.broadcastCutTimer = 3.8;
@@ -2467,6 +2490,8 @@ export class PodraceController {
       } else if (snap.status === 'FINISHED') {
         this.triggerCrowdSurge(0.18, 2.6);
       } else if (snap.status === 'OPEN') {
+        this.lastLeaderId = this.racers[0]?.spec.id ?? '';
+        this.finalLapAnnounced = false;
         for (const tr of this.tracerPool) {
           tr.active = false;
           tr.mesh.visible = false;
@@ -2933,13 +2958,15 @@ export class PodraceController {
         this.status = 'FINISHED';
         this.countdown = 26.0;
 
-        const winner = sorted[0];
-        const runnerUp = sorted[1];
+        const winner = sorted.find((r) => !r.dnf) ?? null;
+        const runnerUp = sorted.find((r) => !r.dnf && r !== winner) ?? null;
         const closeGap =
           winner && runnerUp && runnerUp.finished
             ? Math.abs(runnerUp.finishTime - winner.finishTime) < 1.2
             : false;
-        this.callout = closeGap
+        this.callout = !winner
+          ? `HEAT #${this.heatNumber} VOIDED — ALL PODS DNF! WAGERS REFUNDED`
+          : closeGap
           ? `PHOTO FINISH! ${winner.spec.name.toUpperCase()} WINS — COOLDOWN LAP!`
           : `${winner.spec.name.toUpperCase()} WINS HEAT #${this.heatNumber} — COOLDOWN LAP!`;
         this.calloutTimer = 6.0;
@@ -2948,14 +2975,22 @@ export class PodraceController {
         }
 
         if (this.activeBet) {
-          const won = winner && winner.spec.id === this.activeBet.racerId;
-          const payout = won ? Math.round(this.activeBet.amount * this.activeBet.odds) : 0;
-          const msg = won
-            ? `PAYOUT! ${this.activeBet.racerName} won (+${payout} CR)`
-            : `Settled: ${winner?.spec.name ?? 'Winner'} took 1st (-${this.activeBet.amount} CR)`;
-          this.lastSettlement = msg;
-          this.activeBet = null;
-          onSettle?.(msg, payout, won);
+          if (!winner) {
+            const refund = this.activeBet.amount;
+            const msg = `Heat #${this.heatNumber} voided (all DNF) — Refunded +${refund} CR`;
+            this.lastSettlement = msg;
+            this.activeBet = null;
+            onSettle?.(msg, refund, false);
+          } else {
+            const won = winner.spec.id === this.activeBet.racerId;
+            const payout = won ? Math.round(this.activeBet.amount * this.activeBet.odds) : 0;
+            const msg = won
+              ? `PAYOUT! ${this.activeBet.racerName} won (+${payout} CR)`
+              : `Settled: ${winner.spec.name} took 1st (-${this.activeBet.amount} CR)`;
+            this.lastSettlement = msg;
+            this.activeBet = null;
+            onSettle?.(msg, payout, won);
+          }
         }
       }
     } else if (this.status === 'FINISHED') {

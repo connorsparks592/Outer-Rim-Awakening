@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createProceduralTextures, type TextureLibrary } from './game/textures';
 import { bakeGroundAO, bakeVerticalAO } from './game/vertexAO';
 import {
@@ -11,7 +10,6 @@ import {
   createDynamicSkyDome,
 } from './game/dayNight';
 import { batchStaticGroup } from './game/staticBatcher';
-import { upgradeTreeToPBR } from './game/pbrRemaster';
 import {
   TILE_METERS,
   addGroundContactShadow,
@@ -30,7 +28,6 @@ import {
   selectInitialPerfTier,
   shouldRenderPodraceBroadcast,
 } from './game/perfOptimizer';
-import { PodraceAnnouncer } from './game/raceAnnouncer';
 import {
   activateFocusedInOverlay,
   clearGamepadFocusHighlight,
@@ -106,11 +103,11 @@ import {
   buildOrnateStreetlamp,
   buildMarketStall,
   buildSkylineBackdrop,
-  buildSkySkiff,
   buildShuttleModel,
   buildSpeederModel,
   buildVaporator,
 } from './game/architecture';
+import { animateAircraftLights, buildStarWarsAircraft } from './game/starWarsAircraft';
 import {
   PodraceController,
   PODRACER_ROSTER,
@@ -121,6 +118,7 @@ import {
   MOS_ESPA_SEATS,
   buildJundlandWastesGroup,
   buildMosEspaArenaGroup,
+  buildRogueDroidModel,
   buildTaxiStand,
   getJundlandHeight,
   getMosEspaHeight,
@@ -128,6 +126,30 @@ import {
   type CircleCollider,
   type SeatAnchorDef,
 } from './game/wastesAndArena';
+import {
+  CombatSimulation,
+  type CombatPlayerProxy,
+} from './game/combatEngine';
+import type {
+  CombatAoeBurstEvent,
+  CombatCrateBrokenEvent,
+  CombatDamageEvent,
+  CombatEnemyDefeatedEvent,
+  CombatLootClaimedEvent,
+  CombatRevivedEvent,
+  CombatSnapshotDTO,
+  EnemyShotEvent,
+  SyncLootDropDTO,
+} from './game/combatTypes';
+import {
+  DamageNumberPool,
+  buildBossTelegraphRing,
+  buildDownedBeaconMesh,
+  buildKraytBossModel,
+  buildLootDropMesh,
+  type DownedBeaconVisual,
+  type LootDropVisual,
+} from './game/combat3d';
 import { buildMosEisleyExpansion, getMosEisleyDistrict } from './game/mosEisley';
 import {
   MOS_EISLEY_DISTRICTS,
@@ -135,7 +157,11 @@ import {
   sampleElevatedHeight,
   type MosEisleyDistrictId,
 } from './game/mosEisleyDetails';
-import { buildCasinoInteriorGroup } from './game/casino';
+import {
+  buildCasinoInteriorGroup,
+  getCasinoHeight,
+  resolveCasinoCollisions,
+} from './game/casino';
 import { SabaccGame } from './components/SabaccGame';
 import type {
   SabaccActionKind,
@@ -145,7 +171,22 @@ import type {
 } from './game/sabaccEngine';
 import { MenuModal } from './components/MenuModal';
 import { DroidPickerModal } from './components/DroidPickerModal';
+import { ChatOverlay } from './components/ChatOverlay';
+import { EmoteWheelModal } from './components/EmoteWheelModal';
+import { PlayerInspectModal } from './components/PlayerInspectModal';
+import { TradeModal } from './components/TradeModal';
 import { useModalTouchScroll } from './components/modalTouchScroll';
+import { ITEMS, type ItemDef } from './game/items';
+import { buildSpeechBubbleSprite, applyEmotePose, type SpeechBubbleVisual } from './game/social3d';
+import {
+  EMOTE_DEFS,
+  type ChatChannel,
+  type ChatMessagePayload,
+  type EmoteId,
+  type TradeCommittedPayload,
+  type TradeItemEntry,
+  type TradeSessionDTO,
+} from './game/socialTypes';
 import {
   SEAT_CAPACITY_PER_SECTION,
   SEAT_EYE_HEIGHT,
@@ -155,6 +196,18 @@ import {
   pickAvailableSeatSlot,
   type SeatSlotIndex,
 } from './game/seats';
+import {
+  loadCloudCharacterProfile,
+  saveCloudCharacterProfile,
+  signInWithGoogleAccount,
+  signOutCloudAccount,
+  subscribeAuthState,
+  syncPrivateAccountRecord,
+  type CloudAccountSummary,
+  type CloudSavePayload,
+} from './game/firebaseClient';
+
+export { ITEMS, type ItemDef };
 
 // ============================================================================
 // 1. REGISTRIES: ZONES, ITEMS, NPCS, QUESTS
@@ -188,7 +241,7 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     skyColor: 0x1e1610,
     fogType: 'exp2',
     fogColor: 0x221912,
-    fogDensity: 0.022,
+    fogDensity: 0.009,
     ambientStepType: 'stone',
   },
   spaceport: {
@@ -197,11 +250,11 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     subtitle: 'Tatooine · Sector 4',
     spawnPos: [0, 0, 2.8],
     spawnYaw: Math.PI,
-    skyColor: 0xd6b687,
+    skyColor: 0xe69448,
     fogType: 'linear',
-    fogColor: 0xd6b687,
-    fogNear: 38,
-    fogFar: 162,
+    fogColor: 0xe69448,
+    fogNear: 56,
+    fogFar: 230,
     ambientStepType: 'sand',
   },
   jundland: {
@@ -210,11 +263,11 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     subtitle: 'Tatooine · Canyon Trail',
     spawnPos: [0, 0, 38.0],
     spawnYaw: Math.PI,
-    skyColor: 0xd4ad7a,
+    skyColor: 0xe0893e,
     fogType: 'linear',
-    fogColor: 0xd4ad7a,
-    fogNear: 34,
-    fogFar: 148,
+    fogColor: 0xe0893e,
+    fogNear: 50,
+    fogFar: 215,
     ambientStepType: 'sand',
   },
   mos_espa: {
@@ -223,86 +276,28 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     subtitle: 'Tatooine · City Plaza & Circuit',
     spawnPos: [0, 0, 78.5],
     spawnYaw: Math.PI,
-    skyColor: 0xd8b584,
+    skyColor: 0xe8964a,
     fogType: 'linear',
-    fogColor: 0xd8b584,
-    fogNear: 185,
-    fogFar: 820,
+    fogColor: 0xe8964a,
+    fogNear: 145,
+    fogFar: 590,
     ambientStepType: 'sand',
   },
   casino: {
     id: 'casino',
     name: "Krayt's Luck Casino",
-    subtitle: 'Mos Eisley · Sabacc Lounge',
-    spawnPos: [0, 0, -10.5],
+    subtitle: 'Mos Eisley · High-Roller Salon',
+    spawnPos: [0, 0, -24.0],
     spawnYaw: 0,
-    skyColor: 0x160f0c,
+    skyColor: 0x0d0f14,
     fogType: 'exp2',
-    fogColor: 0x1c1410,
-    fogDensity: 0.02,
+    fogColor: 0x111216,
+    fogDensity: 0.0042,
     ambientStepType: 'stone',
   },
 };
 
-export interface ItemDef {
-  id: string;
-  name: string;
-  category: 'weapon' | 'consumable' | 'quest' | 'gear';
-  description: string;
-  value: number;
-}
-
-export const ITEMS: Record<string, ItemDef> = {
-  dl18_blaster: {
-    id: 'dl18_blaster',
-    name: 'DL-18 Spacer Blaster',
-    category: 'weapon',
-    description: 'Reliable Outer Rim sidearm. Deals 24 plasma damage per bolt.',
-    value: 150,
-  },
-  bacta_vial: {
-    id: 'bacta_vial',
-    name: 'Bacta Stim Vial',
-    category: 'consumable',
-    description: 'Press [1] to inject and restore +45 HP immediately.',
-    value: 35,
-  },
-  bounty_puck: {
-    id: 'bounty_puck',
-    name: 'Encrypted Bounty Puck',
-    category: 'quest',
-    description: 'Contract issued by WA-7: Eliminate Raider Captain Skar in the dunes.',
-    value: 0,
-  },
-  krayt_core: {
-    id: 'krayt_core',
-    name: 'Stolen Hyperdrive Coil',
-    category: 'quest',
-    description: 'Recovered from Captain Skar. Return this to WA-7 at the Cantina bar.',
-    value: 350,
-  },
-  beskar_charm: {
-    id: 'beskar_charm',
-    name: 'Reinforced Durasteel Vest',
-    category: 'gear',
-    description: 'Bolted armor plating awarded by WA-7. Increases Max HP by +25.',
-    value: 200,
-  },
-  mos_espa_pass: {
-    id: 'mos_espa_pass',
-    name: 'Mos Espa Courier Marker',
-    category: 'quest',
-    description: 'Dispatch pass issued by Jek. Waives the 15 Cr City Gate Speeder Taxi fare.',
-    value: 0,
-  },
-  droid_shipment: {
-    id: 'droid_shipment',
-    name: 'Stolen Droid Shipment',
-    category: 'quest',
-    description: 'Encrypted droid core crates recovered from smugglers in Jundland Wastes. Deliver to Orrik.',
-    value: 250,
-  },
-};
+// ITEMS registry imported & re-exported from ./game/items.ts
 
 export interface DialogueNode {
   text: string;
@@ -592,7 +587,7 @@ interface GameSaveState {
   droidQuestStage?: number; // 0..3
   companionDroid?: CompanionDroidConfig | null;
   discoveredMosEspa?: boolean;
-  discoveredDistricts?: MosEisleyDistrictId[];
+  discoveredDistricts?: string[];
   dayTime?: number;
   inventory: InventoryEntry[];
   defeatedEnemies: string[];
@@ -604,7 +599,7 @@ interface RadarBlip {
   x: number; // normalized -1..1 in camera-oriented space
   z: number;
   color: string;
-  kind: 'npc' | 'enemy' | 'door' | 'quest' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'casino' | 'sabacc' | 'landmark' | 'player' | 'droid_vendor';
+  kind: 'npc' | 'enemy' | 'door' | 'quest' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'casino' | 'sabacc' | 'landmark' | 'player' | 'droid_vendor' | 'loot' | 'revive';
   clamped?: boolean;
 }
 
@@ -655,7 +650,26 @@ interface HudSnapshot {
     name: string;
     x: number;
     y: number;
+    hpPct: number;
+    aggroName: string | null;
+    isBoss?: boolean;
   }[];
+  raidBoss: {
+    visible: boolean;
+    name: string;
+    alive: boolean;
+    hp: number;
+    maxHp: number;
+    phase: 1 | 2;
+    respawnSec: number;
+    aggroName: string | null;
+    aggroIsSelf: boolean;
+    telegraphActive: boolean;
+  };
+  downed: {
+    active: boolean;
+    secondsLeft: number;
+  };
   podrace: PodraceHudState | null;
   spectator: {
     seated: boolean;
@@ -1205,6 +1219,44 @@ class RetroAudioEngine {
     osc.stop(t + 0.14);
   }
 
+  public playExplosion(vol = 0.65) {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const v = Math.min(1, Math.max(0.1, vol));
+
+    const sub = this.ctx.createOscillator();
+    const subGain = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(115, t);
+    sub.frequency.exponentialRampToValueAtTime(32, t + 0.42);
+    subGain.gain.setValueAtTime(0.36 * v, t);
+    subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    sub.connect(subGain);
+    subGain.connect(this.masterGain);
+    sub.start(t);
+    sub.stop(t + 0.46);
+
+    const dur = 0.38;
+    const buf = this.ctx.createBuffer(1, Math.floor(this.ctx.sampleRate * dur), this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.5);
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(720, t);
+    lp.frequency.exponentialRampToValueAtTime(140, t + dur);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.28 * v, t);
+    nGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(lp);
+    lp.connect(nGain);
+    nGain.connect(this.masterGain);
+    src.start(t);
+  }
+
   public playBlip(pitch = 440) {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const t = this.ctx.currentTime;
@@ -1294,8 +1346,9 @@ function getSkyTerraceHeight(x: number, z: number): number {
   return sampleElevatedHeight(x, z);
 }
 
-function getGroundHeight(zone: ZoneId, x: number, z: number): number {
-  if (zone === 'cantina' || zone === 'casino') return 0;
+function getGroundHeight(zone: ZoneId, x: number, z: number, currentY = 0): number {
+  if (zone === 'cantina') return 0;
+  if (zone === 'casino') return getCasinoHeight(x, z, currentY);
   if (zone === 'jundland') return getJundlandHeight(x, z);
   if (zone === 'mos_espa') return getMosEspaHeight(x, z);
   const terraceY = getSkyTerraceHeight(x, z);
@@ -1315,7 +1368,6 @@ export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const audioRef = useRef<RetroAudioEngine | null>(null);
-  const announcerRef = useRef<PodraceAnnouncer | null>(null);
 
   const [started, setStarted] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -1367,9 +1419,43 @@ export default function App() {
   const [mpFeedback, setMpFeedback] = useState<string | null>(null);
   const [partyId, setPartyId] = useState<string | null>(null);
   const [pendingPartyInvite, setPendingPartyInvite] = useState<{ fromId: string; fromName: string } | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessagePayload[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatFocusTrigger, setChatFocusTrigger] = useState(0);
+  const [emoteWheelOpen, setEmoteWheelOpen] = useState(false);
+  const [inspectedPlayerId, setInspectedPlayerId] = useState<string | null>(null);
+  const [pendingTradeInvite, setPendingTradeInvite] = useState<{
+    tradeId: string;
+    fromId: string;
+    fromName: string;
+  } | null>(null);
+  const [tradeSession, setTradeSession] = useState<TradeSessionDTO | null>(null);
+  const processedTradeTxRef = useRef<Set<string>>(new Set());
   const [droidPickerOpen, setDroidPickerOpen] = useState(false);
   const [fadeOpacity, setFadeOpacity] = useState(0);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [cloudUser, setCloudUser] = useState<CloudAccountSummary | null>(null);
+  const [cloudProfile, setCloudProfile] = useState<CloudSavePayload | null>(null);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'loading' | 'saving' | 'synced' | 'offline' | 'error'
+  >('offline');
+  const [cloudAuthBusy, setCloudAuthBusy] = useState(false);
+  const [cloudLastSavedAt, setCloudLastSavedAt] = useState<string | null>(null);
+  const cloudUserRef = useRef<CloudAccountSummary | null>(null);
+  const cloudProfileRef = useRef<CloudSavePayload | null>(null);
+  const cloudExistsRef = useRef<boolean>(false);
+  const cloudLastFingerprintRef = useRef<string>('');
+  const cloudSavingRef = useRef<boolean>(false);
+  const [titleNameDraft, setTitleNameDraft] = useState<string>(playerName);
+  useEffect(() => {
+    setTitleNameDraft(playerName);
+  }, [playerName]);
+  useEffect(() => {
+    cloudUserRef.current = cloudUser;
+  }, [cloudUser]);
+  useEffect(() => {
+    cloudProfileRef.current = cloudProfile;
+  }, [cloudProfile]);
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const gamepadConnectedRef = useRef(false);
   const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() =>
@@ -1410,6 +1496,13 @@ export default function App() {
   const [firstPerson, setFirstPerson] = useState<boolean>(() => {
     try {
       return localStorage.getItem('outer_rim_fpv_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [crtEnabled, setCrtEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('outer_rim_crt_v1') === '1';
     } catch {
       return false;
     }
@@ -1470,6 +1563,22 @@ export default function App() {
     },
     speechBubbles: [],
     enemyLabels: [],
+    raidBoss: {
+      visible: false,
+      name: 'Apex Dune Krayt',
+      alive: true,
+      hp: 720,
+      maxHp: 720,
+      phase: 1,
+      respawnSec: 0,
+      aggroName: null,
+      aggroIsSelf: false,
+      telegraphActive: false,
+    },
+    downed: {
+      active: false,
+      secondsLeft: 0,
+    },
     podrace: null,
     spectator: {
       seated: false,
@@ -1518,6 +1627,7 @@ export default function App() {
   const processedSabaccTxRef = useRef<Set<string>>(new Set());
   const [selectedRacerId, setSelectedRacerId] = useState<string>(PODRACER_ROSTER[0].id);
   const [wagerAmount, setWagerAmount] = useState<number>(25);
+  const [betPending, setBetPending] = useState<boolean>(false);
   const [vitalsOpen, setVitalsOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [radarOpen, setRadarOpen] = useState(false);
@@ -1542,6 +1652,7 @@ export default function App() {
     takeTaxiTo?: (dest: 'spaceport' | 'jundland' | 'mos_espa') => void;
     fastHopDistrict?: (id: MosEisleyDistrictId) => void;
     placePodBet?: (racerId: string, amount: number) => void;
+    cancelPodBet?: () => void;
     startPodraceNow?: () => void;
     buySeatTicket?: (seatId: string) => void;
     setSpectatorCamMode?: (mode: SpectatorCamMode) => void;
@@ -1567,7 +1678,18 @@ export default function App() {
     leaveParty?: () => void;
     selectCompanionDroid?: (cfg: CompanionDroidConfig) => void;
     useCompanionPerk?: () => void;
+    sendChat?: (channel: ChatChannel, text: string) => void;
+    triggerEmote?: (emoteId: EmoteId) => void;
+    requestTrade?: (targetId: string) => void;
+    respondTrade?: (tradeId: string, accept: boolean) => void;
+    updateTradeOffer?: (tradeId: string, credits: number, items: TradeItemEntry[]) => void;
+    setTradeLocked?: (tradeId: string, locked: boolean) => void;
+    confirmTrade?: (tradeId: string) => void;
+    cancelTrade?: (tradeId: string) => void;
+    forceCantinaRespawn?: () => void;
     hasSave?: () => boolean;
+    getSaveSnapshot?: () => GameSaveState;
+    applyExternalSave?: (save: GameSaveState) => void;
   }>({});
 
   const startedRef = useRef(started);
@@ -1575,6 +1697,10 @@ export default function App() {
   const hasDialogueRef = useRef(false);
   const menuTabRef = useRef(menuTab);
   const droidPickerOpenRef = useRef(droidPickerOpen);
+  const emoteWheelOpenRef = useRef(emoteWheelOpen);
+  const inspectedPlayerIdRef = useRef(inspectedPlayerId);
+  const tradeSessionRef = useRef(tradeSession);
+  const chatOpenRef = useRef(chatOpen);
   useEffect(() => {
     startedRef.current = started;
   }, [started]);
@@ -1590,6 +1716,18 @@ export default function App() {
   useEffect(() => {
     droidPickerOpenRef.current = droidPickerOpen;
   }, [droidPickerOpen]);
+  useEffect(() => {
+    emoteWheelOpenRef.current = emoteWheelOpen;
+  }, [emoteWheelOpen]);
+  useEffect(() => {
+    inspectedPlayerIdRef.current = inspectedPlayerId;
+  }, [inspectedPlayerId]);
+  useEffect(() => {
+    tradeSessionRef.current = tradeSession;
+  }, [tradeSession]);
+  useEffect(() => {
+    chatOpenRef.current = chatOpen;
+  }, [chatOpen]);
 
   // Keep controller focus locked onto a visible element inside the topmost overlay
   // whenever menus, modals, dialogue, or menu tabs open/change.
@@ -1602,7 +1740,10 @@ export default function App() {
       bettingModalOpen ||
       ticketModalOpen ||
       sabaccModalOpen ||
-      droidPickerOpen;
+      droidPickerOpen ||
+      emoteWheelOpen ||
+      Boolean(inspectedPlayerId) ||
+      Boolean(tradeSession);
     if (!anyOverlayOpen || !gamepadConnected) {
       clearGamepadFocusHighlight();
       return;
@@ -1633,6 +1774,9 @@ export default function App() {
     ticketModalOpen,
     sabaccModalOpen,
     droidPickerOpen,
+    emoteWheelOpen,
+    inspectedPlayerId,
+    tradeSession,
     menuTab,
     gamepadConnected,
   ]);
@@ -1681,6 +1825,180 @@ export default function App() {
     };
   }, []);
 
+  const computeSaveFingerprint = useCallback((p: GameSaveState) => {
+    return `${p.zone}|${p.classId ?? ''}|${p.playerName ?? ''}|${p.credits}|${p.questStage}|${
+      p.droidQuestStage ?? 0
+    }|${p.discoveredMosEspa ? 1 : 0}|${p.discoveredDistricts?.length ?? 0}|${
+      p.inventory.map((i) => `${i.id}:${i.qty}`).join(',')
+    }|${p.companionDroid ? `${p.companionDroid.type}:${p.companionDroid.colorId}` : 'none'}|${
+      p.defeatedEnemies.length
+    }|${p.lootedCrates.length}`;
+  }, []);
+
+  const persistToCloud = useCallback(
+    async (uid: string, rawSave: GameSaveState, label?: string) => {
+      if (cloudSavingRef.current) return false;
+      cloudSavingRef.current = true;
+      setCloudSyncStatus('saving');
+      try {
+        const cloudPayload: CloudSavePayload = {
+          zone: rawSave.zone,
+          playerPos: rawSave.playerPos,
+          playerYaw: rawSave.playerYaw,
+          classId: isValidClassId(rawSave.classId) ? rawSave.classId : DEFAULT_CLASS_ID,
+          playerName: sanitizeDisplayName(rawSave.playerName || playerNameRef.current),
+          hp: rawSave.hp,
+          maxHp: rawSave.maxHp,
+          energy: rawSave.energy,
+          maxEnergy: rawSave.maxEnergy,
+          energyRegenBonus: rawSave.energyRegenBonus,
+          credits: rawSave.credits,
+          questStage: rawSave.questStage,
+          droidQuestStage: rawSave.droidQuestStage ?? 0,
+          companionDroid: rawSave.companionDroid ?? null,
+          discoveredMosEspa: Boolean(rawSave.discoveredMosEspa),
+          discoveredDistricts: rawSave.discoveredDistricts ?? ['cantina_courtyard'],
+          dayTime: typeof rawSave.dayTime === 'number' ? rawSave.dayTime : 0.35,
+          inventory: rawSave.inventory,
+          defeatedEnemies: rawSave.defeatedEnemies,
+          lootedCrates: rawSave.lootedCrates,
+          savedAt: rawSave.savedAt || new Date().toLocaleTimeString(),
+        };
+        await saveCloudCharacterProfile(uid, cloudPayload, cloudExistsRef.current);
+        cloudExistsRef.current = true;
+        cloudLastFingerprintRef.current = computeSaveFingerprint(rawSave);
+        setCloudProfile(cloudPayload);
+        setCloudLastSavedAt(cloudPayload.savedAt);
+        setCloudSyncStatus('synced');
+        setHasSaveFile(true);
+        if (label) setSaveFeedback(label);
+        return true;
+      } catch (err) {
+        setCloudSyncStatus('error');
+        setSaveFeedback(err instanceof Error ? 'Cloud sync failed — local datapad kept' : 'Cloud sync error');
+        return false;
+      } finally {
+        cloudSavingRef.current = false;
+      }
+    },
+    [computeSaveFingerprint]
+  );
+  const persistToCloudRef = useRef(persistToCloud);
+  useEffect(() => {
+    persistToCloudRef.current = persistToCloud;
+  }, [persistToCloud]);
+
+  // Subscribe to Firebase Auth & hydrate Cloud Character Profile
+  useEffect(() => {
+    const unsub = subscribeAuthState((user) => {
+      if (!user) {
+        setCloudUser(null);
+        setCloudProfile(null);
+        cloudExistsRef.current = false;
+        cloudLastFingerprintRef.current = '';
+        setCloudSyncStatus('offline');
+        setCloudLastSavedAt(null);
+        return;
+      }
+
+      const summary: CloudAccountSummary = {
+        uid: user.uid,
+        displayName: user.displayName || 'Outer Rim Spacer',
+        email: user.email || '',
+        photoURL: user.photoURL || null,
+      };
+      setCloudUser(summary);
+      setCloudSyncStatus('loading');
+
+      void (async () => {
+        try {
+          await syncPrivateAccountRecord(user);
+          const remote = await loadCloudCharacterProfile(user.uid);
+          if (remote) {
+            cloudExistsRef.current = true;
+            cloudLastFingerprintRef.current = computeSaveFingerprint(remote);
+            setCloudProfile(remote);
+            setCloudLastSavedAt(remote.savedAt);
+            setCloudSyncStatus('synced');
+            setHasSaveFile(true);
+            try {
+              localStorage.setItem(SAVE_KEY, JSON.stringify(remote));
+            } catch {
+              // ignore quota errors
+            }
+            if (!startedRef.current) {
+              engineBridgeRef.current.setPlayerClass?.(remote.classId, true);
+              engineBridgeRef.current.setPlayerDisplayName?.(remote.playerName);
+            }
+          } else {
+            cloudExistsRef.current = false;
+            // Migrate existing localStorage run into cloud automatically on first sign-in
+            let migrated = false;
+            try {
+              const rawLocal = localStorage.getItem(SAVE_KEY);
+              if (rawLocal) {
+                const parsed = JSON.parse(rawLocal) as GameSaveState;
+                migrated = await persistToCloud(user.uid, parsed, 'Local save migrated to Cloud');
+              }
+            } catch {
+              migrated = false;
+            }
+            if (!migrated) {
+              setCloudSyncStatus('synced');
+              const suggested = sanitizeDisplayName(user.displayName?.split(' ')[0] || playerNameRef.current);
+              if (!startedRef.current) {
+                engineBridgeRef.current.setPlayerDisplayName?.(suggested);
+              }
+            }
+          }
+        } catch {
+          setCloudSyncStatus('error');
+        }
+      })();
+    });
+    return unsub;
+  }, [computeSaveFingerprint, persistToCloud]);
+
+  // Quota-safe periodic background cloud auto-save (every 15s ONLY if character state changed)
+  useEffect(() => {
+    if (!started || !cloudUser) return;
+    const timer = window.setInterval(() => {
+      const snap = engineBridgeRef.current.getSaveSnapshot?.();
+      if (!snap || cloudSavingRef.current) return;
+      const fp = computeSaveFingerprint(snap);
+      if (fp === cloudLastFingerprintRef.current) return;
+      try {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(snap));
+      } catch {
+        // ignore
+      }
+      void persistToCloud(cloudUser.uid, snap);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [started, cloudUser, computeSaveFingerprint, persistToCloud]);
+
+  const handleCloudSignIn = useCallback(async () => {
+    setCloudAuthBusy(true);
+    try {
+      await signInWithGoogleAccount();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-in cancelled';
+      setSaveFeedback(msg);
+    } finally {
+      setCloudAuthBusy(false);
+    }
+  }, []);
+
+  const handleCloudSignOut = useCallback(async () => {
+    setCloudAuthBusy(true);
+    try {
+      await signOutCloudAccount();
+      setSaveFeedback('Signed out · Local datapad active');
+    } finally {
+      setCloudAuthBusy(false);
+    }
+  }, []);
+
   useEffect(() => {
     document.body.dataset.state = !started ? 'title' : paused ? 'paused' : 'playing';
   }, [started, paused]);
@@ -1710,9 +2028,25 @@ export default function App() {
 
   useEffect(() => {
     engineBridgeRef.current.setModalLockFlag?.(
-      taxiModalOpen || bettingModalOpen || ticketModalOpen || sabaccModalOpen || droidPickerOpen
+      taxiModalOpen ||
+        bettingModalOpen ||
+        ticketModalOpen ||
+        sabaccModalOpen ||
+        droidPickerOpen ||
+        emoteWheelOpen ||
+        Boolean(inspectedPlayerId) ||
+        Boolean(tradeSession)
     );
-  }, [taxiModalOpen, bettingModalOpen, ticketModalOpen, sabaccModalOpen, droidPickerOpen]);
+  }, [
+    taxiModalOpen,
+    bettingModalOpen,
+    ticketModalOpen,
+    sabaccModalOpen,
+    droidPickerOpen,
+    emoteWheelOpen,
+    inspectedPlayerId,
+    tradeSession,
+  ]);
 
   const mutedRef = useRef(false);
   const toggleMute = useCallback(() => {
@@ -1720,7 +2054,6 @@ export default function App() {
       const next = !prev;
       mutedRef.current = next;
       audioRef.current?.setMuted(next);
-      if (next) announcerRef.current?.stop();
       return next;
     });
   }, []);
@@ -1758,6 +2091,18 @@ export default function App() {
   useEffect(() => {
     toggleFirstPersonRef.current = toggleFirstPerson;
   }, [toggleFirstPerson]);
+
+  const toggleCrtFilter = useCallback(() => {
+    setCrtEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('outer_rim_crt_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const toggleFullscreenHorizontal = useCallback(async () => {
     const doc = document as Document & {
@@ -1847,16 +2192,13 @@ export default function App() {
 
     const audio = new RetroAudioEngine();
     audioRef.current = audio;
-    const announcer = new PodraceAnnouncer();
-    announcerRef.current = announcer;
 
-    // Modern PS2 HD Remaster ("4K 60") Native-Resolution Renderer
-    // Avoid creating & losing a throwaway WebGL2 context (can blank Android Chrome/Firefox GPU drivers).
+    // Crisp Native 4K 60fps Renderer (fast Lambert/Phong + dynamic sand haze, zero PBR bloat)
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
-        powerPreference: 'default',
+        powerPreference: 'high-performance',
         stencil: false,
         preserveDrawingBuffer: false,
         failIfMajorPerformanceCaveat: false,
@@ -1884,20 +2226,6 @@ export default function App() {
       e.preventDefault();
       contextLost = true;
     };
-    const onWebGlContextRestored = () => {
-      contextLost = false;
-      if (renderer.shadowMap.enabled) {
-        renderer.shadowMap.needsUpdate = true;
-      }
-      const w = Math.max(1, container.clientWidth || window.innerWidth || 640);
-      const h = Math.max(1, container.clientHeight || window.innerHeight || 480);
-      renderer.setSize(w, h, false);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-    };
-    renderer.domElement.addEventListener('webglcontextlost', onWebGlContextLost, false);
-    renderer.domElement.addEventListener('webglcontextrestored', onWebGlContextRestored, false);
-
     const initW = Math.max(1, container.clientWidth || window.innerWidth || 1280);
     const initH = Math.max(1, container.clientHeight || window.innerHeight || 720);
     const initPerfTier = selectInitialPerfTier({
@@ -1907,18 +2235,34 @@ export default function App() {
     });
     const perfGovernor = createPerfGovernor(initPerfTier);
     let perfCfg = getPerfConfig(perfGovernor.tier);
-    const nativeDpr = window.devicePixelRatio || 1;
+    const nativeDpr = Math.min(window.devicePixelRatio || 1, 2.0);
     const applyRendererPixelRatio = (cap: number) => {
-      const targetPr = isSoftwareGl ? 1 : Math.min(nativeDpr, cap);
+      const targetPr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, Math.max(1.25, cap));
       if (Math.abs(renderer.getPixelRatio() - targetPr) > 0.01) {
         renderer.setPixelRatio(targetPr);
       }
     };
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(nativeDpr, perfCfg.pixelRatioCap));
+    const onWebGlContextRestored = () => {
+      contextLost = false;
+      if (renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+      const w = Math.max(1, container.clientWidth || window.innerWidth || 1280);
+      const h = Math.max(1, container.clientHeight || window.innerHeight || 720);
+      applyRendererPixelRatio(2.0);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onWebGlContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onWebGlContextRestored, false);
+
+    // Keep drawing buffer locked at crisp native Retina / 4K resolution (capped at 2.0 DPR)
+    renderer.setPixelRatio(isSoftwareGl ? 1 : nativeDpr);
     renderer.setSize(initW, initH, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.06;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = !isSoftwareGl;
@@ -1931,8 +2275,8 @@ export default function App() {
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // Secondary Offscreen Broadcast RenderTarget (crisp 512x384 PiP feed for Arena Jumbotrons & Seat Monitors)
-    const broadcastRt = new THREE.WebGLRenderTarget(isSoftwareGl ? 256 : 512, isSoftwareGl ? 192 : 384, {
+    // Lean Secondary Offscreen Broadcast RenderTarget (PiP feed for Arena Jumbotrons & Seat Monitors)
+    const broadcastRt = new THREE.WebGLRenderTarget(isSoftwareGl ? 192 : 320, isSoftwareGl ? 144 : 240, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
@@ -1940,20 +2284,13 @@ export default function App() {
       depthBuffer: true,
     });
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const effectiveAniso = isSoftwareGl ? 2 : Math.min(4, maxAniso);
+    const effectiveAniso = isSoftwareGl ? 2 : Math.min(16, maxAniso);
     setCharacterTextureAnisotropy(effectiveAniso);
     const tex = createProceduralTextures(effectiveAniso);
 
-    // Main 3D Scene & Camera (near=0.22 / far=560 for 2.5x+ sharper depth precision & zero road z-fighting)
+    // Main 3D Scene & Camera (near=0.22 / far=560 for crisp depth precision & zero road z-fighting)
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0xe2bf91, 0.0026);
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envRT = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.72;
-    roomEnv.dispose();
-    pmrem.dispose();
+    scene.fog = new THREE.FogExp2(0xe69448, 0.0034);
     const camera = new THREE.PerspectiveCamera(firstPersonRef.current ? 78 : 54, initW / Math.max(1, initH), 0.22, 560);
     scene.add(camera);
     const broadcastCam = new THREE.PerspectiveCamera(62, 4 / 3, 0.8, 560);
@@ -1986,17 +2323,17 @@ export default function App() {
     const podraceCtrl = new PodraceController(tex, broadcastRt.texture);
     mosEspaGroup.add(podraceCtrl.group);
 
-    // Global Lighting Rig (Bright Tatooine desert sunlight + cool sky fill + crisp 2048px shadows)
-    const hemiLight = new THREE.HemisphereLight(0xe8f6ff, 0xe6bd82, 1.44);
+    // Global Lighting Rig (Bright Tatooine desert sunlight + orange-sand bounce + cool sky fill)
+    const hemiLight = new THREE.HemisphereLight(0xe8f6ff, 0xe07b34, 1.44);
     scene.add(hemiLight);
 
     const fillLight = new THREE.DirectionalLight(0xcce8ff, 0.56);
     fillLight.position.set(-22, 18, 28);
     scene.add(fillLight);
 
-    const shadowMapSize = isSoftwareGl ? 512 : perfCfg.tier === 'high' ? 1024 : 768;
-    const shadowHalfExtent = 46;
-    const keySun = new THREE.DirectionalLight(0xfff8e6, 2.75);
+    const shadowMapSize = isSoftwareGl ? 512 : 1024;
+    const shadowHalfExtent = 28;
+    const keySun = new THREE.DirectionalLight(0xfff4dc, 2.75);
     keySun.position.set(16, 36, 12);
     keySun.castShadow = !isSoftwareGl;
     keySun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
@@ -2018,79 +2355,51 @@ export default function App() {
     const cantinaBoxes: BoxCollider[] = [];
     const cantinaCitizens: CitizenActor[] = [];
 
-    const wallMat = new THREE.MeshStandardMaterial({
+    const wallMat = new THREE.MeshLambertMaterial({
       map: tex.stoneWallArcade,
-      normalMap: tex.stoneWallNormal,
-      normalScale: new THREE.Vector2(0.62, 0.62),
-      roughnessMap: tex.stoneWallRoughness,
-      roughness: 1.0,
-      metalness: 0.02,
-      color: 0xd8c29f,
+      color: 0xf29f54,
       vertexColors: true,
     });
-    const floorMat = new THREE.MeshStandardMaterial({
+    const floorMat = new THREE.MeshLambertMaterial({
       map: tex.cantinaMosaic,
-      normalMap: tex.cantinaMosaicNormal,
-      normalScale: new THREE.Vector2(0.58, 0.58),
-      roughnessMap: tex.cantinaMosaicRoughness,
-      roughness: 1.0,
-      metalness: 0.06,
-      color: 0xcab494,
+      color: 0xe07b34,
       vertexColors: true,
     });
-    const ceilingMat = new THREE.MeshStandardMaterial({
+    const ceilingMat = new THREE.MeshLambertMaterial({
       map: tex.ceilingPlaster,
-      normalMap: tex.ceilingNormal,
-      normalScale: new THREE.Vector2(0.5, 0.5),
-      color: 0x6b5642,
-      roughness: 0.93,
-      metalness: 0.02,
+      color: 0x7c4a2a,
     });
-    const woodMetalMat = new THREE.MeshStandardMaterial({
+    const woodMetalMat = new THREE.MeshPhongMaterial({
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.58, 0.58),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
-      color: 0x8a755e,
-      roughness: 1.0,
-      metalness: 0.78,
+      color: 0x8a6a4e,
+      specular: 0x5c4c3c,
+      shininess: 32,
     });
-    const brassTrimMat = new THREE.MeshStandardMaterial({
+    const brassTrimMat = new THREE.MeshPhongMaterial({
       color: 0xd4a95e,
-      roughness: 0.24,
-      metalness: 0.9,
+      specular: 0xfde68a,
+      shininess: 72,
     });
-    const darkSteelMat = new THREE.MeshStandardMaterial({
+    const darkSteelMat = new THREE.MeshPhongMaterial({
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
       color: 0x5c6672,
-      roughness: 1.0,
-      metalness: 0.94,
+      specular: 0x94a3b8,
+      shininess: 60,
     });
-    const boothPadMat = new THREE.MeshStandardMaterial({
+    const boothPadMat = new THREE.MeshLambertMaterial({
       color: 0x7c3f32,
       map: tex.clothFabric,
-      normalMap: tex.clothNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.72,
-      metalness: 0.04,
     });
-    const stainedWinMat = new THREE.MeshStandardMaterial({
+    const stainedWinMat = new THREE.MeshPhongMaterial({
       map: tex.stainedLatticeWindow,
       emissiveMap: tex.stainedLatticeEmissive,
       emissive: 0xffd27a,
       emissiveIntensity: 0.88,
-      roughness: 0.16,
-      metalness: 0.18,
+      specular: 0xffe4a0,
+      shininess: 56,
     });
-    const bannerMat = new THREE.MeshStandardMaterial({
+    const bannerMat = new THREE.MeshLambertMaterial({
       map: tex.tapestryBanner,
-      roughness: 0.94,
-      metalness: 0.0,
       side: THREE.DoubleSide,
     });
 
@@ -2111,12 +2420,8 @@ export default function App() {
 
     const floorCarpet = new THREE.Mesh(
       new THREE.CylinderGeometry(5.8, 5.8, 0.02, 24),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshLambertMaterial({
         map: tex.carpetMedallion,
-        normalMap: tex.clothNormal,
-        normalScale: new THREE.Vector2(0.35, 0.35),
-        roughness: 0.94,
-        metalness: 0.0,
       })
     );
     floorCarpet.position.y = 0.008;
@@ -2296,13 +2601,12 @@ export default function App() {
 
         const exitSign = new THREE.Mesh(
           new THREE.BoxGeometry(2.6, 0.75, 0.18),
-          new THREE.MeshStandardMaterial({
+          new THREE.MeshPhongMaterial({
             map: tex.aurebeshSignAmber,
             emissiveMap: tex.aurebeshSignAmber,
             emissive: 0xffaa44,
             emissiveIntensity: 1.0,
-            roughness: 0.3,
-            metalness: 0.2,
+            shininess: 48,
           })
         );
         exitSign.position.set(0, 4.48, wz + 0.58);
@@ -2366,7 +2670,7 @@ export default function App() {
         mez.rotation.y = ang;
         cantinaGroup.add(mez);
 
-        const bal = buildBalustradeRun(10.2, tex, 0xcab898);
+        const bal = buildBalustradeRun(10.2, tex, 0xe07b34);
         bal.scale.setScalar(0.82);
         bal.position.set(Math.sin(ang) * 11.0, 3.72, Math.cos(ang) * 11.0);
         bal.rotation.y = ang;
@@ -2387,7 +2691,7 @@ export default function App() {
 
     const barTop = new THREE.Mesh(
       new THREE.CylinderGeometry(3.25, 3.25, 0.14, 16),
-      new THREE.MeshStandardMaterial({ color: 0x4f3526, roughness: 0.26, metalness: 0.15 })
+      new THREE.MeshPhongMaterial({ color: 0x4f3526, specular: 0x6b4f3a, shininess: 52 })
     );
     barTop.position.set(0, 1.18, 0);
     cantinaGroup.add(barTop);
@@ -2433,12 +2737,12 @@ export default function App() {
     ].forEach(([bx, bz, by, col]) => {
       const bottle = new THREE.Mesh(
         bottleGeo,
-        new THREE.MeshStandardMaterial({
+        new THREE.MeshPhongMaterial({
           color: col,
           emissive: col,
           emissiveIntensity: 0.22,
-          roughness: 0.12,
-          metalness: 0.14,
+          specular: 0xffffff,
+          shininess: 88,
         })
       );
       bottle.position.set(bx, by, bz);
@@ -2648,7 +2952,7 @@ export default function App() {
       for (const [gx, gz] of [[-0.42, 0.24], [0.46, -0.18]]) {
         const glass = new THREE.Mesh(
           new THREE.CylinderGeometry(0.045, 0.036, 0.12, 8),
-          new THREE.MeshStandardMaterial({ color: 0x99d6e8, transparent: true, opacity: 0.65, roughness: 0.1, metalness: 0.1 })
+          new THREE.MeshPhongMaterial({ color: 0x99d6e8, transparent: true, opacity: 0.65, specular: 0xe0f2fe, shininess: 92 })
         );
         glass.position.set(gx, 0.93, gz);
         booth.add(glass);
@@ -2668,53 +2972,37 @@ export default function App() {
       lampHalo.position.y = 1.1;
       booth.add(lampHalo);
 
-      if (idx < 2) {
-        const bLight = new THREE.PointLight(0xffa852, 11, 14, 1.5);
-        bLight.position.set(bx, 1.4, bz);
-        cantinaGroup.add(bLight);
-      }
-
       cantinaCircles.push({ x: bx, z: bz, r: 1.4 });
     });
 
     // Glowing Aurebesh Neon Signs on side walls
     const cyanSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 1.4, 0.18),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         map: tex.aurebeshSignCyan,
         emissiveMap: tex.aurebeshSignCyan,
         emissive: 0x38bdf8,
         emissiveIntensity: 1.15,
-        roughness: 0.26,
-        metalness: 0.35,
+        shininess: 48,
       })
     );
     cyanSign.position.set(-13.6, 3.6, 0);
     cyanSign.rotation.y = Math.PI / 2;
     cantinaGroup.add(cyanSign);
 
-    const cyanSignLight = new THREE.PointLight(0x38bdf8, 10, 14, 1.6);
-    cyanSignLight.position.set(-12.2, 3.5, 0);
-    cantinaGroup.add(cyanSignLight);
-
     const amberSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 1.4, 0.18),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         map: tex.aurebeshSignAmber,
         emissiveMap: tex.aurebeshSignAmber,
         emissive: 0xf97316,
         emissiveIntensity: 1.15,
-        roughness: 0.26,
-        metalness: 0.35,
+        shininess: 48,
       })
     );
     amberSign.position.set(13.6, 3.6, 0);
     amberSign.rotation.y = -Math.PI / 2;
     cantinaGroup.add(amberSign);
-
-    const amberSignLight = new THREE.PointLight(0xf97316, 10, 14, 1.6);
-    amberSignLight.position.set(12.2, 3.5, 0);
-    cantinaGroup.add(amberSignLight);
 
     // Glowing Holo-Console
     const holoGroup = new THREE.Group();
@@ -2830,14 +3118,9 @@ export default function App() {
     }
     terrainGeo.computeVertexNormals();
     bakeGroundAO(terrainGeo, 'spaceport');
-    const terrainMat = new THREE.MeshStandardMaterial({
+    const terrainMat = new THREE.MeshLambertMaterial({
       map: tex.desertSand,
-      normalMap: tex.desertSandNormal,
-      normalScale: new THREE.Vector2(0.58, 0.58),
-      roughnessMap: tex.desertSandRoughness,
-      color: 0xf4e4c4,
-      roughness: 1.0,
-      metalness: 0.01,
+      color: 0xf29f54,
       vertexColors: true,
     });
     const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
@@ -2845,14 +3128,9 @@ export default function App() {
     spaceportGroup.add(terrainMesh);
 
     // Unified city foundation slab is built inside buildMosEisleyExpansion() (zero z-fighting)
-    const plazaMat = new THREE.MeshStandardMaterial({
+    const plazaMat = new THREE.MeshLambertMaterial({
       map: tex.cobblestonePaving,
-      normalMap: tex.cobblestoneNormal,
-      normalScale: new THREE.Vector2(0.62, 0.62),
-      roughnessMap: tex.cobblestoneRoughness,
-      color: 0xffffff,
-      roughness: 1.0,
-      metalness: 0.02,
+      color: 0xf29f54,
       vertexColors: true,
     });
 
@@ -2919,29 +3197,29 @@ export default function App() {
     spaceportGroup.add(skyStairs);
 
     // Complete Adobe Parapets enclosing all walkable terrace edges (leaving ONLY stair landing z = 9.6..14.4 open)
-    const terraceBalMain = buildBalustradeRun(29.2, tex, 0xd8be96);
+    const terraceBalMain = buildBalustradeRun(29.2, tex, 0xe07b34);
     terraceBalMain.rotation.y = Math.PI / 2;
     terraceBalMain.position.set(-18.55, 3.85, -5.2);
     spaceportGroup.add(terraceBalMain);
     spaceBoxes.push({ minX: -19.0, maxX: -18.1, minZ: -19.8, maxZ: 9.4 });
 
     // South stair-landing corner cap
-    const terraceBalEastCap = buildBalustradeRun(1.6, tex, 0xd8be96);
+    const terraceBalEastCap = buildBalustradeRun(1.6, tex, 0xe07b34);
     terraceBalEastCap.rotation.y = Math.PI / 2;
     terraceBalEastCap.position.set(-18.55, 3.85, 15.2);
     spaceportGroup.add(terraceBalEastCap);
 
     // North & South terrace end parapets
-    const terraceBalNorth = buildBalustradeRun(12.0, tex, 0xd8be96);
+    const terraceBalNorth = buildBalustradeRun(12.0, tex, 0xe07b34);
     terraceBalNorth.position.set(-24.3, 3.85, -19.75);
     spaceportGroup.add(terraceBalNorth);
 
-    const terraceBalSouth = buildBalustradeRun(12.0, tex, 0xd8be96);
+    const terraceBalSouth = buildBalustradeRun(12.0, tex, 0xe07b34);
     terraceBalSouth.position.set(-24.3, 3.85, 15.75);
     spaceportGroup.add(terraceBalSouth);
 
     // Ground-level bazaar lane curb parapet (leaves clean south entry open to the staircase)
-    const balWestCurb = buildBalustradeRun(21.0, tex, 0xd2b58b);
+    const balWestCurb = buildBalustradeRun(21.0, tex, 0xcc6528);
     balWestCurb.rotation.y = Math.PI / 2;
     balWestCurb.position.set(-14.2, 0.05, -4.5);
     spaceportGroup.add(balWestCurb);
@@ -2957,8 +3235,8 @@ export default function App() {
 
     // Overhead Striped Bazaar Sun-Canopy Tarps shading Market Row
     [
-      { x: -10.8, y: 4.5, z: -4.6, w: 6.2, l: 7.4, tint: 0xd9b38c },
-      { x: -10.8, y: 4.5, z: -14.0, w: 6.2, l: 6.8, tint: 0xc99c72 },
+      { x: -10.8, y: 4.5, z: -4.6, w: 6.2, l: 7.4, tint: 0xf29f54 },
+      { x: -10.8, y: 4.5, z: -14.0, w: 6.2, l: 6.8, tint: 0xe07b34 },
     ].forEach((can) => {
       const canopy = buildStreetCanopy(can.w, can.l, tex, can.tint, can.y);
       canopy.position.set(can.x, can.y, can.z);
@@ -2969,24 +3247,20 @@ export default function App() {
     const skyline = buildSkylineBackdrop(tex);
     spaceportGroup.add(skyline);
 
-    const skySkiffs: { group: THREE.Group; baseZ: number; baseY: number; speed: number; dir: number }[] = [
-      { group: buildSkySkiff(tex), baseZ: -58, baseY: 24, speed: 3.6, dir: 1 },
-      { group: buildSkySkiff(tex), baseZ: -84, baseY: 31, speed: 2.8, dir: -1 },
-      { group: buildSkySkiff(tex), baseZ: -44, baseY: 28, speed: 4.4, dir: 1 },
-    ];
+    const skySkiffs: { group: THREE.Group; baseZ: number; baseY: number; speed: number; dir: number }[] = [];
     skySkiffs.forEach((sk, i) => {
-      sk.group.position.set(-45 + i * 38, sk.baseY, sk.baseZ);
+      sk.group.position.set(-55 + i * 75, sk.baseY, sk.baseZ);
       sk.group.rotation.y = sk.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       spaceportGroup.add(sk.group);
     });
 
-    // Drifting desert heat-haze dust motes
-    const desertMoteCount = 68;
+    // Drifting airborne desert sand haze motes (ultra-cheap soft particles in outdoor air)
+    const desertMoteCount = 96;
     const desertMotePos = new Float32Array(desertMoteCount * 3);
     for (let i = 0; i < desertMoteCount; i++) {
-      desertMotePos[i * 3] = (Math.random() - 0.5) * 78;
-      desertMotePos[i * 3 + 1] = 0.7 + Math.random() * 6.5;
-      desertMotePos[i * 3 + 2] = -54 + Math.random() * 76;
+      desertMotePos[i * 3] = (Math.random() - 0.5) * 44;
+      desertMotePos[i * 3 + 1] = 0.4 + Math.random() * 8.5;
+      desertMotePos[i * 3 + 2] = (Math.random() - 0.5) * 44;
     }
     const desertMoteGeo = new THREE.BufferGeometry();
     desertMoteGeo.setAttribute('position', new THREE.BufferAttribute(desertMotePos, 3));
@@ -2994,15 +3268,15 @@ export default function App() {
       desertMoteGeo,
       new THREE.PointsMaterial({
         map: tex.blasterGlow,
-        color: 0xffe4a8,
-        size: 0.32,
+        color: 0xf4a460,
+        size: 0.65,
         transparent: true,
-        opacity: 0.38,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.24,
         depthWrite: false,
       })
     );
-    spaceportGroup.add(desertMotes);
+    desertMotes.frustumCulled = false;
+    scene.add(desertMotes);
 
     // SECTOR 4: CANTINA QUARTER — Domed Chalmun's Cantina Exterior at (0, 0, 20.5)
     const extCantina = new THREE.Group();
@@ -3067,13 +3341,12 @@ export default function App() {
 
     const extSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 1.1, 0.2),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         map: tex.aurebeshSignAmber,
         emissiveMap: tex.aurebeshSignAmber,
         emissive: 0xffaa44,
         emissiveIntensity: 1.05,
-        roughness: 0.26,
-        metalness: 0.35,
+        shininess: 48,
       })
     );
     extSign.position.set(0, 4.35, -9.88);
@@ -3084,11 +3357,11 @@ export default function App() {
 
     // Multi-Sector Mos Eisley Domed Mud-Plaster Compounds (shifted west for wide rooftop walkway & clear West Cantina Lane!)
     const arcadeSpecs = [
-      { x: -26.0, y: 3.8, z: 8.5, w: 7.8, h: 7.4, d: 10.5, tint: 0xdcc298, domes: 2, banners: true },
-      { x: -26.0, y: 3.8, z: -10.5, w: 8.2, h: 8.6, d: 11.5, tint: 0xd2b58b, domes: 2, banners: true },
-      { x: -35.8, y: 0.0, z: 10.5, w: 9.5, h: 9.8, d: 12.0, tint: 0xcfae84, domes: 1, banners: false },
-      { x: -35.8, y: 0.0, z: -10.0, w: 10.0, h: 10.5, d: 13.0, tint: 0xd6ba92, domes: 2, banners: true },
-      { x: -23.8, y: 0.0, z: 22.8, w: 9.6, h: 7.2, d: 8.8, tint: 0xd1b389, domes: 1, banners: false },
+      { x: -26.0, y: 3.8, z: 8.5, w: 7.8, h: 7.4, d: 10.5, tint: 0xf29f54, domes: 2, banners: true },
+      { x: -26.0, y: 3.8, z: -10.5, w: 8.2, h: 8.6, d: 11.5, tint: 0xe07b34, domes: 2, banners: true },
+      { x: -35.8, y: 0.0, z: 10.5, w: 9.5, h: 9.8, d: 12.0, tint: 0xcc6528, domes: 1, banners: false },
+      { x: -35.8, y: 0.0, z: -10.0, w: 10.0, h: 10.5, d: 13.0, tint: 0xe07b34, domes: 2, banners: true },
+      { x: -23.8, y: 0.0, z: 22.8, w: 9.6, h: 7.2, d: 8.8, tint: 0xf29f54, domes: 1, banners: false },
     ];
     arcadeSpecs.forEach((b) => {
       const bGroup = buildArcadeBuilding(b.w, b.h, b.d, tex, {
@@ -3142,11 +3415,11 @@ export default function App() {
 
     // Bustling Mos Eisley Bazaar Market Stalls with striped canopies & glowing spice jars
     [
-      { x: -11.4, z: -13.8, yaw: Math.PI * 0.46, col: 0xa64b2a },
-      { x: -11.4, z: -2.2, yaw: Math.PI * 0.52, col: 0xc27d38 },
+      { x: -11.4, z: -13.8, yaw: Math.PI * 0.46, col: 0xb24f20 },
+      { x: -11.4, z: -2.2, yaw: Math.PI * 0.52, col: 0xe07b34 },
       { x: -17.4, z: 26.2, yaw: Math.PI * 0.58, col: 0x3b635c },
-      { x: 9.8, z: 4.0, yaw: -Math.PI * 0.52, col: 0x9c5530 },
-      { x: 8.0, z: 8.6, yaw: -Math.PI * 0.45, col: 0x7a482c },
+      { x: 9.8, z: 4.0, yaw: -Math.PI * 0.52, col: 0xcc6528 },
+      { x: 8.0, z: 8.6, yaw: -Math.PI * 0.45, col: 0x9c4820 },
     ].forEach((s) => {
       const stall = buildMarketStall(tex, s.col);
       stall.position.set(s.x, 0, s.z);
@@ -3198,15 +3471,11 @@ export default function App() {
 
     const padDeck = new THREE.Mesh(
       applyWorldCylinderUVs(new THREE.CylinderGeometry(9.2, 9.6, 0.24, 16), 9.4, 0.24, TILE_METERS.METAL),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         map: tex.metalPlating,
-        normalMap: tex.metalPlatingNormal,
-        normalScale: new THREE.Vector2(0.62, 0.62),
-        roughnessMap: tex.metalPlatingRoughness,
-        metalnessMap: tex.metalPlatingMetalness,
         color: 0x62686e,
-        roughness: 1.0,
-        metalness: 0.86,
+        specular: 0x94a3b8,
+        shininess: 48,
       })
     );
     padDeck.position.set(26, 0.12, -10);
@@ -3215,15 +3484,11 @@ export default function App() {
 
     const padRamp = new THREE.Mesh(
       applyWorldBoxUVs(new THREE.BoxGeometry(5.5, 0.24, 5.8), 5.5, 0.24, 5.8, TILE_METERS.METAL),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         map: tex.metalPlating,
-        normalMap: tex.metalPlatingNormal,
-        normalScale: new THREE.Vector2(0.6, 0.6),
-        roughnessMap: tex.metalPlatingRoughness,
-        metalnessMap: tex.metalPlatingMetalness,
         color: 0x565b61,
-        roughness: 1.0,
-        metalness: 0.82,
+        specular: 0x85909d,
+        shininess: 42,
       })
     );
     padRamp.position.set(14.8, 0.04, -10);
@@ -3346,15 +3611,10 @@ export default function App() {
       spaceCircles.push({ x: m.x, z: m.z, r: Math.min(m.sx, m.sz) * 0.85 });
     });
 
-    // Sandstone Boulders / Dune Cover (normal-mapped sculpted desert strata rocks)
-    const boulderMat = new THREE.MeshStandardMaterial({
+    // Sandstone Boulders / Dune Cover (orange-sand desert strata rocks)
+    const boulderMat = new THREE.MeshLambertMaterial({
       map: tex.stoneWallArcade,
-      normalMap: tex.stoneWallNormal,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughnessMap: tex.stoneWallRoughness,
-      color: 0xb68b58,
-      roughness: 1.0,
-      metalness: 0.02,
+      color: 0xcc6528,
     });
     const boulderSpots: [number, number, number][] = [
       [-6, -34, 1.9],
@@ -3392,13 +3652,9 @@ export default function App() {
       looted: boolean;
       reward: 'credits' | 'bacta';
     }
-    const crateMat = new THREE.MeshStandardMaterial({
+    const crateMat = new THREE.MeshLambertMaterial({
       map: tex.cargoStripe,
-      normalMap: tex.cargoNormal,
-      normalScale: new THREE.Vector2(0.65, 0.65),
-      roughnessMap: tex.cargoRoughness,
-      roughness: 1.0,
-      metalness: 0.28,
+      color: 0xe07b34,
     });
     const spaceCrateGeo = applyWorldBoxUVs(
       new THREE.BoxGeometry(1.15, 1.15, 1.15),
@@ -3431,6 +3687,7 @@ export default function App() {
       id: string;
       name: string;
       isCaptain: boolean;
+      isDroid?: boolean;
       rig: JointedActorRig;
       homeX: number;
       homeZ: number;
@@ -3447,11 +3704,12 @@ export default function App() {
     }
 
     const enemies: EnemyActor[] = [
-      { id: 'raider_west', name: 'Sand Raider Scout', isCaptain: false, homeX: -9.5, homeZ: -44, hp: 50 },
-      { id: 'raider_east', name: 'Sand Raider Gunner', isCaptain: false, homeX: 9.5, homeZ: -46, hp: 50 },
-      { id: 'captain_skar', name: 'Raider Captain Skar', isCaptain: true, homeX: 0, homeZ: -54, hp: 110 },
+      { id: 'raider_west', name: 'Sand Raider Scout', isCaptain: false, isDroid: false, homeX: -9.5, homeZ: -44, hp: 60 },
+      { id: 'raider_east', name: 'Sand Raider Gunner', isCaptain: false, isDroid: false, homeX: 9.5, homeZ: -46, hp: 60 },
+      { id: 'space_droid_1', name: 'Rogue Patrol Droid', isCaptain: false, isDroid: true, homeX: -17.5, homeZ: -36, hp: 85 },
+      { id: 'captain_skar', name: 'Raider Captain Skar', isCaptain: true, isDroid: false, homeX: 0, homeZ: -54, hp: 145 },
     ].map((e) => {
-      const rig = buildRaiderModel(tex, e.isCaptain);
+      const rig = e.isDroid ? buildRogueDroidModel(tex) : buildRaiderModel(tex, e.isCaptain);
       const ey = getDesertHeight(e.homeX, e.homeZ);
       rig.group.position.set(e.homeX, ey, e.homeZ);
       spaceportGroup.add(rig.group);
@@ -3475,44 +3733,57 @@ export default function App() {
     const cityExclude = new Set<THREE.Object3D>([
       eisleyExpansion.radarDish,
       mechanicGroup,
-      desertMotes,
       shuttle,
       speeder,
       spaceportTaxiStand,
       extCantina,
     ]);
-    spaceCitizens.forEach((c) => cityExclude.add(c.group));
+    // Disable shadow casting on crowd citizens & airborne/secondary props (they already have crisp blob shadows!)
+    const stripCityShadows = (obj: THREE.Object3D) => {
+      obj.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          (child as THREE.Mesh).castShadow = false;
+        }
+      });
+    };
+    spaceCitizens.forEach((c) => {
+      cityExclude.add(c.group);
+      stripCityShadows(c.group);
+    });
     Object.values(zoneDroids).forEach((arr) => arr.forEach((d) => cityExclude.add(d.group)));
     Object.values(zoneAliens).forEach((arr) => arr.forEach((a) => cityExclude.add(a.group)));
     enemies.forEach((e) => cityExclude.add(e.rig.group));
     crates.forEach((c) => cityExclude.add(c.mesh));
     vaporatorVanes.forEach((v) => cityExclude.add(v));
-    skySkiffs.forEach((sk) => cityExclude.add(sk.group));
+    skySkiffs.forEach((sk) => {
+      cityExclude.add(sk.group);
+      stripCityShadows(sk.group);
+    });
+    eisleyExpansion.details.trafficShips.forEach((sh) => stripCityShadows(sh.group));
+    eisleyExpansion.details.dustDevils.forEach((dd) => stripCityShadows(dd.group));
+    eisleyExpansion.expansion2.rovingDroids.forEach((rd) => stripCityShadows(rd.group));
+    eisleyExpansion.expansion2.lowSpeeders.forEach((ls) => stripCityShadows(ls.group));
     eisleyExpansion.details.dynamicExclude.forEach((o) => cityExclude.add(o));
-    // Upgrade all remaining Phong/Lambert props across all five zones to calibrated PBR before batching
-    const pbrMatCache = new Map<THREE.Material, THREE.Material>();
-    upgradeTreeToPBR(cantinaGroup, tex, pbrMatCache);
-    upgradeTreeToPBR(spaceportGroup, tex, pbrMatCache);
-    upgradeTreeToPBR(jundlandGroup, tex, pbrMatCache);
-    upgradeTreeToPBR(mosEspaGroup, tex, pbrMatCache);
-    upgradeTreeToPBR(casinoGroup, tex, pbrMatCache);
-    batchStaticGroup(spaceportGroup, cityExclude, 1.8);
+    // Spatial cell chunking (52m) enables frustum culling on BOTH main pass and shadow pass!
+    batchStaticGroup(spaceportGroup, cityExclude, 2.8, 52);
     // Batch each sector & pass-2 static group individually so draw calls plummet while culling stays intact!
     const emptyExclude = new Set<THREE.Object3D>();
     for (const sec of eisleyExpansion.details.sectors) {
-      batchStaticGroup(sec.group, emptyExclude, 2.0);
+      batchStaticGroup(sec.group, emptyExclude, 2.8);
     }
     for (const sg of eisleyExpansion.details.batchableStaticGroups) {
-      batchStaticGroup(sg, emptyExclude, 2.0);
+      batchStaticGroup(sg, emptyExclude, 2.8);
     }
     for (const bg of eisleyExpansion.expansion2.batchableGroups) {
-      batchStaticGroup(bg, emptyExclude, 2.2);
+      batchStaticGroup(bg, emptyExclude, 3.0, 64);
     }
 
     // ------------------------------------------------------------------------
     // PLAYER ACTOR & DYNAMIC BLASTER BOLT + POINTLIGHT POOL
     // ------------------------------------------------------------------------
     let playerRig = buildClassPlayerModel(selectedClassRef.current, tex);
+    const localSpeechBubble = buildSpeechBubbleSprite();
+    playerRig.group.add(localSpeechBubble.sprite);
     playerRig.group.visible = !firstPersonRef.current;
     scene.add(playerRig.group);
 
@@ -3643,6 +3914,8 @@ export default function App() {
     addAlien('spaceport', 'rodian', -8.5, 1.5, 0.9);
     addAlien('spaceport', 'twilek', 3.6, 14.5, -1.8, 0x2c8c99);
     addAlien('spaceport', 'trandoshan', -5.4, -21.5, 0.4);
+    zoneDroids.spaceport.forEach((d) => stripCityShadows(d.group));
+    zoneAliens.spaceport.forEach((a) => stripCityShadows(a.group));
 
     // Krayt's Luck Casino droids & aliens
     addDroid('casino', 'protocol_silver', 3.5, -5.8, -0.6, 'protocol');
@@ -3658,14 +3931,132 @@ export default function App() {
 
     // Jundland Wastes probe droid
     addDroid('jundland', 'hover_probe', 8.5, -18.0, -0.6, 'astromech');
+
+    // Batch remaining static zone groups (cantina, jundland, casino, mos_espa, lobby) after all droids/aliens are added
+    const cantinaExclude = new Set<THREE.Object3D>([
+      fanHub,
+      holoPyramid,
+      cantinaMotes,
+      bartenderRig.group,
+      hunterRig.group,
+    ]);
+    cantinaCitizens.forEach((c) => cantinaExclude.add(c.group));
+    zoneDroids.cantina.forEach((d) => cantinaExclude.add(d.group));
+    zoneAliens.cantina.forEach((a) => cantinaExclude.add(a.group));
+    batchStaticGroup(cantinaGroup, cantinaExclude, 2.4);
+
+    // Apex Dune Krayt Raid Boss & Ground Telegraph Ring inside Jundland Wastes
+    const kraytBossRig = buildKraytBossModel(tex);
+    const kraytHomeY = getJundlandHeight(-0.6, -33.8);
+    kraytBossRig.group.position.set(-0.6, kraytHomeY, -33.8);
+    jundlandGroup.add(kraytBossRig.group);
+    const bossTelegraphRing = buildBossTelegraphRing();
+    jundlandGroup.add(bossTelegraphRing.group);
+
+    const jundlandExclude = new Set<THREE.Object3D>([
+      jundlandData.shipmentBeacon,
+      kraytBossRig.group,
+      bossTelegraphRing.group,
+    ]);
+    jundlandData.vaporatorVanes.forEach((v) => jundlandExclude.add(v));
+    jundlandData.crates.forEach((c) => jundlandExclude.add(c.mesh));
+    jundlandData.enemies.forEach((e) => jundlandExclude.add(e.rig.group));
+    jundlandData.skySkiffs.forEach((sk) => jundlandExclude.add(sk.group));
+    zoneDroids.jundland.forEach((d) => jundlandExclude.add(d.group));
+    zoneAliens.jundland.forEach((a) => jundlandExclude.add(a.group));
+    batchStaticGroup(jundlandGroup, jundlandExclude, 2.5);
+
+    const casinoExclude = new Set<THREE.Object3D>([
+      casinoData.slotJackpotLight,
+      casinoData.pitLight,
+      casinoData.centerChandelierLight,
+    ]);
+    casinoData.holoRings.forEach((hr) => casinoExclude.add(hr));
+    casinoData.chandelierRings.forEach((cr) => casinoExclude.add(cr));
+    casinoData.eqBars.forEach((eb) => casinoExclude.add(eb));
+    casinoData.slotMachines.forEach((sm) => casinoExclude.add(sm.group));
+    casinoData.citizens.forEach((c) => casinoExclude.add(c.group));
+    zoneDroids.casino.forEach((d) => casinoExclude.add(d.group));
+    zoneAliens.casino.forEach((a) => casinoExclude.add(a.group));
+    batchStaticGroup(casinoGroup, casinoExclude, 3.0);
+
+    const mosEspaExclude = new Set<THREE.Object3D>([
+      podraceCtrl.group,
+      mosEspaData.lobbyInteriorGroup,
+    ]);
+    mosEspaData.citizens.forEach((c) => mosEspaExclude.add(c.group));
+    zoneDroids.mos_espa.forEach((d) => mosEspaExclude.add(d.group));
+    zoneAliens.mos_espa.forEach((a) => mosEspaExclude.add(a.group));
+    batchStaticGroup(mosEspaGroup, mosEspaExclude, 2.6);
+    batchStaticGroup(mosEspaData.lobbyInteriorGroup, emptyExclude, 2.4);
+
     const _vMuzzleTmp = new THREE.Vector3();
     const _vVentTmp = new THREE.Vector3();
     const _vAimDirTmp = new THREE.Vector3();
     const _vAimPtTmp = new THREE.Vector3();
     const _vBoltPrevTmp = new THREE.Vector3();
+    const _vLookTmp = new THREE.Vector3();
+    const _vSparkTmp = new THREE.Vector3();
     const enemyWeaponFx = new Map<object, { flash: number; recoil: number }>();
     const engagedEnemies = new WeakSet<object>();
     const _cEnergy = new THREE.Color();
+
+    // Shared World Combat & Raid Boss Runtime State
+    const localCombatSim = new CombatSimulation();
+    const damageNumberPool = new DamageNumberPool(scene, 20);
+    const lootDropVisuals = new Map<string, { dto: SyncLootDropDTO; visual: LootDropVisual; zone: ZoneId }>();
+    const aoeShockwaves: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; active: boolean; life: number; maxLife: number; maxRadius: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const swGeo = new THREE.RingGeometry(0.76, 1.0, 32);
+      const swMat = new THREE.MeshBasicMaterial({
+        color: 0xf97316,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const swMesh = new THREE.Mesh(swGeo, swMat);
+      swMesh.rotation.x = -Math.PI / 2;
+      swMesh.visible = false;
+      scene.add(swMesh);
+      aoeShockwaves.push({ mesh: swMesh, mat: swMat, active: false, life: 0, maxLife: 0.55, maxRadius: 7.6 });
+    }
+    const enemySyncMeta = new Map<
+      string,
+      {
+        tx: number;
+        ty: number;
+        tz: number;
+        tyaw: number;
+        moving: boolean;
+        aggroTargetId: string | null;
+        aggroTargetName: string | null;
+      }
+    >();
+    const kraytBossState = {
+      id: 'krayt_apex_boss',
+      name: 'Apex Dune Krayt',
+      x: -0.6,
+      y: kraytHomeY,
+      z: -33.8,
+      tx: -0.6,
+      ty: kraytHomeY,
+      tz: -33.8,
+      yaw: 0,
+      tyaw: 0,
+      hp: 720,
+      maxHp: 720,
+      alive: true,
+      moving: false,
+      phase: 1 as 1 | 2,
+      respawnRemainingSec: 0,
+      aggroTargetId: null as string | null,
+      aggroTargetName: null as string | null,
+      telegraph: null as CombatSnapshotDTO['enemies'][number]['telegraph'],
+      hitFlash: 0,
+      attackFlash: 0,
+    };
+    let latestCombatSnapshot: CombatSnapshotDTO | null = localCombatSim.getSnapshot();
 
     // Tight exact ray-vs-cylinder intersection for manual crosshair parallax convergence (zero magnetism)
     function intersectVerticalCylinderRay(
@@ -3821,7 +4212,8 @@ export default function App() {
       fromPlayer: boolean,
       damage: number,
       customColorHex?: number,
-      cosmetic = false
+      cosmetic = false,
+      customSpeed?: number
     ) {
       const slot = boltPool.find((b) => !b.active);
       if (!slot) return;
@@ -3833,10 +4225,11 @@ export default function App() {
       slot.damage = damage;
       slot.life = 1.4;
       slot.pos.copy(origin);
-      slot.vel.copy(dir).normalize().multiplyScalar(fromPlayer || cosmetic ? 36 : 22);
+      slot.vel.copy(dir).normalize().multiplyScalar(customSpeed ?? (fromPlayer || cosmetic ? 36 : 22));
       slot.mesh.material = fromPlayer || cosmetic ? getBoltMaterial(boltColor) : enemyBoltMat;
       slot.mesh.position.copy(origin);
-      slot.mesh.lookAt(origin.clone().add(dir));
+      _vLookTmp.copy(origin).add(dir);
+      slot.mesh.lookAt(_vLookTmp);
       slot.mesh.visible = true;
 
       // Assign a pooled PointLight so the bolt casts light onto nearby walls/sand
@@ -3924,6 +4317,9 @@ export default function App() {
       toast: null as string | null,
       toastTimer: 0,
       activeDialogueNpcId: null as string | null,
+      localEmote: null as { id: EmoteId; startedAtSec: number; untilSec: number } | null,
+      downed: false,
+      downedTimer: 0,
     };
 
     function showToast(msg: string, dur = 2.6) {
@@ -4006,6 +4402,7 @@ export default function App() {
       mosEspaData.lobbyInteriorGroup.visible = zoneId === 'mos_espa' && !game.seatedSeatId;
       const isIndoor = z.fogType === 'exp2';
       dynamicSky.group.visible = !isIndoor;
+      desertMotes.visible = !isIndoor && perfCfg.ambientParticlesEnabled;
       if (isIndoor) {
         game.gunDrawn = false;
         game.aimTimer = 0;
@@ -4014,22 +4411,31 @@ export default function App() {
       if (isIndoor) {
         scene.background = new THREE.Color(z.skyColor);
         scene.fog = new THREE.FogExp2(z.fogColor, Math.min(z.fogDensity ?? 0.015, 0.016));
-        hemiLight.color.setHex(0xf2dcc0);
-        hemiLight.groundColor.setHex(0x45352b);
-        hemiLight.intensity = 0.90;
-        fillLight.color.setHex(0x7ea8c4);
-        fillLight.intensity = 0.36;
-        keySun.color.setHex(0xffd79e);
-        keySun.intensity = 0.85;
+        if (zoneId === 'casino') {
+          hemiLight.color.setHex(0xffe9c7);
+          hemiLight.groundColor.setHex(0x26211c);
+          hemiLight.intensity = 1.02;
+          fillLight.color.setHex(0x6da8a6);
+          fillLight.intensity = 0.42;
+          keySun.color.setHex(0xffe4b5);
+          keySun.intensity = 0.82;
+        } else {
+          hemiLight.color.setHex(0xf2d0aa);
+          hemiLight.groundColor.setHex(0x6e3a1e);
+          hemiLight.intensity = 0.96;
+          fillLight.color.setHex(0x7ea8c4);
+          fillLight.intensity = 0.36;
+          keySun.color.setHex(0xffd79e);
+          keySun.intensity = 0.88;
+        }
         keySun.target.position.set(0, 0, 0);
         keySun.position.set(14, 24, 12);
-        renderer.toneMappingExposure = 1.04;
-        scene.environmentIntensity = 0.58;
+        renderer.toneMappingExposure = zoneId === 'casino' ? 1.08 : 1.04;
       } else {
         computeDayNightState(game.dayTime, dayNight);
         scene.background = dayNight.fogColor.clone();
-        const baseNear = z.fogNear ?? 38;
-        const baseFar = z.fogFar ?? 162;
+        const baseNear = z.fogNear ?? 28;
+        const baseFar = z.fogFar ?? 132;
         scene.fog = new THREE.Fog(
           dayNight.fogColor.getHex(),
           baseNear * dayNight.fogNearScale,
@@ -4043,11 +4449,11 @@ export default function App() {
         keySun.color.copy(dayNight.sunColor);
         keySun.intensity = dayNight.sunIntensity;
         renderer.toneMappingExposure = dayNight.exposure;
-        scene.environmentIntensity = 0.8;
       }
       audio.setZone(zoneId);
       game.forceHudFlush = true;
       game.snapCamera = true;
+      // Avoid synchronous renderer.compile() spikes when entering dense interior zones like the casino
       if (renderer.shadowMap.enabled) {
         renderer.shadowMap.needsUpdate = true;
       }
@@ -4096,7 +4502,7 @@ export default function App() {
           if (opts?.spawnPos) {
             game.px = opts.spawnPos[0];
             game.pz = opts.spawnPos[2];
-            game.py = getGroundHeight(targetZone, opts.spawnPos[0], opts.spawnPos[2]);
+            game.py = getGroundHeight(targetZone, opts.spawnPos[0], opts.spawnPos[2], opts.spawnPos[1]);
             game.playerYaw = opts.spawnYaw ?? Math.PI;
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
             game.fpvPitch = 0;
@@ -4206,6 +4612,11 @@ export default function App() {
       state: RemotePlayerState;
       rig: JointedActorRig;
       nameplate: { sprite: THREE.Sprite; texture: THREE.CanvasTexture; update: (n: string, c: ClassId) => void };
+      speechBubble: SpeechBubbleVisual;
+      downedBeacon: DownedBeaconVisual | null;
+      activeEmote: EmoteId | null;
+      emoteStartedAtSec: number;
+      emoteUntilSec: number;
       companion?: {
         key: string;
         group: THREE.Group;
@@ -4227,6 +4638,12 @@ export default function App() {
     const disposeRemoteActor = (entry: RemoteActorEntry) => {
       scene.remove(entry.rig.group);
       if (entry.companion) scene.remove(entry.companion.group);
+      if (entry.downedBeacon) {
+        entry.rig.group.remove(entry.downedBeacon.group);
+        entry.downedBeacon.dispose();
+        entry.downedBeacon = null;
+      }
+      entry.speechBubble.dispose();
       entry.nameplate.texture.dispose();
       (entry.nameplate.sprite.material as THREE.Material).dispose();
     };
@@ -4262,6 +4679,8 @@ export default function App() {
           const nextRig = buildClassPlayerModel(remote.classId, tex);
           existing.nameplate.update(remote.name, remote.classId);
           nextRig.group.add(existing.nameplate.sprite);
+          nextRig.group.add(existing.speechBubble.sprite);
+          if (existing.downedBeacon) nextRig.group.add(existing.downedBeacon.group);
           nextRig.group.position.set(existing.rx, existing.ry, existing.rz);
           nextRig.group.rotation.y = existing.ryaw;
           nextRig.group.visible = remote.zone === game.zone;
@@ -4270,20 +4689,43 @@ export default function App() {
         } else if (nameChanged) {
           existing.nameplate.update(remote.name, remote.classId);
         }
+        if (
+          remote.activeEmote &&
+          remote.emoteUntil &&
+          remote.emoteUntil > Date.now() &&
+          !existing.activeEmote
+        ) {
+          const nowSec = performance.now() / 1000;
+          const remSec = Math.max(0.2, (remote.emoteUntil - Date.now()) / 1000);
+          existing.activeEmote = remote.activeEmote;
+          existing.emoteStartedAtSec = nowSec;
+          existing.emoteUntilSec = nowSec + remSec;
+        } else if (!remote.activeEmote) {
+          existing.activeEmote = null;
+        }
         syncRemoteCompanion(existing, remote.companion);
         return;
       }
       const rig = buildClassPlayerModel(remote.classId, tex);
       const nameplate = buildPlayerNameplate(remote.name, remote.classId);
+      const speechBubble = buildSpeechBubbleSprite();
       rig.group.add(nameplate.sprite);
+      rig.group.add(speechBubble.sprite);
       rig.group.position.set(remote.x, remote.y, remote.z);
       rig.group.rotation.y = remote.yaw;
       rig.group.visible = remote.zone === game.zone;
       scene.add(rig.group);
+      const nowSec = performance.now() / 1000;
+      const hasLiveEmote = Boolean(remote.activeEmote && remote.emoteUntil && remote.emoteUntil > Date.now());
       const newEntry: RemoteActorEntry = {
         state: { ...remote },
         rig,
         nameplate,
+        speechBubble,
+        downedBeacon: null,
+        activeEmote: hasLiveEmote ? remote.activeEmote ?? null : null,
+        emoteStartedAtSec: nowSec,
+        emoteUntilSec: hasLiveEmote ? nowSec + Math.max(0.2, ((remote.emoteUntil ?? 0) - Date.now()) / 1000) : 0,
         companion: null,
         rx: remote.x,
         ry: remote.y,
@@ -4316,13 +4758,333 @@ export default function App() {
       y: game.py,
       z: game.pz,
       yaw: game.playerYaw,
-      moving: game.stridePhase > 0.01,
-      sprinting: isSprintingNowRef.current,
-      gunDrawn: game.gunDrawn,
+      moving: !game.downed && game.stridePhase > 0.01,
+      sprinting: !game.downed && isSprintingNowRef.current,
+      gunDrawn: !game.downed && game.gunDrawn,
       hp: Math.round(game.hp),
       maxHp: Math.round(game.maxHp),
+      downed: game.downed,
       companion: game.companionDroid,
+      credits: Math.round(game.credits),
+      questStage: game.questStage,
     });
+
+    const getLocalCombatProxy = (): CombatPlayerProxy => ({
+      id: myPlayerId || 'local',
+      name: playerNameRef.current,
+      zone: game.zone,
+      x: game.px,
+      y: game.py,
+      z: game.pz,
+      hp: Math.round(game.hp),
+      downed: game.downed,
+      partyId: null,
+    });
+
+    const getSelfCombatId = () => myPlayerId || 'local';
+
+    const syncLootDropVisuals = (drops: SyncLootDropDTO[]) => {
+      const selfId = getSelfCombatId();
+      const activeIds = new Set<string>();
+      for (const d of drops) {
+        const eligible = d.eligibleIds.length === 0 || d.eligibleIds.includes(selfId);
+        const alreadyClaimed = d.claimedBy.includes(selfId);
+        if (!eligible || alreadyClaimed) continue;
+        activeIds.add(d.id);
+        const existing = lootDropVisuals.get(d.id);
+        if (existing) {
+          existing.dto = d;
+        } else {
+          const visual = buildLootDropMesh(tex, d.rarity);
+          visual.group.position.set(d.x, d.y, d.z);
+          zoneGroupMap[d.zone].add(visual.group);
+          lootDropVisuals.set(d.id, { dto: d, visual, zone: d.zone });
+        }
+      }
+      lootDropVisuals.forEach((entry, id) => {
+        if (!activeIds.has(id)) {
+          zoneGroupMap[entry.zone].remove(entry.visual.group);
+          entry.visual.dispose();
+          lootDropVisuals.delete(id);
+        }
+      });
+    };
+
+    const triggerAoeShockwave = (x: number, y: number, z: number, maxRadius: number) => {
+      const slot = aoeShockwaves.find((s) => !s.active) ?? aoeShockwaves[0];
+      slot.active = true;
+      slot.life = 0;
+      slot.maxLife = 0.55;
+      slot.maxRadius = maxRadius;
+      slot.mesh.position.set(x, y + 0.12, z);
+      slot.mesh.scale.setScalar(0.5);
+      slot.mat.opacity = 0.92;
+      slot.mesh.visible = true;
+    };
+
+    const respawnAtCantina = (toastMsg = "Knocked Out — Revived at Chalmun's Cantina") => {
+      game.downed = false;
+      game.downedTimer = 0;
+      game.hp = Math.round(game.maxHp * 0.75);
+      game.forceHudFlush = true;
+      showToast(toastMsg, 3.2);
+      transitionToZone('cantina');
+      mpClient.sendUpdate(getLocalSyncSnap(), true);
+    };
+
+    const triggerLocalPlayerDamage = (rawDamage: number) => {
+      if (game.downed || game.transitioning || game.seatedSeatId) return;
+      const dmg = Math.max(1, Math.round(rawDamage));
+      game.hp = Math.max(0, game.hp - dmg);
+      audio.playHit();
+      damageNumberPool.show(_vSparkTmp.set(game.px, game.py + 1.85, game.pz), `-${dmg}`, 'enemy');
+      game.forceHudFlush = true;
+      if (game.hp <= 0) {
+        const hasStandingAlly =
+          mpClient.isConnected() &&
+          Array.from(remoteActors.values()).some((r) => !r.state.downed && r.state.hp > 0);
+        if (hasStandingAlly) {
+          game.downed = true;
+          game.downedTimer = 18.0;
+          game.gunDrawn = false;
+          game.aimTimer = 0;
+          game.stridePhase = 0;
+          mpClient.sendUpdate(getLocalSyncSnap(), true);
+          showToast('Downed! Teammates can revive you — or press [R] to respawn', 4.0);
+        } else {
+          respawnAtCantina();
+        }
+      }
+    };
+
+    const applyCombatSnapshot = (snap: CombatSnapshotDTO, snapImmediate = false) => {
+      latestCombatSnapshot = snap;
+      for (const se of snap.enemies) {
+        if (se.id === 'krayt_apex_boss') {
+          const prevAlive = kraytBossState.alive;
+          kraytBossState.tx = se.x;
+          kraytBossState.ty = se.y;
+          kraytBossState.tz = se.z;
+          kraytBossState.tyaw = se.yaw;
+          kraytBossState.hp = se.hp;
+          kraytBossState.maxHp = se.maxHp;
+          kraytBossState.alive = se.alive;
+          kraytBossState.moving = se.moving;
+          kraytBossState.phase = se.phase;
+          kraytBossState.respawnRemainingSec = se.respawnRemainingSec;
+          kraytBossState.aggroTargetId = se.aggroTargetId;
+          kraytBossState.aggroTargetName = se.aggroTargetName;
+          kraytBossState.telegraph = se.telegraph;
+          if (snapImmediate || (!prevAlive && se.alive)) {
+            kraytBossState.x = se.x;
+            kraytBossState.y = se.y;
+            kraytBossState.z = se.z;
+            kraytBossState.yaw = se.yaw;
+          }
+          kraytBossRig.group.visible = se.alive;
+          kraytBossRig.setPhase(se.phase);
+          if (!se.alive || !se.telegraph) {
+            bossTelegraphRing.group.visible = false;
+          }
+          continue;
+        }
+        const localEnemy =
+          enemies.find((e) => e.id === se.id) ?? jundlandData.enemies.find((e) => e.id === se.id);
+        if (!localEnemy) continue;
+        const wasAlive = localEnemy.alive;
+        localEnemy.hp = se.hp;
+        localEnemy.maxHp = se.maxHp;
+        localEnemy.alive = se.alive;
+        localEnemy.rig.group.visible = se.alive;
+        if (!se.alive) {
+          engagedEnemies.delete(localEnemy);
+        } else if (se.aggroTargetId || se.hp < se.maxHp) {
+          engagedEnemies.add(localEnemy);
+        } else {
+          engagedEnemies.delete(localEnemy);
+        }
+        if (snapImmediate || (!wasAlive && se.alive)) {
+          localEnemy.x = se.x;
+          localEnemy.y = se.y;
+          localEnemy.z = se.z;
+          localEnemy.yaw = se.yaw;
+          localEnemy.rig.group.position.set(se.x, se.y, se.z);
+          localEnemy.rig.group.rotation.y = se.yaw;
+        }
+        enemySyncMeta.set(se.id, {
+          tx: se.x,
+          ty: se.y,
+          tz: se.z,
+          tyaw: se.yaw,
+          moving: se.moving,
+          aggroTargetId: se.aggroTargetId,
+          aggroTargetName: se.aggroTargetName,
+        });
+      }
+
+      for (const sc of snap.crates) {
+        const localCrate =
+          crates.find((c) => c.id === sc.id) ?? jundlandData.crates.find((c) => c.id === sc.id);
+        if (!localCrate) continue;
+        localCrate.hp = sc.hp;
+        localCrate.looted = sc.looted;
+        localCrate.mesh.visible = !sc.looted;
+      }
+
+      syncLootDropVisuals(snap.lootDrops);
+    };
+
+    const applyEnemyDamageEvent = (ev: CombatDamageEvent) => {
+      if (ev.zone === game.zone) {
+        damageNumberPool.show(
+          _vSparkTmp.set(ev.x, ev.y + 0.35, ev.z),
+          ev.isCrit ? `${ev.amount}!` : `${ev.amount}`,
+          ev.isCrit ? 'crit' : 'normal'
+        );
+        spawnSparks(_vSparkTmp.set(ev.x, ev.y, ev.z), ev.isCrit ? 0xfacc15 : 0xfbbf24, 5);
+        if (ev.byId === getSelfCombatId()) {
+          audio.playHit();
+        }
+      }
+      if (ev.enemyId === 'krayt_apex_boss') {
+        kraytBossState.hitFlash = 0.16;
+        kraytBossState.hp = ev.hp;
+      } else {
+        const localEnemy =
+          enemies.find((e) => e.id === ev.enemyId) ?? jundlandData.enemies.find((e) => e.id === ev.enemyId);
+        if (localEnemy) {
+          localEnemy.hitFlash = 0.16;
+          localEnemy.hp = ev.hp;
+          engagedEnemies.add(localEnemy);
+        }
+      }
+    };
+
+    const applyEnemyDefeatedEvent = (ev: CombatEnemyDefeatedEvent) => {
+      const selfId = getSelfCombatId();
+      const participated = ev.killerId === selfId || ev.participantIds.includes(selfId);
+      if (participated) {
+        const crReward = computeDroidCreditReward(ev.directCredits, game.companionDroid);
+        if (crReward > 0) game.credits += crReward;
+        if (ev.bountyStageCredited) {
+          if (game.questStage === 1) {
+            game.questStage = 2;
+            mpClient.sendPartyMissionProgress('bounty', 2, 0);
+          }
+          if (!game.inventory.some((i) => i.id === 'krayt_core')) {
+            addInventoryItem('krayt_core', 1);
+          }
+          audio.playQuestFanfare();
+          showToast("Captain Skar Defeated! Recovered Hyperdrive Coil (+Loot Cache)", 3.4);
+        } else if (ev.kind === 'raid_boss') {
+          audio.playQuestFanfare();
+          showToast(`Apex Dune Krayt Slain! (+${crReward} Cr) — Loot Trophy Cache!`, 3.8);
+        } else if (ev.lootDrop) {
+          audio.playQuestFanfare();
+          showToast(`${ev.enemyName} Defeated (+${crReward} Cr · Loot Drop!)`, 2.6);
+        } else {
+          showToast(`${ev.enemyName} Defeated (+${crReward} Cr)`, 2.2);
+        }
+        game.forceHudFlush = true;
+      } else if (ev.kind === 'raid_boss' && ev.zone === game.zone) {
+        showToast(`${ev.enemyName} slain by ${ev.killerName}!`, 2.8);
+      }
+    };
+
+    const applyCrateBrokenEvent = (ev: CombatCrateBrokenEvent) => {
+      if (ev.zone === game.zone) {
+        spawnSparks(_vSparkTmp.set(ev.x, ev.y + 0.55, ev.z), 0xfbbf24, 7);
+      }
+      if (ev.byId === getSelfCombatId()) {
+        if (ev.reward === 'bacta') {
+          addInventoryItem('bacta_vial', 1);
+          showToast('Supply Crate: Found Bacta Stim Vial!', 2.2);
+        } else {
+          const cr = computeDroidCreditReward(ev.credits || 30, game.companionDroid);
+          game.credits += cr;
+          showToast(`Supply Crate: +${cr} Credits!`, 2.2);
+        }
+        audio.playQuestFanfare();
+        game.forceHudFlush = true;
+      }
+    };
+
+    const applyLootClaimedEvent = (ev: CombatLootClaimedEvent) => {
+      if (ev.playerId !== getSelfCombatId()) return;
+      const cr = ev.credits > 0 ? computeDroidCreditReward(ev.credits, game.companionDroid) : 0;
+      if (cr > 0) game.credits += cr;
+      if (ev.itemId && ev.itemQty > 0) {
+        addInventoryItem(ev.itemId, ev.itemQty);
+      }
+      const itemLabel = ev.itemId ? ITEMS[ev.itemId]?.name ?? ev.itemId : null;
+      audio.playQuestFanfare();
+      showToast(
+        `Looted ${ev.label}: ${cr > 0 ? `+${cr} Cr` : ''}${cr > 0 && itemLabel ? ' · ' : ''}${
+          itemLabel ? `${itemLabel} x${ev.itemQty}` : ''
+        }`,
+        3.4
+      );
+      game.forceHudFlush = true;
+    };
+
+    const applyEnemyShotEvent = (shot: EnemyShotEvent) => {
+      if (shot.zone !== game.zone) return;
+      if (shot.enemyId === 'krayt_apex_boss') {
+        kraytBossState.attackFlash = 0.14;
+      } else {
+        const localEnemy =
+          enemies.find((e) => e.id === shot.enemyId) ?? jundlandData.enemies.find((e) => e.id === shot.enemyId);
+        if (localEnemy) {
+          let fx = enemyWeaponFx.get(localEnemy);
+          if (!fx) {
+            fx = { flash: 0, recoil: 0 };
+            enemyWeaponFx.set(localEnemy, fx);
+          }
+          fx.flash = 0.08;
+          fx.recoil = 1.0;
+          if (localEnemy.rig.muzzleFlash) {
+            localEnemy.rig.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
+          }
+        }
+      }
+      const origin = new THREE.Vector3(shot.origin[0], shot.origin[1], shot.origin[2]);
+      const dir = new THREE.Vector3(shot.dir[0], shot.dir[1], shot.dir[2]);
+      spawnBolt(origin, dir, false, shot.damage, shot.colorHex, false, shot.speed);
+    };
+
+    const applyAoeBurstEvent = (burst: CombatAoeBurstEvent) => {
+      if (burst.zone !== game.zone) return;
+      triggerAoeShockwave(burst.x, burst.y, burst.z, burst.radius);
+      spawnSparks(_vSparkTmp.set(burst.x, burst.y + 0.6, burst.z), 0xf97316, 14);
+      audio.playExplosion(Math.max(0.25, 1 - Math.hypot(game.px - burst.x, game.pz - burst.z) / 36));
+      if (!game.downed && !game.seatedSeatId && Math.hypot(game.px - burst.x, game.pz - burst.z) <= burst.radius) {
+        triggerLocalPlayerDamage(burst.damage);
+      }
+    };
+
+    const applyRevivedEvent = (ev: CombatRevivedEvent) => {
+      if (ev.targetId === myPlayerId) {
+        game.downed = false;
+        game.downedTimer = 0;
+        game.hp = ev.hp;
+        audio.playQuestFanfare();
+        damageNumberPool.show(_vSparkTmp.set(game.px, game.py + 1.9, game.pz), `+${ev.hp} REVIVED`, 'heal');
+        spawnSparks(_vSparkTmp.set(game.px, game.py + 1.0, game.pz), 0x34d399, 12);
+        showToast(`Revived by ${ev.byName}!`, 3.0);
+        game.forceHudFlush = true;
+        mpClient.sendUpdate(getLocalSyncSnap(), true);
+      } else {
+        const entry = remoteActors.get(ev.targetId);
+        if (entry && entry.state.zone === game.zone) {
+          spawnSparks(_vSparkTmp.set(entry.rx, entry.ry + 1.0, entry.rz), 0x34d399, 10);
+          damageNumberPool.show(_vSparkTmp.set(entry.rx, entry.ry + 1.9, entry.rz), `+${ev.hp}`, 'heal');
+        }
+        if (ev.byId === myPlayerId) {
+          audio.playQuestFanfare();
+          showToast(`Revived ${ev.targetName}!`, 2.6);
+        }
+      }
+    };
 
     const rebuildPlayerRig = (nextClassId: ClassId, silent = false) => {
       const prevClass = game.classId;
@@ -4347,8 +5109,10 @@ export default function App() {
       game.energyRegenBonus = stats.energyRegenBonus;
 
       const wasVis = playerRig.group.visible;
+      playerRig.group.remove(localSpeechBubble.sprite);
       scene.remove(playerRig.group);
       playerRig = buildClassPlayerModel(nextClassId, tex);
+      playerRig.group.add(localSpeechBubble.sprite);
       playerRig.group.position.set(game.px, game.py, game.pz);
       playerRig.group.rotation.y = game.playerYaw;
       playerRig.group.visible = wasVis;
@@ -4365,23 +5129,62 @@ export default function App() {
     };
 
     let serverWorldSynced = false;
+    let pendingRaceBetStake = 0;
+    let pendingCancelActive = false;
+    let pendingBetTimeout: number | null = null;
+
+    const flushPodraceHud = () => {
+      game.forceHudFlush = true;
+      setHud((prev) => ({
+        ...prev,
+        credits: game.credits,
+        podrace: game.zone === 'mos_espa' ? podraceCtrl.getHudSnapshot() : prev.podrace,
+      }));
+    };
+
+    const clearPendingRaceBet = (refund: boolean) => {
+      if (pendingBetTimeout !== null) {
+        window.clearTimeout(pendingBetTimeout);
+        pendingBetTimeout = null;
+      }
+      if (refund && pendingRaceBetStake > 0) {
+        game.credits += pendingRaceBetStake;
+      }
+      pendingRaceBetStake = 0;
+      pendingCancelActive = false;
+      setBetPending(false);
+    };
+
     const mpClient = new MultiplayerClient({
       onStatus: (status) => {
         setMpStatus(status);
         if (status === 'offline') {
+          if (pendingRaceBetStake > 0 || pendingCancelActive) {
+            clearPendingRaceBet(true);
+            flushPodraceHud();
+            showToast('Connection lost — wager refunded.', 2.4);
+          }
           podraceCtrl.setLocalSimulationMode(true);
         }
       },
       onModeChange: (mode) => {
         setMpMode(mode);
       },
-      onInit: ({ roomCode: activeCode, selfId, hostId, players, dayTime, raceSnapshot, sabaccOccupancy: occ }) => {
+      onInit: ({ roomCode: activeCode, selfId, hostId, players, dayTime, raceSnapshot, sabaccOccupancy: occ, recentChat, combatSnapshot }) => {
         myPlayerId = selfId;
         roomCodeRef.current = activeCode;
         setRoomCode(activeCode);
         setMpSelfId(selfId);
         setMpHostId(hostId);
         setMpPlayers(players);
+        setPendingTradeInvite(null);
+        setTradeSession(null);
+        setInspectedPlayerId(null);
+        if (Array.isArray(recentChat)) {
+          setChatMessages(recentChat.slice(-80));
+        } else {
+          setChatMessages([]);
+        }
         if (occ) {
           sabaccOccupancyRef.current = occ;
           setSabaccOccupancy(occ);
@@ -4396,6 +5199,9 @@ export default function App() {
         }
         if (raceSnapshot) {
           podraceCtrl.applyServerSnapshot(raceSnapshot);
+        }
+        if (combatSnapshot) {
+          applyCombatSnapshot(combatSnapshot, true);
         }
         const roleLabel = mpClient.getMode() === 'host' ? 'Hosting P2P Room' : 'Joined Host';
         setMpFeedback(`${roleLabel} ${activeCode} (${players.length} online)`);
@@ -4425,6 +5231,8 @@ export default function App() {
           if (leaving) showToast(`${leaving.name} left the room`, 1.8);
           return prev.filter((p) => p.id !== playerId);
         });
+        setInspectedPlayerId((cur) => (cur === playerId ? null : cur));
+        setPendingTradeInvite((inv) => (inv?.fromId === playerId ? null : inv));
         removeRemoteActor(playerId);
       },
       onPlayerShot: (shot) => {
@@ -4461,31 +5269,57 @@ export default function App() {
         podraceCtrl.applyServerSnapshot(snapshot);
       },
       onRaceBetResult: (res) => {
+        const reserved = pendingRaceBetStake;
+        clearPendingRaceBet(false);
         if (!res.ok || !res.bet) {
+          if (reserved > 0) game.credits += reserved;
+          flushPodraceHud();
           showToast(res.message || 'Bet could not be placed.', 2.4);
           return;
         }
-        if (game.credits >= res.bet.amount) {
-          game.credits -= res.bet.amount;
+        // Reconcile optimistic stake reservation against host-accepted amount (e.g. cap clamp)
+        const delta = reserved - res.bet.amount;
+        if (delta !== 0) {
+          game.credits = Math.max(0, game.credits + delta);
         }
         podraceCtrl.activeBet = {
+          heatNumber: res.bet.heatNumber ?? podraceCtrl.heatNumber,
           racerId: res.bet.racerId,
           racerName: res.bet.racerName,
           amount: res.bet.amount,
           odds: res.bet.odds,
         };
+        flushPodraceHud();
         audio.playQuestFanfare();
-        showToast(`Ticket Placed: ${res.bet.amount} Cr on ${res.bet.racerName} (${res.bet.odds}x)`, 2.6);
+        showToast(`Ticket Placed: ${res.bet.amount} CR on ${res.bet.racerName} (${res.bet.odds.toFixed(1)}x)`, 2.6);
+      },
+      onRaceCancelResult: (res) => {
+        clearPendingRaceBet(false);
+        if (!res.ok) {
+          flushPodraceHud();
+          showToast(res.message || 'Could not cancel ticket.', 2.4);
+          return;
+        }
+        const refund = res.refundAmount ?? podraceCtrl.activeBet?.amount ?? 0;
+        if (refund > 0) {
+          game.credits += refund;
+        }
+        podraceCtrl.activeBet = null;
+        flushPodraceHud();
+        audio.playBlip(520);
+        showToast(`Ticket Cancelled — Refunded +${refund} CR`, 2.4);
       },
       onRaceBetSettled: (settlement) => {
         if (settlement.payout > 0) {
           game.credits += settlement.payout;
-          audio.playQuestFanfare();
+          if (settlement.won) audio.playQuestFanfare();
+          else audio.playBlip(580);
         } else {
           audio.playBlip(260);
         }
         podraceCtrl.activeBet = null;
         podraceCtrl.lastSettlement = settlement.message;
+        flushPodraceHud();
         showToast(settlement.message, 3.8);
       },
       onSabaccSync: (table) => {
@@ -4573,11 +5407,150 @@ export default function App() {
         setMpFeedback(msg);
         showToast(msg, 2.4);
       },
+      onChatMessage: (msg) => {
+        setChatMessages((prev) => [...prev.slice(-79), msg]);
+        const chanTag = msg.channel === 'party' ? 'PARTY' : msg.channel === 'zone' ? 'ZONE' : undefined;
+        if (msg.senderId === myPlayerId) {
+          localSpeechBubble.setText(msg.senderName, msg.text, msg.classId, chanTag);
+        } else {
+          const entry = remoteActors.get(msg.senderId);
+          if (entry && entry.state.zone === game.zone) {
+            entry.speechBubble.setText(msg.senderName, msg.text, msg.classId, chanTag);
+          }
+          audio.playBlip(640);
+        }
+      },
+      onChatError: (msg) => {
+        showToast(msg, 2.2);
+      },
+      onPlayerEmoted: (ev) => {
+        const nowSec = performance.now() / 1000;
+        const def = EMOTE_DEFS[ev.emoteId];
+        const durSec = def ? def.durationSec : ev.durationMs / 1000;
+        const actionLine = `* ${def?.actionText ?? ev.emoteId} *`;
+        if (ev.playerId === myPlayerId) {
+          game.localEmote = { id: ev.emoteId, startedAtSec: nowSec, untilSec: nowSec + durSec };
+          localSpeechBubble.setText(ev.playerName, actionLine, ev.classId);
+        } else {
+          const entry = remoteActors.get(ev.playerId);
+          if (entry) {
+            entry.activeEmote = ev.emoteId;
+            entry.emoteStartedAtSec = nowSec;
+            entry.emoteUntilSec = nowSec + durSec;
+            if (entry.state.zone === game.zone) {
+              entry.speechBubble.setText(ev.playerName, actionLine, ev.classId);
+            }
+          }
+        }
+        if (ev.zone === game.zone) {
+          audio.playBlip(ev.emoteId === 'toast' ? 780 : 620);
+        }
+      },
+      onTradeInvited: (payload) => {
+        setPendingTradeInvite(payload);
+        showToast(`Trade request from ${payload.fromName}`, 3.5);
+        audio.playBlip(720);
+      },
+      onTradeSync: (session) => {
+        setPendingTradeInvite(null);
+        setInspectedPlayerId(null);
+        setPaused(false);
+        setTradeSession(session);
+        game.forceHudFlush = true;
+      },
+      onTradeClosed: (payload) => {
+        setPendingTradeInvite((p) => (p?.tradeId === payload.tradeId ? null : p));
+        setTradeSession((s) => (s?.tradeId === payload.tradeId ? null : s));
+        showToast(payload.reason, 2.5);
+      },
+      onTradeError: (msg) => {
+        showToast(msg, 2.4);
+        audio.playBlip(220);
+      },
+      onTradeCommitted: (payload: TradeCommittedPayload) => {
+        if (processedTradeTxRef.current.has(payload.txId)) return;
+        processedTradeTxRef.current.add(payload.txId);
+        if (processedTradeTxRef.current.size > 400) {
+          const oldest = processedTradeTxRef.current.values().next().value;
+          if (oldest) processedTradeTxRef.current.delete(oldest);
+        }
+        game.credits = Math.max(0, game.credits - payload.sentCredits + payload.receivedCredits);
+        for (const item of payload.sentItems) {
+          removeInventoryItem(item.id, item.qty);
+        }
+        for (const item of payload.receivedItems) {
+          addInventoryItem(item.id, item.qty);
+        }
+        const clsDef = getClassDef(game.classId);
+        const hasVest = game.inventory.some((i) => i.id === 'beskar_charm');
+        const capBonus = Math.max(0, game.energyRegenBonus - clsDef.baseEnergyRegenBonus);
+        const nextStats = computeClassStats(game.classId, { hasVestBonus: hasVest, capacitorBonus: capBonus });
+        game.maxHp = nextStats.maxHp;
+        game.hp = Math.min(game.maxHp, game.hp);
+
+        setTradeSession(null);
+        setPendingTradeInvite(null);
+        game.forceHudFlush = true;
+        mpClient.sendUpdate(getLocalSyncSnap(), true);
+        audio.playQuestFanfare();
+        showToast(`Trade completed with ${payload.partnerName}!`, 3.2);
+
+        const nextSave = buildSavePayload();
+        try {
+          localStorage.setItem(SAVE_KEY, JSON.stringify(nextSave));
+          setHasSaveFile(true);
+        } catch {
+          // ignore storage errors
+        }
+        const activeUser = cloudUserRef.current;
+        if (activeUser) {
+          void persistToCloudRef.current(activeUser.uid, nextSave, `Trade saved at ${nextSave.savedAt}`);
+        }
+      },
+      onCombatSync: (snapshot) => {
+        applyCombatSnapshot(snapshot, false);
+      },
+      onCombatDamage: (ev) => {
+        applyEnemyDamageEvent(ev);
+      },
+      onEnemyShot: (shot) => {
+        applyEnemyShotEvent(shot);
+      },
+      onCombatAoeBurst: (burst) => {
+        applyAoeBurstEvent(burst);
+      },
+      onCombatEnemyDefeated: (ev) => {
+        applyEnemyDefeatedEvent(ev);
+      },
+      onCombatCrateBroken: (ev) => {
+        applyCrateBrokenEvent(ev);
+      },
+      onCombatLootClaimed: (ev) => {
+        applyLootClaimedEvent(ev);
+      },
+      onCombatRevived: (ev) => {
+        applyRevivedEvent(ev);
+      },
+      onCombatBossRespawned: () => {
+        if (game.zone === 'jundland') {
+          showToast('Apex Dune Krayt has returned to Jundland Canyon!', 3.2);
+          audio.playBlip(320);
+        }
+      },
+      onCombatError: (msg) => {
+        showToast(msg, 2.2);
+        audio.playBlip(220);
+      },
       onError: (msg) => {
         setMpFeedback(msg);
         showToast(msg, 2.4);
       },
     });
+    engineBridgeRef.current.forceCantinaRespawn = () => {
+      if (game.downed) {
+        respawnAtCantina("Respawned at Chalmun's Cantina");
+      }
+    };
     mpClient.joinRoom(
       roomCodeRef.current,
       {
@@ -4593,7 +5566,10 @@ export default function App() {
         gunDrawn: false,
         hp: game.hp,
         maxHp: game.maxHp,
+        downed: false,
         companion: game.companionDroid,
+        credits: Math.round(game.credits),
+        questStage: game.questStage,
       },
       { preferHost: !initialInviteRoomRef.current }
     );
@@ -4671,6 +5647,46 @@ export default function App() {
     engineBridgeRef.current.sabaccAction = (action, opts) => mpClient.sendSabaccAction(action, opts);
     engineBridgeRef.current.sabaccNextHand = () => mpClient.nextSabaccHand();
 
+    engineBridgeRef.current.sendChat = (channel, text) => {
+      if (!mpClient.sendChat(channel, text)) {
+        showToast('Connect to a multiplayer room to chat', 2.0);
+      }
+    };
+    engineBridgeRef.current.triggerEmote = (emoteId) => {
+      setEmoteWheelOpen(false);
+      if (!mpClient.sendEmote(emoteId)) {
+        const nowSec = performance.now() / 1000;
+        const def = EMOTE_DEFS[emoteId];
+        game.localEmote = { id: emoteId, startedAtSec: nowSec, untilSec: nowSec + def.durationSec };
+        localSpeechBubble.setText(playerNameRef.current, `* ${def.actionText} *`, game.classId);
+        audio.playBlip(emoteId === 'toast' ? 780 : 620);
+      }
+    };
+    engineBridgeRef.current.requestTrade = (targetId) => {
+      if (!mpClient.requestTrade(targetId, 0, [])) {
+        showToast('Connect to a multiplayer room to trade', 2.2);
+      } else {
+        showToast('Trade request sent', 2.0);
+      }
+    };
+    engineBridgeRef.current.respondTrade = (tradeId, accept) => {
+      mpClient.respondTrade(tradeId, accept, 0, []);
+      if (!accept) setPendingTradeInvite(null);
+    };
+    engineBridgeRef.current.updateTradeOffer = (tradeId, credits, items) => {
+      mpClient.updateTradeOffer(tradeId, credits, items);
+    };
+    engineBridgeRef.current.setTradeLocked = (tradeId, locked) => {
+      mpClient.setTradeLocked(tradeId, locked);
+    };
+    engineBridgeRef.current.confirmTrade = (tradeId) => {
+      mpClient.confirmTrade(tradeId);
+    };
+    engineBridgeRef.current.cancelTrade = (tradeId) => {
+      mpClient.cancelTrade(tradeId);
+      setTradeSession(null);
+    };
+
     engineBridgeRef.current.selectCompanionDroid = (cfg) => {
       const clean = sanitizeCompanionDroid(cfg);
       if (!clean) return;
@@ -4702,7 +5718,7 @@ export default function App() {
     };
 
     engineBridgeRef.current.useCompanionPerk = () => {
-      if (!game.companionDroid) return;
+      if (!game.companionDroid || game.downed) return;
       if (game.companionCooldown > 0) {
         showToast(`Companion recharging (${Math.ceil(game.companionCooldown)}s)`, 1.5);
         return;
@@ -4790,6 +5806,8 @@ export default function App() {
         game.playerYaw = save.playerYaw;
         game.camYaw = cameraYawForBodyYaw(save.playerYaw);
       }
+      game.downed = false;
+      game.downedTimer = 0;
       game.hp = save.hp;
       game.maxHp = save.maxHp;
       game.energy = save.energy;
@@ -4804,7 +5822,7 @@ export default function App() {
       rebuildLocalCompanion(game.companionDroid);
       game.discoveredMosEspa = Boolean(save.discoveredMosEspa);
       if (Array.isArray(save.discoveredDistricts) && save.discoveredDistricts.length > 0) {
-        const validIds = new Set(MOS_EISLEY_DISTRICTS.map((d) => d.id));
+        const validIds = new Set<string>(MOS_EISLEY_DISTRICTS.map((d) => d.id));
         const filtered = save.discoveredDistricts.filter((id): id is MosEisleyDistrictId => validIds.has(id));
         game.discoveredDistricts = filtered.includes('cantina_courtyard')
           ? filtered
@@ -4857,19 +5875,69 @@ export default function App() {
       });
     };
 
+    engineBridgeRef.current.getSaveSnapshot = () => buildSavePayload();
+    engineBridgeRef.current.applyExternalSave = (parsed: GameSaveState) => applySavePayload(parsed);
+
     engineBridgeRef.current.saveGame = () => {
+      const payload = buildSavePayload();
       try {
-        const payload = buildSavePayload();
         localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
         setHasSaveFile(true);
+      } catch {
+        // ignore localStorage failure in private browsing
+      }
+      const activeUser = cloudUserRef.current;
+      if (activeUser) {
+        setSaveFeedback('Saving to Cloud...');
+        showToast('Syncing Character to Cloud...', 1.8);
+        void persistToCloud(activeUser.uid, payload, `Saved to Cloud at ${payload.savedAt}`);
+      } else {
         setSaveFeedback(`Saved at ${payload.savedAt}`);
         showToast('Progress Saved to Datapad', 2.0);
-      } catch {
-        setSaveFeedback('Save unavailable in private mode');
       }
     };
 
     engineBridgeRef.current.loadGame = () => {
+      const activeUser = cloudUserRef.current;
+      if (activeUser) {
+        setSaveFeedback('Loading Cloud Save...');
+        void (async () => {
+          try {
+            const remote = await loadCloudCharacterProfile(activeUser.uid);
+            if (remote) {
+              applySavePayload(remote);
+              setCloudProfile(remote);
+              cloudExistsRef.current = true;
+              cloudLastFingerprintRef.current = computeSaveFingerprint(remote);
+              setPaused(false);
+              setDialogue(null);
+              setTaxiModalOpen(false);
+              setBettingModalOpen(false);
+              setTicketModalOpen(false);
+              setSaveFeedback(`Loaded Cloud Save (${remote.savedAt})`);
+              showToast('Cloud Character Loaded', 2.2);
+              return;
+            }
+          } catch {
+            // fallback to localStorage below
+          }
+          try {
+            const raw = localStorage.getItem(SAVE_KEY);
+            if (!raw) {
+              setSaveFeedback('No cloud or local save found');
+              return;
+            }
+            const parsed = JSON.parse(raw) as GameSaveState;
+            applySavePayload(parsed);
+            setPaused(false);
+            setSaveFeedback(`Loaded local save (${parsed.savedAt})`);
+          } catch {
+            setSaveFeedback('Failed to parse save data');
+          }
+        })();
+        return;
+      }
+
       try {
         const raw = localStorage.getItem(SAVE_KEY);
         if (!raw) {
@@ -4925,6 +5993,10 @@ export default function App() {
     };
 
     engineBridgeRef.current.useBacta = () => {
+      if (game.downed) {
+        showToast('Downed — Wait for teammate revive or press [R]', 1.8);
+        return;
+      }
       if (game.hp >= game.maxHp) {
         showToast('HP Already Full', 1.5);
         return;
@@ -5032,7 +6104,9 @@ export default function App() {
 
     engineBridgeRef.current.placePodBet = (racerId, amount) => {
       podraceCtrl.initDopplerAudio();
-      announcer.unlock();
+      if (pendingRaceBetStake > 0 || pendingCancelActive) {
+        return;
+      }
       if (podraceCtrl.status !== 'OPEN') {
         showToast('Betting Window Closed — Wait for Next Heat', 2.0);
         return;
@@ -5043,40 +6117,96 @@ export default function App() {
       }
       const racer = podraceCtrl.racers.find((r) => r.spec.id === racerId);
       if (!racer) return;
-      const stake = Math.min(game.credits, Math.max(1, Math.round(amount)));
+      const stake = Math.min(50000, Math.min(game.credits, Math.max(0, Math.floor(Number(amount) || 0))));
       if (stake <= 0 || game.credits < stake) {
         showToast('Insufficient Credits for Wager', 1.8);
         return;
       }
-      if (mpClient.placeRaceBet(racer.spec.id, stake)) {
+      if (mpClient.isConnected()) {
+        // Reserve credits optimistically so concurrent spending or double-clicks cannot create free bets
+        game.credits -= stake;
+        pendingRaceBetStake = stake;
+        setBetPending(true);
+        flushPodraceHud();
+        pendingBetTimeout = window.setTimeout(() => {
+          if (pendingRaceBetStake > 0) {
+            clearPendingRaceBet(true);
+            flushPodraceHud();
+            showToast('Bookie timeout — wager refunded. Try again.', 2.6);
+          }
+        }, 4000);
+        if (!mpClient.placeRaceBet(racer.spec.id, stake)) {
+          clearPendingRaceBet(true);
+          flushPodraceHud();
+          showToast('Connection lost — try again.', 2.0);
+        }
         return;
       }
       podraceCtrl.setLocalSimulationMode(true);
       game.credits -= stake;
       podraceCtrl.activeBet = {
+        heatNumber: podraceCtrl.heatNumber,
         racerId: racer.spec.id,
         racerName: racer.spec.name,
         amount: stake,
         odds: racer.odds,
       };
+      flushPodraceHud();
       audio.playQuestFanfare();
-      showToast(`Ticket Placed: ${stake} Cr on ${racer.spec.name} (${racer.odds}x)`, 2.6);
+      showToast(`Ticket Placed: ${stake} CR on ${racer.spec.name} (${racer.odds.toFixed(1)}x)`, 2.6);
+    };
+
+    engineBridgeRef.current.cancelPodBet = () => {
+      if (pendingRaceBetStake > 0 || pendingCancelActive) return;
+      if (!podraceCtrl.activeBet) return;
+      if (podraceCtrl.status !== 'OPEN') {
+        showToast('Cannot cancel once the heat has started.', 2.0);
+        return;
+      }
+      if (mpClient.isConnected()) {
+        pendingCancelActive = true;
+        setBetPending(true);
+        pendingBetTimeout = window.setTimeout(() => {
+          if (pendingCancelActive) {
+            clearPendingRaceBet(false);
+            flushPodraceHud();
+            showToast('Bookie cancel timed out — try again.', 2.4);
+          }
+        }, 4000);
+        if (!mpClient.cancelRaceBet()) {
+          clearPendingRaceBet(false);
+          flushPodraceHud();
+        }
+        return;
+      }
+      const refund = podraceCtrl.activeBet.amount;
+      game.credits += refund;
+      podraceCtrl.activeBet = null;
+      flushPodraceHud();
+      audio.playBlip(520);
+      showToast(`Ticket Cancelled — Refunded +${refund} CR`, 2.4);
     };
 
     engineBridgeRef.current.startPodraceNow = () => {
       podraceCtrl.initDopplerAudio();
-      announcer.unlock();
       if (podraceCtrl.status !== 'OPEN') return;
+      if (pendingRaceBetStake > 0 || pendingCancelActive) {
+        showToast('Wait for your ticket confirmation first.', 1.8);
+        return;
+      }
       if (mpClient.startRace()) {
         audio.playQuestFanfare();
         setBettingModalOpen(false);
-        showToast('Podrace Heat Launched!', 2.2);
+        flushPodraceHud();
+        const launched = podraceCtrl.getHudSnapshot().status === 'LIVE';
+        showToast(launched ? 'Podrace Heat Launched!' : 'Launching Podrace Heat...', 2.2);
         return;
       }
       podraceCtrl.setLocalSimulationMode(true);
       podraceCtrl.startRaceNow();
       audio.playQuestFanfare();
       setBettingModalOpen(false);
+      flushPodraceHud();
       showToast('Podrace Heat Launched!', 2.2);
     };
 
@@ -5122,7 +6252,6 @@ export default function App() {
 
     engineBridgeRef.current.buySeatTicket = (seatId) => {
       if (game.transitioning) return;
-      announcer.unlock();
       const seat = MOS_ESPA_SEATS.find((s) => s.id === seatId);
       if (!seat) return;
       if (game.credits < seat.price) {
@@ -5277,7 +6406,7 @@ export default function App() {
 
     // Helper: fire player blaster toward camera aim or locked hostile
     let currentLockTarget: {
-      kind: 'npc' | 'door' | 'enemy' | 'crate' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'sabacc' | 'slot_machine' | 'droid_shipment';
+      kind: 'npc' | 'door' | 'enemy' | 'crate' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'sabacc' | 'slot_machine' | 'casino_bar' | 'droid_shipment' | 'player' | 'loot_drop' | 'revive_player';
       id: string;
       pos: THREE.Vector3;
       label: string;
@@ -5285,7 +6414,7 @@ export default function App() {
     } | null = null;
 
     const toggleHolster = () => {
-      if (game.paused || game.transitioning || game.seatedSeatId) return;
+      if (game.paused || game.transitioning || game.seatedSeatId || game.downed) return;
       game.gunDrawn = !game.gunDrawn;
       game.holsterIdleTimer = game.gunDrawn ? (ZONES[game.zone].fogType === 'exp2' ? 5.5 : 10.5) : 0;
       if (!game.gunDrawn) game.aimTimer = 0;
@@ -5294,7 +6423,7 @@ export default function App() {
     };
 
     const triggerBlasterVent = () => {
-      if (game.paused || game.transitioning || game.seatedSeatId || game.ventTimer > 0) return;
+      if (game.paused || game.transitioning || game.seatedSeatId || game.downed || game.ventTimer > 0) return;
       if (!game.gunDrawn) {
         game.gunDrawn = true;
         game.drawBlend = Math.max(game.drawBlend, 0.35);
@@ -5313,7 +6442,7 @@ export default function App() {
     };
 
     const firePlayerBlaster = () => {
-      if (game.paused || game.transitioning || game.seatedSeatId || game.fireCooldown > 0 || game.ventTimer > 0.18) return;
+      if (game.paused || game.transitioning || game.seatedSeatId || game.downed || game.fireCooldown > 0 || game.ventTimer > 0.18) return;
       const clsDef = getClassDef(game.classId);
       if (!game.gunDrawn) {
         game.gunDrawn = true;
@@ -5379,6 +6508,20 @@ export default function App() {
           );
           if (tHit > 0 && tHit < bestAimDist) bestAimDist = tHit;
         }
+        if (game.zone === 'jundland' && kraytBossState.alive) {
+          const tBossHit = intersectVerticalCylinderRay(
+            camera.position,
+            _vAimDirTmp,
+            kraytBossState.x,
+            kraytBossState.y,
+            kraytBossState.y + 3.6,
+            kraytBossState.z,
+            2.2,
+            minAimDist,
+            bestAimDist
+          );
+          if (tBossHit > 0 && tBossHit < bestAimDist) bestAimDist = tBossHit;
+        }
       }
 
       _vAimPtTmp.copy(camera.position).addScaledVector(_vAimDirTmp, bestAimDist);
@@ -5422,12 +6565,34 @@ export default function App() {
     };
 
     const handleInteract = () => {
-      if (game.paused || game.transitioning) return;
+      if (game.paused || game.transitioning || game.downed) return;
       if (game.seatedSeatId) {
         standUpFromSpectatorSeat();
         return;
       }
       if (!currentLockTarget) return;
+
+      if (currentLockTarget.kind === 'revive_player') {
+        if (!mpClient.revivePlayer(currentLockTarget.id)) {
+          showToast('Connect to multiplayer room to revive teammates', 2.0);
+        }
+        return;
+      }
+
+      if (currentLockTarget.kind === 'loot_drop') {
+        if (mpClient.isConnected()) {
+          mpClient.claimCombatLoot(currentLockTarget.id);
+        } else {
+          const res = localCombatSim.claimLootDrop(getLocalCombatProxy(), currentLockTarget.id);
+          if (res.ok) {
+            applyLootClaimedEvent(res.event);
+            applyCombatSnapshot(localCombatSim.getSnapshot(), false);
+          } else {
+            showToast(res.message, 2.0);
+          }
+        }
+        return;
+      }
 
       if (currentLockTarget.kind === 'taxi') {
         audio.playBlip(540);
@@ -5439,7 +6604,6 @@ export default function App() {
 
       if (currentLockTarget.kind === 'bookie') {
         podraceCtrl.initDopplerAudio();
-        announcer.unlock();
         audio.playBlip(480);
         setTaxiModalOpen(false);
         setTicketModalOpen(false);
@@ -5449,7 +6613,6 @@ export default function App() {
 
       if (currentLockTarget.kind === 'ticket') {
         podraceCtrl.initDopplerAudio();
-        announcer.unlock();
         audio.playBlip(600);
         setTaxiModalOpen(false);
         setBettingModalOpen(false);
@@ -5459,12 +6622,30 @@ export default function App() {
       }
 
       if (currentLockTarget.kind === 'sabacc') {
+        const tp = casinoData.tablePositions.find((t) => t.id === currentLockTarget?.id);
         audio.playBlip(640);
-        setActiveSabaccTableId(currentLockTarget.id);
+        setActiveSabaccTableId(tp?.engineTableId ?? currentLockTarget.id);
         setTaxiModalOpen(false);
         setBettingModalOpen(false);
         setTicketModalOpen(false);
         setSabaccModalOpen(true);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'casino_bar') {
+        const bar = casinoData.bars.find((b) => b.id === currentLockTarget?.id);
+        if (!bar) return;
+        if (game.credits < bar.cost) {
+          showToast(`Need ${bar.cost} CR for ${bar.drinkName}!`);
+          audio.playBlip(210);
+          return;
+        }
+        game.credits -= bar.cost;
+        game.hp = Math.min(game.maxHp, game.hp + bar.healAmount);
+        game.energy = Math.min(game.maxEnergy, game.energy + bar.energyAmount);
+        audio.playBlip(880);
+        setHud((prev) => ({ ...prev, credits: game.credits, hp: game.hp, energy: game.energy }));
+        showToast(`${bar.drinkName} (-${bar.cost} CR) · +${bar.healAmount} HP / +${bar.energyAmount} EN`, 2.6);
         return;
       }
 
@@ -5531,18 +6712,15 @@ export default function App() {
         const zoneCrates = game.zone === 'jundland' ? jundlandData.crates : crates;
         const c = zoneCrates.find((cr) => cr.id === currentLockTarget?.id);
         if (c && !c.looted) {
-          c.looted = true;
-          c.mesh.visible = false;
-          spawnSparks(c.mesh.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xfbbf24, 6);
-          if (c.reward === 'bacta') {
-            addInventoryItem('bacta_vial', 1);
-            showToast('Looted Bacta Stim Vial', 2.0);
+          if (mpClient.isConnected()) {
+            mpClient.sendCombatHitCrate(c.id, 68);
           } else {
-            const cr = computeDroidCreditReward(30, game.companionDroid);
-            game.credits += cr;
-            showToast(`Looted +${cr} Credits`, 2.0);
+            const res = localCombatSim.hitCrate(getLocalCombatProxy(), c.id, 68);
+            if (res.ok) {
+              if (res.broken) applyCrateBrokenEvent(res.broken);
+              applyCombatSnapshot(localCombatSim.getSnapshot(), false);
+            }
           }
-          audio.playQuestFanfare();
         }
         return;
       }
@@ -5580,6 +6758,12 @@ export default function App() {
           shownText: '',
           choices: node.choices,
         });
+        return;
+      }
+
+      if (currentLockTarget.kind === 'player') {
+        audio.playBlip(640);
+        setInspectedPlayerId(currentLockTarget.id);
       }
     };
 
@@ -5594,10 +6778,12 @@ export default function App() {
         targetEl?.isContentEditable;
       if (isTyping && e.code !== 'Escape') return;
       audio.init();
-      announcer.unlock();
       const code = e.code;
       if (code === 'Tab') {
         e.preventDefault();
+        if (tradeSessionRef.current) return;
+        setEmoteWheelOpen(false);
+        setInspectedPlayerId(null);
         setDialogue((d) => {
           if (d) {
             game.activeDialogueNpcId = null;
@@ -5618,10 +6804,28 @@ export default function App() {
           return;
         }
         if (game.modalLocked) {
+          if (tradeSessionRef.current) {
+            mpClient.cancelTrade(tradeSessionRef.current.tradeId);
+            setTradeSession(null);
+            return;
+          }
+          if (inspectedPlayerIdRef.current) {
+            setInspectedPlayerId(null);
+            return;
+          }
+          if (emoteWheelOpenRef.current) {
+            setEmoteWheelOpen(false);
+            return;
+          }
           setTaxiModalOpen(false);
           setBettingModalOpen(false);
           setTicketModalOpen(false);
           setSabaccModalOpen(false);
+          setDroidPickerOpen(false);
+          return;
+        }
+        if (chatOpenRef.current) {
+          setChatOpen(false);
           return;
         }
         setDialogue(null);
@@ -5630,15 +6834,32 @@ export default function App() {
         return;
       }
       if (game.modalLocked) return;
-      if (code === 'Digit1') {
+      if ((code === 'Enter' || code === 'KeyT') && !game.paused && startedRef.current && !hasDialogueRef.current) {
+        e.preventDefault();
+        setChatOpen(true);
+        setChatFocusTrigger((c) => c + 1);
+        return;
+      }
+      if (code === 'KeyB' && !game.paused && startedRef.current && !hasDialogueRef.current) {
+        e.preventDefault();
+        setEmoteWheelOpen((v) => !v);
+        return;
+      }
+      if (code === 'KeyR') {
+        if (!keys[code]) {
+          if (game.downed && !game.paused && !game.transitioning) {
+            respawnAtCantina("Respawned at Chalmun's Cantina");
+          } else {
+            triggerBlasterVent();
+          }
+        }
+      } else if (code === 'Digit1') {
         engineBridgeRef.current.useBacta?.();
         return;
-      }
-      if (code === 'Digit2') {
+      } else if (code === 'Digit2') {
         engineBridgeRef.current.useCompanionPerk?.();
         return;
-      }
-      if (code === 'Space') {
+      } else if (code === 'Space') {
         e.preventDefault();
         if (!keys[code]) handleInteract();
       } else if (code === 'KeyE') {
@@ -5650,8 +6871,6 @@ export default function App() {
         firePlayerBlaster();
       } else if (code === 'KeyH') {
         if (!keys[code]) toggleHolster();
-      } else if (code === 'KeyR') {
-        if (!keys[code]) triggerBlasterVent();
       } else if (code === 'KeyV') {
         if (!keys[code]) {
           if (game.seatedSeatId) {
@@ -5676,7 +6895,6 @@ export default function App() {
 
     const onPointerDown = (e: PointerEvent) => {
       audio.init();
-      announcer.unlock();
       if (e.pointerId === stickPointerIdRef.current) return;
       if (orbitPointerId !== null) return;
       orbitPointerId = e.pointerId;
@@ -5744,8 +6962,9 @@ export default function App() {
 
     const onResize = () => {
       if (!container) return;
-      const w = container.clientWidth || window.innerWidth || 640;
-      const h = container.clientHeight || window.innerHeight || 480;
+      const w = container.clientWidth || window.innerWidth || 1280;
+      const h = container.clientHeight || window.innerHeight || 720;
+      applyRendererPixelRatio(2.0);
       renderer.setSize(w, h, false);
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
@@ -5811,14 +7030,14 @@ export default function App() {
         }
         [nx, nz] = applyColliderList(nx, nz, playerRadius, cantinaCircles, cantinaBoxes);
       } else if (zone === 'casino') {
-        const maxR = 14.4;
-        const dist = Math.hypot(nx, nz);
-        const inDoorPortal = Math.abs(nx) < 1.5 && nz < -12.5;
-        if (dist > maxR && !inDoorPortal) {
-          nx = (nx / dist) * maxR;
-          nz = (nz / dist) * maxR;
-        }
-        [nx, nz] = applyColliderList(nx, nz, playerRadius, casinoData.circles, casinoData.boxes);
+        [nx, nz] = resolveCasinoCollisions(
+          nx,
+          nz,
+          game.py,
+          playerRadius,
+          casinoData.floorCircles,
+          casinoData.floorBoxes
+        );
       } else if (zone === 'jundland') {
         const trailCx = Math.sin(nz * 0.055) * 4.2;
         nx = THREE.MathUtils.clamp(nx, trailCx - 16.5, trailCx + 16.5);
@@ -5832,6 +7051,16 @@ export default function App() {
           if (d < 0.95 && d > 0.0001) {
             nx = e.x + (dx / d) * 0.95;
             nz = e.z + (dz / d) * 0.95;
+          }
+        }
+        if (kraytBossState.alive) {
+          const dx = nx - kraytBossState.x;
+          const dz = nz - kraytBossState.z;
+          const d = Math.hypot(dx, dz);
+          const minD = 2.4 + playerRadius;
+          if (d < minD && d > 0.0001) {
+            nx = kraytBossState.x + (dx / d) * minD;
+            nz = kraytBossState.z + (dz / d) * minD;
           }
         }
       } else if (zone === 'mos_espa') {
@@ -5931,7 +7160,40 @@ export default function App() {
     // Advance 45-minute Tatooine day/night cycle & update dynamic lighting/sky/shadows
     const _vFollowOffset = new THREE.Vector3(0, 2.2, 0);
     const texelWorldSize = (shadowHalfExtent * 2) / shadowMapSize;
+    let lastShadowSnapX = 99999;
+    let lastShadowSnapZ = 99999;
+    let lastShadowUpdateSec = -10;
     const gamepadEdge = createGamepadEdgeState();
+
+    // Occasional single-ship horizon flyover scheduler (one ship at a time, long quiet gaps!)
+    eisleyExpansion.details.trafficShips.forEach((sh) => {
+      sh.group.visible = false;
+    });
+    jundlandData.skySkiffs.forEach((sk) => {
+      sk.group.visible = false;
+    });
+    const citySkyState = {
+      activeIdx: -1,
+      nextIdx: 0,
+      cooldown: 12,
+      t: 0,
+      duration: 20,
+      startX: 0,
+      startZ: 0,
+      endX: 0,
+      endZ: 0,
+      alt: 38,
+      bank: 0.06,
+    };
+    const jundlandSkyState = {
+      active: false,
+      cooldown: 18,
+      t: 0,
+      duration: 18,
+      alt: 26,
+      dir: 1,
+      z: -42,
+    };
 
     function tick() {
       if (disposed) return;
@@ -5964,7 +7226,6 @@ export default function App() {
           Boolean(gp.dpadDir);
         if (anyGpAction) {
           audio.init();
-          announcer.unlock();
         }
         const overlayActive =
           !startedRef.current ||
@@ -6014,7 +7275,14 @@ export default function App() {
             if (hasDialogueRef.current) {
               engineBridgeRef.current.triggerAction?.('close');
             } else if (game.modalLocked) {
-              if (droidPickerOpenRef.current) {
+              if (tradeSessionRef.current) {
+                mpClient.cancelTrade(tradeSessionRef.current.tradeId);
+                setTradeSession(null);
+              } else if (inspectedPlayerIdRef.current) {
+                setInspectedPlayerId(null);
+              } else if (emoteWheelOpenRef.current) {
+                setEmoteWheelOpen(false);
+              } else if (droidPickerOpenRef.current) {
                 setDroidPickerOpen(false);
               } else {
                 setTaxiModalOpen(false);
@@ -6031,6 +7299,10 @@ export default function App() {
             setPaused(true);
           } else if (gp.justPressedSelect) {
             setRadarOpen((r) => !r);
+          } else if (game.downed) {
+            if (gp.justPressedB) {
+              respawnAtCantina("Respawned at Chalmun's Cantina");
+            }
           } else if (gp.justPressedA) {
             handleInteract();
           } else if (gp.justPressedB) {
@@ -6074,8 +7346,8 @@ export default function App() {
       if (!game.paused && !isSoftwareGl) {
         if (recordPerfSample(perfGovernor, rawFrameMs, elapsed)) {
           perfCfg = getPerfConfig(perfGovernor.tier);
-          applyRendererPixelRatio(perfCfg.pixelRatioCap);
-          desertMotes.visible = perfCfg.ambientParticlesEnabled;
+          // Adapt non-resolution budgets only — keep native DPR crisp with zero mid-game realloc spikes!
+          desertMotes.visible = ZONES[game.zone].fogType !== 'exp2' && perfCfg.ambientParticlesEnabled;
         }
       }
 
@@ -6087,6 +7359,31 @@ export default function App() {
       const isOutdoorZone = ZONES[game.zone].fogType !== 'exp2';
       if (isOutdoorZone) {
         dynamicSky.group.visible = true;
+        desertMotes.visible = perfCfg.ambientParticlesEnabled;
+        if (desertMotes.visible && frameCounter % 2 === 0) {
+          const stepDt = dt * 2;
+          const dArr = desertMoteGeo.attributes.position.array as Float32Array;
+          const basePx = camera.position.x;
+          const basePz = camera.position.z;
+          const windX = stepDt * 2.4;
+          const windZ = stepDt * 1.1;
+          for (let i = 0; i < desertMoteCount; i++) {
+            const o = i * 3;
+            let mx = dArr[o] + windX;
+            let my = dArr[o + 1] + Math.sin(elapsed * 0.9 + i) * stepDt * 0.28;
+            let mz = dArr[o + 2] + windZ;
+            if (mx - basePx > 22) mx -= 44;
+            else if (mx - basePx < -22) mx += 44;
+            if (mz - basePz > 22) mz -= 44;
+            else if (mz - basePz < -22) mz += 44;
+            if (my > 9.0) my = 0.5;
+            else if (my < 0.3) my = 8.5;
+            dArr[o] = mx;
+            dArr[o + 1] = my;
+            dArr[o + 2] = mz;
+          }
+          desertMoteGeo.attributes.position.needsUpdate = true;
+        }
         hemiLight.color.copy(dayNight.hemiSkyColor);
         hemiLight.groundColor.copy(dayNight.hemiGroundColor);
         hemiLight.intensity = dayNight.hemiIntensity + 0.12;
@@ -6101,8 +7398,8 @@ export default function App() {
         if (scene.fog instanceof THREE.Fog) {
           const zDef = ZONES[game.zone];
           scene.fog.color.copy(dayNight.fogColor);
-          scene.fog.near = (zDef.fogNear ?? 38) * dayNight.fogNearScale;
-          scene.fog.far = (zDef.fogFar ?? 162) * dayNight.fogFarScale;
+          scene.fog.near = (zDef.fogNear ?? 28) * dayNight.fogNearScale;
+          scene.fog.far = (zDef.fogFar ?? 132) * dayNight.fogFarScale;
         }
         // Texel-snapped shadow camera tracking player eliminates shadow crawling/shimmering
         const snapX = Math.round(game.px / texelWorldSize) * texelWorldSize;
@@ -6119,6 +7416,8 @@ export default function App() {
           const entry = outdoorPracticalLights[i];
           entry.light.intensity = entry.baseIntensity * pBoost;
         }
+      } else {
+        desertMotes.visible = false;
       }
 
       // Ambient animations & NPC head tracking
@@ -6197,15 +7496,6 @@ export default function App() {
           }
         }
       } else if (game.zone === 'spaceport') {
-        if (perfCfg.ambientParticlesEnabled) {
-          const dArr = desertMoteGeo.attributes.position.array as Float32Array;
-          for (let i = 0; i < desertMoteCount; i++) {
-            dArr[i * 3] += dt * (0.45 + (i % 3) * 0.15);
-            dArr[i * 3 + 1] += Math.sin(elapsed * 1.1 + i) * dt * 0.12;
-            if (dArr[i * 3] > 34) dArr[i * 3] = -34;
-          }
-          desertMoteGeo.attributes.position.needsUpdate = true;
-        }
 
         const mdx = game.px - NPCS.dock_mechanic.pos[0];
         const mdz = game.pz - NPCS.dock_mechanic.pos[2];
@@ -6222,13 +7512,17 @@ export default function App() {
         for (const sk of skySkiffs) {
           sk.group.position.x += dt * sk.speed * sk.dir;
           sk.group.position.y = sk.baseY + Math.sin(elapsed * 0.9 + sk.baseZ) * 0.55;
-          if (sk.dir > 0 && sk.group.position.x > 85) sk.group.position.x = -85;
-          if (sk.dir < 0 && sk.group.position.x < -85) sk.group.position.x = 85;
+          sk.group.rotation.z = Math.sin(elapsed * 0.7 + sk.baseZ) * 0.08;
+          if (sk.dir > 0 && sk.group.position.x > 105) sk.group.position.x = -105;
+          if (sk.dir < 0 && sk.group.position.x < -105) sk.group.position.x = 105;
+          animateAircraftLights(sk.group, elapsed, sk.baseZ * 0.1);
         }
 
         const animateOutdoorCitizen = (c: CitizenActor, amp: number, idleRate: number) => {
           const distToCam = Math.hypot(c.group.position.x - game.px, c.group.position.z - game.pz);
-          if (distToCam > 72 && Math.floor(elapsed * 2 + (c.idlePhase ?? 0)) % 2 === 0) return;
+          const show = c.group.visible ? distToCam <= 62 : distToCam <= 54;
+          if (c.group.visible !== show) c.group.visible = show;
+          if (!show) return;
 
           if (c.waypoints && c.waypoints.length >= 2) {
             if ((c.pauseTimer ?? 0) > 0) {
@@ -6320,20 +7614,53 @@ export default function App() {
 
         // Expanded Mos Eisley Ambient Motion: Banking Freighters, Cranes, Steam, Dust Devils, Flicker Signs & Sparks
         const det = eisleyExpansion.details;
-        for (const sh of det.trafficShips) {
-          sh.phase += dt * sh.speed;
-          const sx = sh.cx + Math.cos(sh.phase) * sh.rx;
-          const sz = sh.cz + Math.sin(sh.phase) * sh.rz;
-          const sy = sh.baseY + Math.sin(sh.phase * 2.0) * sh.yAmp;
-          const vx = sx - sh.prevX;
-          const vz = sz - sh.prevZ;
-          if (Math.abs(vx) + Math.abs(vz) > 0.001) {
-            sh.group.rotation.y = Math.atan2(vx, vz);
-            sh.group.rotation.z = sh.speed > 0 ? -0.22 : 0.22;
+        if (det.trafficShips.length > 0) {
+          if (citySkyState.activeIdx < 0) {
+            citySkyState.cooldown -= dt;
+            if (citySkyState.cooldown <= 0) {
+              const idx = citySkyState.nextIdx % det.trafficShips.length;
+              citySkyState.nextIdx = (idx + 1) % det.trafficShips.length;
+              citySkyState.activeIdx = idx;
+              citySkyState.t = 0;
+              // Wide straight horizon-to-horizon heading slightly offset from overhead
+              const heading = Math.random() * Math.PI * 2;
+              const perpX = -Math.sin(heading);
+              const perpZ = Math.cos(heading);
+              const lateral = (Math.random() < 0.5 ? -1 : 1) * (24 + Math.random() * 34);
+              const halfSpan = 155;
+              const cx = game.px * 0.35 + perpX * lateral;
+              const cz = game.pz * 0.35 + 22 + perpZ * lateral;
+              citySkyState.startX = cx - Math.cos(heading) * halfSpan;
+              citySkyState.startZ = cz - Math.sin(heading) * halfSpan;
+              citySkyState.endX = cx + Math.cos(heading) * halfSpan;
+              citySkyState.endZ = cz + Math.sin(heading) * halfSpan;
+              citySkyState.alt = idx === 0 ? 44 : idx === 1 ? 38 : 32;
+              citySkyState.duration = idx === 2 ? 15 + Math.random() * 4 : 21 + Math.random() * 5;
+              citySkyState.bank = (Math.random() - 0.5) * 0.14;
+              const sh = det.trafficShips[idx];
+              sh.group.visible = true;
+              sh.group.rotation.y = Math.atan2(
+                citySkyState.endX - citySkyState.startX,
+                citySkyState.endZ - citySkyState.startZ
+              );
+            }
+          } else {
+            const sh = det.trafficShips[citySkyState.activeIdx];
+            citySkyState.t += dt / citySkyState.duration;
+            if (citySkyState.t >= 1) {
+              sh.group.visible = false;
+              citySkyState.activeIdx = -1;
+              citySkyState.cooldown = 32 + Math.random() * 20;
+            } else {
+              const p = citySkyState.t;
+              const sx = THREE.MathUtils.lerp(citySkyState.startX, citySkyState.endX, p);
+              const sz = THREE.MathUtils.lerp(citySkyState.startZ, citySkyState.endZ, p);
+              const sy = citySkyState.alt + Math.sin(elapsed * 0.55) * 1.1;
+              sh.group.position.set(sx, sy, sz);
+              sh.group.rotation.z = citySkyState.bank + Math.sin(elapsed * 0.7) * 0.035;
+              animateAircraftLights(sh.group, elapsed, citySkyState.activeIdx * 1.7);
+            }
           }
-          sh.group.position.set(sx, sy, sz);
-          sh.prevX = sx;
-          sh.prevZ = sz;
         }
         for (const cr of det.cranes) {
           cr.boom.rotation.y = cr.baseYaw + Math.sin(elapsed * cr.speed + cr.phase) * cr.sweepAmp;
@@ -6346,7 +7673,11 @@ export default function App() {
           });
         }
         for (const sv of det.steamVents) {
+          const dSv = Math.hypot(sv.originX - game.px, sv.originZ - game.pz);
+          const showSv = sv.puffs[0]?.mesh.visible ? dSv <= 62 : dSv <= 54;
           for (const pf of sv.puffs) {
+            if (pf.mesh.visible !== showSv) pf.mesh.visible = showSv;
+            if (!showSv) continue;
             const p = (elapsed * pf.speed + pf.offset) % 1;
             pf.mesh.position.set(
               sv.originX + Math.sin(elapsed * 1.4 + pf.offset * 6) * (0.18 + p * 0.65),
@@ -6376,7 +7707,7 @@ export default function App() {
         game.sectorCullTimer -= dt;
         if (game.sectorCullTimer <= 0) {
           game.sectorCullTimer = 0.25;
-          det.updateSectorCulling(camera.position.x, camera.position.z, 68);
+          det.updateSectorCulling(camera.position.x, camera.position.z, 38);
         }
 
         // District discovery, non-intrusive banner & spatial Web Audio
@@ -6432,21 +7763,72 @@ export default function App() {
         jundlandData.vaporatorVanes.forEach((v, idx) => {
           v.rotation.y += dt * (1.7 + idx * 0.3);
         });
-        for (const sk of jundlandData.skySkiffs) {
-          sk.group.position.x += dt * sk.speed * sk.dir;
-          sk.group.position.y = sk.baseY + Math.sin(elapsed * 1.1 + sk.baseZ) * 0.45;
-          if (sk.dir > 0 && sk.group.position.x > 75) sk.group.position.x = -75;
-          if (sk.dir < 0 && sk.group.position.x < -75) sk.group.position.x = 75;
+        if (jundlandData.skySkiffs.length > 0) {
+          const sk = jundlandData.skySkiffs[0];
+          if (!jundlandSkyState.active) {
+            jundlandSkyState.cooldown -= dt;
+            if (jundlandSkyState.cooldown <= 0) {
+              jundlandSkyState.active = true;
+              jundlandSkyState.t = 0;
+              jundlandSkyState.dir = Math.random() < 0.5 ? 1 : -1;
+              jundlandSkyState.z = -30 - Math.random() * 28;
+              jundlandSkyState.alt = 24 + Math.random() * 10;
+              jundlandSkyState.duration = 16 + Math.random() * 5;
+              sk.group.visible = true;
+              sk.group.rotation.y = jundlandSkyState.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+            }
+          } else {
+            jundlandSkyState.t += dt / jundlandSkyState.duration;
+            if (jundlandSkyState.t >= 1) {
+              sk.group.visible = false;
+              jundlandSkyState.active = false;
+              jundlandSkyState.cooldown = 40 + Math.random() * 25;
+            } else {
+              const spanX = THREE.MathUtils.lerp(-155, 155, jundlandSkyState.t) * jundlandSkyState.dir;
+              sk.group.position.set(spanX, jundlandSkyState.alt + Math.sin(elapsed * 0.8) * 0.65, jundlandSkyState.z);
+              sk.group.rotation.z = Math.sin(elapsed * 0.65) * 0.07;
+              animateAircraftLights(sk.group, elapsed, 0.4);
+            }
+          }
         }
         eisleyExpansion.radarDish.rotation.y += dt * 0.55;
       } else if (game.zone === 'casino') {
-        for (const hr of casinoData.holoRings) {
-          hr.rotation.z += dt * 1.1;
-          hr.position.y = 1.68 + Math.sin(elapsed * 2.2) * 0.08;
+        for (let i = 0; i < casinoData.holoRings.length; i++) {
+          const hr = casinoData.holoRings[i];
+          const baseY = casinoData.holoBaseYs[i] ?? 1.7;
+          hr.rotation.z += dt * (i % 2 === 0 ? 1.1 : -1.1);
+          hr.position.y = baseY + Math.sin(elapsed * 2.2 + i) * 0.08;
         }
+        for (let i = 0; i < casinoData.chandelierRings.length; i++) {
+          casinoData.chandelierRings[i].rotation.z += dt * (i % 2 === 0 ? 0.35 : -0.28);
+        }
+        for (let i = 0; i < casinoData.eqBars.length; i++) {
+          const eq = casinoData.eqBars[i];
+          const wave = 0.5 + 0.5 * Math.sin(elapsed * 1.6 + i * 0.55);
+          eq.scale.y = 0.92 + wave * 0.1;
+          eq.position.y = 2.95;
+          const eqMat = eq.material as THREE.MeshBasicMaterial;
+          if (eqMat && 'opacity' in eqMat) {
+            eqMat.opacity = 0.55 + wave * 0.35;
+          }
+        }
+        for (let i = 0; i < casinoData.neonPulses.length; i++) {
+          const np = casinoData.neonPulses[i];
+          const t = 0.5 + 0.5 * Math.sin(elapsed * np.speed + np.phase);
+          np.mat.color.copy(np.baseColor).lerp(np.altColor, t * 0.4);
+        }
+        const pitWarmth = 0.5 + 0.5 * Math.sin(elapsed * 0.5);
+        casinoData.pitLight.color.setRGB(
+          THREE.MathUtils.lerp(0.91, 1.0, pitWarmth),
+          THREE.MathUtils.lerp(0.71, 0.87, pitWarmth),
+          THREE.MathUtils.lerp(0.42, 0.65, pitWarmth)
+        );
         for (const sm of casinoData.slotMachines) {
           if (sm.leverPivot.rotation.x > 0.01) {
             sm.leverPivot.rotation.x = THREE.MathUtils.lerp(sm.leverPivot.rotation.x, 0, dt * 5);
+          }
+          if (sm.beaconMat && sm.reelsSpinning) {
+            sm.beaconMat.color.setHex(Math.floor(elapsed * 10) % 2 === 0 ? 0xf2d38a : 0xfff3db);
           }
           if (sm.reelsSpinning) {
             sm.spinTimer -= dt;
@@ -6460,6 +7842,7 @@ export default function App() {
               for (let i = 0; i < 3; i++) {
                 sm.reels[i].rotation.x = sm.resultIndices[i] * slice;
               }
+              if (sm.beaconMat) sm.beaconMat.color.setHex(0xc9a35a);
               const [r1, r2, r3] = sm.resultIndices;
               let payout = 0;
               let msg = '';
@@ -6467,14 +7850,18 @@ export default function App() {
                 payout = sm.cost * 25;
                 msg = `JACKPOT! 3x Matching Symbols! Won ${payout} CR!`;
                 audio.playQuestFanfare();
-                sm.jackpotLight.intensity = 25;
-                spawnSparks(sm.pos.clone().add(new THREE.Vector3(0, 0.6, 0.4)), 0xfbbf24, 12);
+                casinoData.slotJackpotLight.position.set(sm.pos.x, sm.pos.y + 2.1, sm.pos.z + 0.5);
+                casinoData.slotJackpotLight.intensity = 32;
+                _vSparkTmp.set(sm.pos.x, sm.pos.y + 0.8, sm.pos.z + 0.4);
+                spawnSparks(_vSparkTmp, 0xe8c87e, 14);
               } else if (r1 === r2 || r2 === r3 || r1 === r3) {
                 payout = Math.floor(sm.cost * 3.5);
                 msg = `Match! Won ${payout} CR!`;
                 audio.playBlip(980);
-                sm.jackpotLight.intensity = 10;
-                spawnSparks(sm.pos.clone().add(new THREE.Vector3(0, 0.6, 0.4)), 0x38bdf8, 6);
+                casinoData.slotJackpotLight.position.set(sm.pos.x, sm.pos.y + 2.1, sm.pos.z + 0.5);
+                casinoData.slotJackpotLight.intensity = 16;
+                _vSparkTmp.set(sm.pos.x, sm.pos.y + 0.8, sm.pos.z + 0.4);
+                spawnSparks(_vSparkTmp, 0x3ea893, 8);
               } else if (r1 === 6 || r2 === 6 || r3 === 6) {
                 payout = Math.floor(sm.cost * 2.0);
                 msg = `Sylop Wild Bonus! Won ${payout} CR!`;
@@ -6489,16 +7876,25 @@ export default function App() {
               }
               showToast(msg, 2.8);
             }
-          } else if (sm.jackpotLight.intensity > 0.05) {
-            sm.jackpotLight.intensity = THREE.MathUtils.lerp(sm.jackpotLight.intensity, 0, dt * 2.5);
           }
         }
-        for (const c of casinoData.citizens) {
+        if (casinoData.slotJackpotLight.intensity > 0.05) {
+          casinoData.slotJackpotLight.intensity = THREE.MathUtils.lerp(
+            casinoData.slotJackpotLight.intensity,
+            0,
+            dt * 2.5
+          );
+        } else {
+          casinoData.slotJackpotLight.intensity = 0;
+        }
+        for (let ci = 0; ci < casinoData.citizens.length; ci++) {
+          const c = casinoData.citizens[ci];
+          const baseY = casinoData.citizenBaseY[ci] ?? 0;
           if (c.speed > 0 && c.patrolRadius > 0) {
             c.angle += dt * c.speed;
             const nx = c.homeX + Math.cos(c.angle) * c.patrolRadius;
             const nz = c.homeZ + Math.sin(c.angle) * c.patrolRadius;
-            c.group.position.set(nx, 0, nz);
+            c.group.position.set(nx, baseY, nz);
             c.group.rotation.y = Math.atan2(-Math.sin(c.angle), Math.cos(c.angle));
             const ph = c.angle * 5.0;
             c.leftLeg.rotation.x = -Math.sin(ph) * 0.38;
@@ -6553,8 +7949,14 @@ export default function App() {
         }
       }
 
-      // Animate Star Wars Droids, Aliens & Proximity Ambient Voices for active zone
+      // Animate Star Wars Droids, Aliens & Proximity Ambient Voices for active zone (distance-culled in city)
       for (const d of zoneDroids[game.zone]) {
+        if (game.zone === 'spaceport') {
+          const dd = Math.hypot(d.group.position.x - game.px, d.group.position.z - game.pz);
+          const show = d.group.visible ? dd <= 60 : dd <= 52;
+          if (d.group.visible !== show) d.group.visible = show;
+          if (!show) continue;
+        }
         d.phase += dt;
         if (d.kind === 'astromech_blue' || d.kind === 'astromech_red' || d.kind === 'astromech_ochre') {
           if (d.head) d.head.rotation.y = Math.sin(elapsed * 0.85 + d.phase) * 0.85;
@@ -6578,6 +7980,12 @@ export default function App() {
         }
       }
       for (const a of zoneAliens[game.zone]) {
+        if (game.zone === 'spaceport') {
+          const da = Math.hypot(a.group.position.x - game.px, a.group.position.z - game.pz);
+          const show = a.group.visible ? da <= 60 : da <= 52;
+          if (a.group.visible !== show) a.group.visible = show;
+          if (!show) continue;
+        }
         a.head.rotation.y = Math.sin(elapsed * 0.72 + a.phase) * 0.34;
         if (a.lekku) {
           a.lekku.rotation.z = Math.sin(elapsed * 1.4 + a.phase) * 0.05;
@@ -6597,7 +8005,7 @@ export default function App() {
         }
       }
 
-      // Podrace simulation, night stadium lighting, audio & robotic English announcer in Mos Espa
+      // Podrace simulation, night stadium lighting & audio in Mos Espa (and background tick for active offline bets)
       if (!game.paused && game.zone === 'mos_espa') {
         podraceCtrl.update(
           dt,
@@ -6608,21 +8016,34 @@ export default function App() {
           Boolean(game.seatedSeatId),
           (msg, payout, won) => {
             game.credits += payout;
-            if (won) audio.playQuestFanfare();
+            if (payout > 0 && won) audio.playQuestFanfare();
+            else if (payout > 0) audio.playBlip(580);
             else audio.playBlip(260);
+            flushPodraceHud();
             showToast(msg, 3.8);
           },
           dayNight.nightFactor
         );
-        announcer.update(podraceCtrl.getHudSnapshot(), {
-          inMosEspa: true,
-          muted: mutedRef.current,
-          paused: game.paused,
-        });
       } else {
         podraceCtrl.muteAudio();
-        if (game.zone !== 'mos_espa' || game.paused || mutedRef.current) {
-          if (frameCounter % 15 === 0) announcer.stop();
+        if (!game.paused && podraceCtrl.activeBet && !mpClient.isConnected()) {
+          podraceCtrl.update(
+            dt,
+            elapsed,
+            false,
+            camera.position,
+            true,
+            false,
+            (msg, payout, won) => {
+              game.credits += payout;
+              if (payout > 0 && won) audio.playQuestFanfare();
+              else if (payout > 0) audio.playBlip(580);
+              else audio.playBlip(260);
+              flushPodraceHud();
+              showToast(msg, 3.8);
+            },
+            dayNight.nightFactor
+          );
         }
       }
 
@@ -6715,10 +8136,18 @@ export default function App() {
           }
         }
 
-        // Player Movement (Locked while seated in stands or while Taxi/Betting modal is focused)
+        // Downed countdown (18s window for teammates to revive before Cantina respawn)
+        if (game.downed) {
+          game.downedTimer -= dt;
+          if (game.downedTimer <= 0) {
+            respawnAtCantina("Respawned at Chalmun's Cantina");
+          }
+        }
+
+        // Player Movement (Locked while downed, seated in stands, or modal focused)
         let moveF = 0;
         let moveS = 0;
-        if (!game.seatedSeatId && !game.modalLocked) {
+        if (!game.downed && !game.seatedSeatId && !game.modalLocked) {
           if (keys['KeyW'] || keys['ArrowUp']) moveF += 1;
           if (keys['KeyS'] || keys['ArrowDown']) moveF -= 1;
           if (keys['KeyA'] || keys['ArrowLeft']) moveS -= 1;
@@ -6738,7 +8167,7 @@ export default function App() {
 
         const inputMag = Math.hypot(moveF, moveS);
         const isMoving = inputMag > 0.08;
-        if (!game.seatedSeatId && !game.modalLocked && gp.connected && gp.justPressedL3) {
+        if (!game.downed && !game.seatedSeatId && !game.modalLocked && gp.connected && gp.justPressedL3) {
           gpSprintToggleRef.current = !gpSprintToggleRef.current;
         }
         if (!isMoving) {
@@ -6746,7 +8175,7 @@ export default function App() {
         }
         const touchMag = Math.hypot(touchAnalogRef.current.x, touchAnalogRef.current.y);
         const gpMag = gp.connected ? Math.hypot(gp.moveX, gp.moveY) : 0;
-        const canMoveSprint = !game.seatedSeatId && !game.modalLocked;
+        const canMoveSprint = !game.downed && !game.seatedSeatId && !game.modalLocked;
         const sprinting = Boolean(
           canMoveSprint &&
             (keys['ShiftLeft'] ||
@@ -6792,17 +8221,17 @@ export default function App() {
           game.stridePhase = 0;
         }
 
-        game.py = getGroundHeight(game.zone, game.px, game.pz);
+        game.py = getGroundHeight(game.zone, game.px, game.pz, game.py);
 
         if (game.portalCooldown > 0) {
           game.portalCooldown -= dt;
         }
 
         // Seamless portal triggers (Cantina <-> Spaceport, Casino <-> Spaceport, Jundland North Gate <-> Mos Espa)
-        if (game.portalCooldown <= 0) {
+        if (game.portalCooldown <= 0 && !game.downed) {
           if (game.zone === 'cantina' && Math.abs(game.px) < 1.65 && game.pz <= -12.65) {
             transitionToZone('spaceport', { spawnPos: [0, 0, 2.8], spawnYaw: Math.PI });
-          } else if (game.zone === 'casino' && Math.abs(game.px) < 2.5 && game.pz <= -27.5) {
+          } else if (game.zone === 'casino' && game.py < 1.8 && Math.abs(game.px) < 2.5 && game.pz <= -27.5) {
             transitionToZone('spaceport', { spawnPos: [16.2, 0, 10.8], spawnYaw: Math.PI + 0.62 });
           } else if (game.zone === 'spaceport' && Math.abs(game.px) < 1.65 && game.pz >= 9.95 && game.pz <= 13.0) {
             transitionToZone('cantina', { spawnPos: [0, 0, -10.8], spawnYaw: 0 });
@@ -6814,14 +8243,29 @@ export default function App() {
         }
 
         // Animate PS2 2-Bone Articulated Player Joints, Weight Shift & Cloth Lag
-        playerRig.group.position.set(game.px, game.py, game.pz);
+        playerRig.group.position.set(game.px, game.downed ? game.py - 0.36 : game.py, game.pz);
         playerRig.group.rotation.y = game.playerYaw;
         const ph = game.stridePhase;
         const strideAmp = sprinting ? 0.72 : 0.56;
         const kneeMax = sprinting ? 1.02 : 0.88;
         const idleBreath = Math.sin(elapsed * 2.4) * 0.014;
-        playerRig.leftLeg.rotation.x = isMoving ? -Math.sin(ph) * strideAmp : 0;
-        playerRig.rightLeg.rotation.x = isMoving ? Math.sin(ph) * strideAmp : 0;
+        if (game.downed) {
+          playerRig.leftLeg.rotation.x = -0.95;
+          playerRig.rightLeg.rotation.x = -0.82;
+          if (playerRig.leftShin) playerRig.leftShin.rotation.x = 1.55;
+          if (playerRig.rightShin) playerRig.rightShin.rotation.x = 1.35;
+          playerRig.leftArm.rotation.set(-0.38, 0, 0);
+          playerRig.rightArm.rotation.set(-0.38, 0, 0);
+          if (playerRig.leftForearm) playerRig.leftForearm.rotation.x = -0.55;
+          if (playerRig.rightForearm) playerRig.rightForearm.rotation.x = -0.55;
+          playerRig.torso.position.y = 0.78;
+          playerRig.torso.rotation.set(0.32, 0, 0);
+          playerRig.head.rotation.set(0.32, Math.sin(elapsed * 1.4) * 0.08, 0);
+          if (playerRig.coatTail) playerRig.coatTail.rotation.x = 0.36;
+          if (playerRig.muzzleFlash) playerRig.muzzleFlash.visible = false;
+        } else {
+          playerRig.leftLeg.rotation.x = isMoving ? -Math.sin(ph) * strideAmp : 0;
+          playerRig.rightLeg.rotation.x = isMoving ? Math.sin(ph) * strideAmp : 0;
         // Right-hand rule: +rx bends shin backward toward -Z; -rx bends elbow forward toward +Z
         if (playerRig.leftShin) {
           playerRig.leftShin.rotation.x = isMoving ? Math.max(0, -Math.sin(ph - 0.8)) * kneeMax : 0.04;
@@ -6872,6 +8316,20 @@ export default function App() {
         playerRig.torso.rotation.y =
           (isMoving ? Math.sin(ph) * 0.11 : Math.sin(elapsed * 1.1) * 0.015) + aB * -0.14;
         playerRig.torso.rotation.z = isMoving ? Math.sin(ph) * 0.042 : 0;
+        playerRig.head.rotation.set(0, 0, 0);
+        }
+
+        if (game.downed || isMoving || game.gunDrawn || game.seatedSeatId) {
+          game.localEmote = null;
+        } else if (game.localEmote) {
+          const nowSec = nowMs / 1000;
+          if (nowSec >= game.localEmote.untilSec) {
+            game.localEmote = null;
+          } else {
+            applyEmotePose(playerRig, game.localEmote.id, nowSec - game.localEmote.startedAtSec, elapsed);
+          }
+        }
+        localSpeechBubble.updateFade(nowMs / 1000, 2.75);
 
         if (isMoving && !loggedMoveJoints && playerRig.leftShin && playerRig.leftForearm) {
           const kVal = Math.max(Math.abs(playerRig.leftShin.rotation.x), Math.abs(playerRig.rightShin?.rotation.x ?? 0));
@@ -6883,10 +8341,22 @@ export default function App() {
         }
 
         // --------------------------------------------------------------------
-        // ENEMY AI (SPACEPORT DUNES & JUNDLAND WASTES)
+        // SYNCED WORLD COMBAT, KRAYT RAID BOSS, LOOT & SHOCKWAVES
         // --------------------------------------------------------------------
+        if (!mpClient.isConnected()) {
+          const stepRes = localCombatSim.step(dt, [getLocalCombatProxy()]);
+          applyCombatSnapshot(stepRes.snapshot, false);
+          for (const shot of stepRes.shots) applyEnemyShotEvent(shot);
+          for (const burst of stepRes.aoeBursts) applyAoeBurstEvent(burst);
+          if (stepRes.respawnedBoss && game.zone === 'jundland') {
+            showToast('Apex Dune Krayt has returned to Jundland Canyon!', 3.2);
+            audio.playBlip(320);
+          }
+        }
+
         if (game.zone === 'spaceport' || game.zone === 'jundland') {
           const activeEnemies = game.zone === 'spaceport' ? enemies : jundlandData.enemies;
+          const interpK = 1 - Math.exp(-12 * dt);
           for (const e of activeEnemies) {
             if (!e.alive) continue;
             let fx = enemyWeaponFx.get(e);
@@ -6896,39 +8366,32 @@ export default function App() {
             }
             fx.flash = Math.max(0, fx.flash - dt);
             fx.recoil *= Math.exp(-14 * dt);
+            if (e.hitFlash > 0) e.hitFlash = Math.max(0, e.hitFlash - dt);
 
-            const dx = game.px - e.x;
-            const dz = game.pz - e.z;
-            const dist = Math.hypot(dx, dz);
+            const meta = enemySyncMeta.get(e.id);
+            if (meta) {
+              e.x += (meta.tx - e.x) * interpK;
+              e.y += (meta.ty - e.y) * interpK;
+              e.z += (meta.tz - e.z) * interpK;
+              let yDiff = meta.tyaw - e.yaw;
+              while (yDiff > Math.PI) yDiff -= Math.PI * 2;
+              while (yDiff < -Math.PI) yDiff += Math.PI * 2;
+              e.yaw += yDiff * interpK;
+            }
+            e.rig.group.position.set(e.x, e.y, e.z);
+            e.rig.group.rotation.y = e.yaw;
 
-            if (e.hitFlash > 0) e.hitFlash -= dt;
-
-            if (dist < 26) {
-              engagedEnemies.add(e);
-              const targetYaw = Math.atan2(dx, dz);
-              e.yaw = targetYaw;
-              e.rig.group.rotation.y = e.yaw;
-
-              if (dist > 10.5) {
-                const moveSpeed = 'isCaptain' in e && e.isCaptain ? 3.5 : 3.0;
-                e.x += (dx / dist) * moveSpeed * dt;
-                e.z += (dz / dist) * moveSpeed * dt;
-                e.stridePhase += dt * 7.5;
-              } else {
-                const strafe = Math.sin(elapsed * 1.4 + e.homeX) * 2.1 * dt;
-                e.x += (-dz / dist) * strafe;
-                e.z += (dx / dist) * strafe;
-                e.stridePhase += dt * 5.0;
-              }
-              e.y = game.zone === 'spaceport' ? getDesertHeight(e.x, e.z) : getJundlandHeight(e.x, e.z);
-              e.rig.group.position.set(e.x, e.y, e.z);
+            const isEngaged = Boolean(meta?.aggroTargetId || e.hp < e.maxHp);
+            const isEnemyMoving = Boolean(meta?.moving);
+            if (isEngaged) {
+              e.stridePhase += dt * (isEnemyMoving ? 7.2 : 2.2);
               const ePh = e.stridePhase;
               const erk = fx.recoil;
-              e.rig.leftLeg.rotation.x = -Math.sin(ePh) * 0.52;
-              e.rig.rightLeg.rotation.x = Math.sin(ePh) * 0.52;
-              if (e.rig.leftShin) e.rig.leftShin.rotation.x = Math.max(0, -Math.sin(ePh - 0.8)) * 0.82;
-              if (e.rig.rightShin) e.rig.rightShin.rotation.x = Math.max(0, Math.sin(ePh - 0.8)) * 0.82;
-              // Rifle/carbine aimed level downrange with left support arm & recoil kick!
+              const legAmp = isEnemyMoving ? 0.52 : 0.08;
+              e.rig.leftLeg.rotation.x = -Math.sin(ePh) * legAmp;
+              e.rig.rightLeg.rotation.x = Math.sin(ePh) * legAmp;
+              if (e.rig.leftShin) e.rig.leftShin.rotation.x = Math.max(0, -Math.sin(ePh - 0.8)) * (isEnemyMoving ? 0.82 : 0.14);
+              if (e.rig.rightShin) e.rig.rightShin.rotation.x = Math.max(0, Math.sin(ePh - 0.8)) * (isEnemyMoving ? 0.82 : 0.14);
               e.rig.rightArm.rotation.x = -Math.PI * 0.48 - erk * 0.24;
               e.rig.rightArm.rotation.y = -0.06;
               if (e.rig.rightForearm) e.rig.rightForearm.rotation.x = -0.06 - erk * 0.18;
@@ -6940,26 +8403,12 @@ export default function App() {
                 e.rig.muzzleFlash.visible = fx.flash > 0;
                 if (fx.flash > 0) e.rig.muzzleFlash.scale.setScalar(0.85 + Math.random() * 0.5);
               }
-              e.rig.torso.position.y = 0.88 + Math.abs(Math.cos(ePh)) * 0.04;
-              e.rig.torso.rotation.x = 0.06 - erk * 0.07;
+              e.rig.torso.position.y = 0.88 + Math.abs(Math.cos(ePh)) * (isEnemyMoving ? 0.04 : 0.012);
+              e.rig.torso.rotation.x = 0.06 - erk * 0.07 - (e.hitFlash > 0 ? 0.14 : 0);
               e.rig.torso.rotation.y = Math.sin(ePh) * 0.06 - 0.12;
               e.rig.torso.rotation.z = Math.sin(ePh) * 0.028;
               if (e.rig.coatTail) {
                 e.rig.coatTail.rotation.x = 0.24 + Math.sin(ePh * 2 - 0.5) * 0.09;
-              }
-
-              e.fireCooldown -= dt;
-              if (e.fireCooldown <= 0 && dist < 24) {
-                const isCap = 'isCaptain' in e && e.isCaptain;
-                e.fireCooldown = isCap ? 1.15 : 1.8;
-                fx.flash = 0.07;
-                fx.recoil = 1.0;
-                if (e.rig.muzzleFlash) e.rig.muzzleFlash.rotation.z = Math.random() * Math.PI * 2;
-                e.rig.group.updateMatrixWorld(true);
-                e.rig.muzzlePoint.getWorldPosition(_vMuzzleTmp);
-                const aimTarget = new THREE.Vector3(game.px, game.py + 1.1, game.pz);
-                const shotDir = aimTarget.sub(_vMuzzleTmp).normalize();
-                spawnBolt(_vMuzzleTmp.clone(), shotDir, false, isCap ? 16 : 10);
               }
             } else {
               e.rig.leftLeg.rotation.x = 0;
@@ -6967,7 +8416,6 @@ export default function App() {
               e.rig.leftArm.rotation.x = 0;
               e.rig.leftArm.rotation.y = 0;
               if (e.rig.leftForearm) e.rig.leftForearm.rotation.x = -0.2;
-              // Idle low-ready patrol carry
               e.rig.rightArm.rotation.x = -0.24;
               e.rig.rightArm.rotation.y = 0;
               if (e.rig.rightForearm) e.rig.rightForearm.rotation.x = -0.78;
@@ -6976,11 +8424,68 @@ export default function App() {
               if (e.rig.leftShin) e.rig.leftShin.rotation.x = 0.04;
               if (e.rig.rightShin) e.rig.rightShin.rotation.x = 0.04;
               e.rig.torso.position.y = 0.88 + Math.sin(elapsed * 2.1 + e.homeX) * 0.012;
-              e.rig.torso.rotation.set(0, 0, 0);
+              e.rig.torso.rotation.set(e.hitFlash > 0 ? -0.12 : 0, 0, 0);
               if (e.rig.coatTail) e.rig.coatTail.rotation.x = Math.sin(elapsed * 2 + e.homeX) * 0.04;
             }
           }
+
+          if (game.zone === 'jundland') {
+            if (kraytBossState.alive) {
+              kraytBossState.x += (kraytBossState.tx - kraytBossState.x) * interpK;
+              kraytBossState.y += (kraytBossState.ty - kraytBossState.y) * interpK;
+              kraytBossState.z += (kraytBossState.tz - kraytBossState.z) * interpK;
+              let bDiff = kraytBossState.tyaw - kraytBossState.yaw;
+              while (bDiff > Math.PI) bDiff -= Math.PI * 2;
+              while (bDiff < -Math.PI) bDiff += Math.PI * 2;
+              kraytBossState.yaw += bDiff * interpK;
+
+              kraytBossRig.group.visible = true;
+              kraytBossRig.group.position.set(kraytBossState.x, kraytBossState.y, kraytBossState.z);
+              kraytBossRig.group.rotation.y = kraytBossState.yaw;
+
+              kraytBossState.hitFlash = Math.max(0, kraytBossState.hitFlash - dt);
+              kraytBossState.attackFlash = Math.max(0, kraytBossState.attackFlash - dt);
+              kraytBossRig.setHitFlash(kraytBossState.hitFlash > 0 ? kraytBossState.hitFlash / 0.16 : 0);
+              kraytBossRig.animate(dt, kraytBossState.moving, kraytBossState.phase, elapsed, Boolean(kraytBossState.telegraph));
+
+              if (kraytBossState.telegraph) {
+                bossTelegraphRing.group.visible = true;
+                const tel = kraytBossState.telegraph;
+                bossTelegraphRing.update(
+                  tel.x,
+                  getJundlandHeight(tel.x, tel.z),
+                  tel.z,
+                  tel.radius,
+                  tel.progress,
+                  elapsed
+                );
+              } else {
+                bossTelegraphRing.group.visible = false;
+              }
+            } else {
+              kraytBossRig.group.visible = false;
+              bossTelegraphRing.group.visible = false;
+            }
+          }
         }
+
+        // Expanding AoE Shockwaves, Loot Beacons & Floating Damage Numbers
+        for (const sw of aoeShockwaves) {
+          if (!sw.active) continue;
+          sw.life += dt;
+          if (sw.life >= sw.maxLife) {
+            sw.active = false;
+            sw.mesh.visible = false;
+          } else {
+            const p = sw.life / sw.maxLife;
+            sw.mesh.scale.setScalar(0.5 + (sw.maxRadius - 0.5) * p);
+            sw.mat.opacity = 0.92 * (1 - p);
+          }
+        }
+        lootDropVisuals.forEach((entry) => {
+          if (entry.zone === game.zone) entry.visual.update(elapsed);
+        });
+        damageNumberPool.update(dt);
 
         // --------------------------------------------------------------------
         // UPDATE BLASTER BOLTS & COLLISIONS
@@ -7026,35 +8531,61 @@ export default function App() {
                 )
               ) {
                 hit = true;
-                engagedEnemies.add(e);
-                e.hp -= b.damage;
-                e.hitFlash = 0.15;
-                audio.playHit();
-                spawnSparks(b.pos, 0xfbbf24, 6);
-                if (e.hp <= 0) {
-                  engagedEnemies.delete(e);
-                  e.alive = false;
-                  e.rig.group.visible = false;
-                  const isCap = 'isCaptain' in e && e.isCaptain;
-                  const crReward = computeDroidCreditReward(isCap ? 65 : 25, game.companionDroid);
-                  game.credits += crReward;
-                  if (isCap) {
-                    if (game.questStage === 1) {
-                      game.questStage = 2;
-                      mpClient.sendPartyMissionProgress('bounty', 2, 0);
-                    }
-                    addInventoryItem('krayt_core', 1);
-                    audio.playQuestFanfare();
-                    showToast('Captain Skar Defeated! Recovered Hyperdrive Coil', 3.4);
-                  } else if ('dropReward' in e && e.dropReward === 'bacta') {
-                    addInventoryItem('bacta_vial', 1);
-                    audio.playQuestFanfare();
-                    showToast(`${e.name} Defeated (+${crReward} Cr & Bacta Stim)`, 2.4);
-                  } else {
-                    showToast(`${e.name} Defeated (+${crReward} Cr)`, 2.0);
+                const critRoll = Math.random() < 0.18;
+                const finalDmg = Math.min(68, critRoll ? Math.round(b.damage * 1.45) : b.damage);
+                spawnSparks(b.pos, critRoll ? 0xfacc15 : 0xfbbf24, 6);
+                if (mpClient.isConnected()) {
+                  mpClient.sendCombatHitEnemy(e.id, finalDmg, [b.pos.x, b.pos.y, b.pos.z]);
+                } else {
+                  const res = localCombatSim.hitEnemy(
+                    getLocalCombatProxy(),
+                    e.id,
+                    finalDmg,
+                    [b.pos.x, b.pos.y, b.pos.z],
+                    [getLocalCombatProxy()]
+                  );
+                  if (res.ok) {
+                    applyEnemyDamageEvent(res.damageEvent);
+                    if (res.defeatedEvent) applyEnemyDefeatedEvent(res.defeatedEvent);
+                    applyCombatSnapshot(localCombatSim.getSnapshot(), false);
                   }
                 }
                 break;
+              }
+            }
+            if (
+              !hit &&
+              game.zone === 'jundland' &&
+              kraytBossState.alive &&
+              segmentHitsVerticalCylinder(
+                _vBoltPrevTmp,
+                b.pos,
+                kraytBossState.x,
+                kraytBossState.y,
+                kraytBossState.y + 3.6,
+                kraytBossState.z,
+                2.2
+              )
+            ) {
+              hit = true;
+              const critRoll = Math.random() < 0.18;
+              const finalDmg = Math.min(68, critRoll ? Math.round(b.damage * 1.45) : b.damage);
+              spawnSparks(b.pos, critRoll ? 0xfacc15 : 0xf97316, 7);
+              if (mpClient.isConnected()) {
+                mpClient.sendCombatHitEnemy('krayt_apex_boss', finalDmg, [b.pos.x, b.pos.y, b.pos.z]);
+              } else {
+                const res = localCombatSim.hitEnemy(
+                  getLocalCombatProxy(),
+                  'krayt_apex_boss',
+                  finalDmg,
+                  [b.pos.x, b.pos.y, b.pos.z],
+                  [getLocalCombatProxy()]
+                );
+                if (res.ok) {
+                  applyEnemyDamageEvent(res.damageEvent);
+                  if (res.defeatedEvent) applyEnemyDefeatedEvent(res.defeatedEvent);
+                  applyCombatSnapshot(localCombatSim.getSnapshot(), false);
+                }
               }
             }
             if (!hit) {
@@ -7072,18 +8603,14 @@ export default function App() {
                   )
                 ) {
                   hit = true;
-                  c.hp -= b.damage;
                   spawnSparks(b.pos, 0xfbbf24, 5);
-                  if (c.hp <= 0) {
-                    c.looted = true;
-                    c.mesh.visible = false;
-                    if (c.reward === 'bacta') {
-                      addInventoryItem('bacta_vial', 1);
-                      showToast('Crate Broken: Found Bacta Stim!', 2.0);
-                    } else {
-                      const cr = computeDroidCreditReward(30, game.companionDroid);
-                      game.credits += cr;
-                      showToast(`Crate Broken: +${cr} Credits!`, 2.0);
+                  if (mpClient.isConnected()) {
+                    mpClient.sendCombatHitCrate(c.id, b.damage);
+                  } else {
+                    const res = localCombatSim.hitCrate(getLocalCombatProxy(), c.id, b.damage);
+                    if (res.ok) {
+                      if (res.broken) applyCrateBrokenEvent(res.broken);
+                      applyCombatSnapshot(localCombatSim.getSnapshot(), false);
                     }
                   }
                   break;
@@ -7097,14 +8624,8 @@ export default function App() {
             const pDist = Math.hypot(b.pos.x - game.px, b.pos.z - game.pz);
             if (pDist < 0.65 && b.pos.y >= game.py && b.pos.y <= game.py + 1.9) {
               hit = true;
-              game.hp = Math.max(0, game.hp - b.damage);
-              audio.playHit();
               spawnSparks(b.pos, 0xff453a, 6);
-              if (game.hp <= 0) {
-                showToast("Knocked Out — Revived at Chalmun's Cantina", 3.2);
-                game.hp = Math.round(game.maxHp * 0.75);
-                transitionToZone('cantina');
-              }
+              triggerLocalPlayerDamage(b.damage);
             }
           }
 
@@ -7181,7 +8702,9 @@ export default function App() {
 
         const r = entry.rig;
         const isRemoteSeated = Boolean(entry.state.seatId && game.zone === 'mos_espa');
+        const isRemoteDowned = !isRemoteSeated && Boolean(entry.state.downed || entry.state.hp <= 0);
         if (isRemoteSeated) {
+          if (entry.downedBeacon) entry.downedBeacon.group.visible = false;
           const remoteSeat = MOS_ESPA_SEATS.find((s) => s.id === entry.state.seatId);
           const remoteSlot: SeatSlotIndex = entry.state.seatSlot === 1 ? 1 : 0;
           if (remoteSeat) {
@@ -7202,11 +8725,46 @@ export default function App() {
           if (r.rightShin) r.rightShin.rotation.x = Math.PI * 0.46;
           r.leftArm.rotation.x = -0.58 + Math.sin(elapsed * 1.4) * 0.02;
           r.rightArm.rotation.x = -0.58 + Math.sin(elapsed * 1.4 + 0.8) * 0.02;
+          r.head.rotation.set(0, 0, 0);
           entry.nameplate.sprite.position.y = 1.92;
+          entry.activeEmote = null;
+        } else if (isRemoteDowned) {
+          entry.rig.group.position.set(entry.rx, entry.ry - 0.36, entry.rz);
+          entry.stride = 0;
+          r.blobShadow.visible = true;
+          entry.nameplate.sprite.position.y = 1.85;
+          r.leftLeg.rotation.x = -0.95;
+          r.rightLeg.rotation.x = -0.82;
+          if (r.leftShin) r.leftShin.rotation.x = 1.55;
+          if (r.rightShin) r.rightShin.rotation.x = 1.35;
+          r.leftArm.rotation.set(-0.35, 0, 0);
+          r.rightArm.rotation.set(-0.35, 0, 0);
+          if (r.leftForearm) r.leftForearm.rotation.x = -0.55;
+          if (r.rightForearm) r.rightForearm.rotation.x = -0.55;
+          r.torso.position.y = 0.78;
+          r.torso.rotation.set(0.32, 0, 0);
+          r.head.rotation.set(0.32, Math.sin(elapsed * 1.4) * 0.08, 0);
+          entry.activeEmote = null;
+          if (!entry.downedBeacon) {
+            entry.downedBeacon = buildDownedBeaconMesh();
+            entry.rig.group.add(entry.downedBeacon.group);
+          }
+          entry.downedBeacon.group.position.set(0, 0.36, 0);
+          entry.downedBeacon.group.visible = true;
+          entry.downedBeacon.update(elapsed);
         } else {
+          if (entry.downedBeacon) entry.downedBeacon.group.visible = false;
           r.blobShadow.visible = true;
           entry.nameplate.sprite.position.y = 2.15;
+          r.torso.position.y = 0.88;
+          r.torso.rotation.set(0, 0, 0);
+          r.head.rotation.set(0, 0, 0);
+          r.leftArm.rotation.set(0, 0, 0);
+          r.rightArm.rotation.set(0, 0, 0);
+          if (r.leftForearm) r.leftForearm.rotation.set(-0.22, 0, 0);
+          if (r.rightForearm) r.rightForearm.rotation.set(-0.26, 0, 0);
           if (entry.state.moving) {
+            entry.activeEmote = null;
             entry.stride += dt * (entry.state.sprinting ? 14 : 9.6);
             const ph = entry.stride;
             const amp = entry.state.sprinting ? 0.68 : 0.52;
@@ -7224,10 +8782,21 @@ export default function App() {
             if (r.rightShin) r.rightShin.rotation.x = 0.04;
             r.leftArm.rotation.x = Math.sin(elapsed * 1.8) * 0.04;
             r.rightArm.rotation.x = entry.state.gunDrawn ? -0.42 : -Math.sin(elapsed * 1.8) * 0.04;
+            if (entry.state.gunDrawn) {
+              entry.activeEmote = null;
+            } else if (entry.activeEmote) {
+              const nowSec = nowMs / 1000;
+              if (nowSec >= entry.emoteUntilSec) {
+                entry.activeEmote = null;
+              } else {
+                applyEmotePose(r, entry.activeEmote, nowSec - entry.emoteStartedAtSec, elapsed);
+              }
+            }
           }
         }
-        if (r.handWeapon) r.handWeapon.visible = !isRemoteSeated && entry.state.gunDrawn;
-        if (r.holsterWeapon) r.holsterWeapon.visible = !isRemoteSeated && !entry.state.gunDrawn;
+        entry.speechBubble.updateFade(nowMs / 1000, isRemoteSeated ? 2.45 : 2.75);
+        if (r.handWeapon) r.handWeapon.visible = !isRemoteSeated && !isRemoteDowned && entry.state.gunDrawn;
+        if (r.holsterWeapon) r.holsterWeapon.visible = !isRemoteSeated && !isRemoteDowned && !entry.state.gunDrawn;
 
         if (entry.companion) {
           entry.companion.group.visible = sameZone && !isRemoteSeated;
@@ -7267,7 +8836,7 @@ export default function App() {
             localCompanionRig.x = cx;
             localCompanionRig.z = cz;
           }
-          localCompanionRig.y = getGroundHeight(game.zone, localCompanionRig.x, localCompanionRig.z);
+          localCompanionRig.y = getGroundHeight(game.zone, localCompanionRig.x, localCompanionRig.z, game.py);
           const bob = localCompanionRig.cfg.type === 'astromech' ? Math.sin(elapsed * 5.2) * 0.015 : 0;
           localCompanionRig.group.position.set(localCompanionRig.x, localCompanionRig.y + bob, localCompanionRig.z);
           localCompanionRig.group.rotation.y = Math.atan2(
@@ -7375,6 +8944,13 @@ export default function App() {
             _vDesiredCam.z = (_vDesiredCam.z / camR) * 10.6;
           }
           _vDesiredCam.y = Math.min(_vDesiredCam.y, 5.2);
+        } else if (game.zone === 'casino') {
+          const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
+          if (camR > 31.8) {
+            _vDesiredCam.x = (_vDesiredCam.x / camR) * 31.8;
+            _vDesiredCam.z = (_vDesiredCam.z / camR) * 31.8;
+          }
+          _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.75, 20.0);
         } else {
           const terrainCamY = getGroundHeight(game.zone, _vDesiredCam.x, _vDesiredCam.z) + 0.9;
           if (_vDesiredCam.y < terrainCamY) _vDesiredCam.y = terrainCamY;
@@ -7411,14 +8987,50 @@ export default function App() {
       // TARGET LOCK-ON RETICLE & HUD SNAPSHOT (adaptive cadence per player)
       // ----------------------------------------------------------------------
       hudAccumulator += dt;
-      if (game.forceHudFlush || hudAccumulator >= perfCfg.hudIntervalSec) {
+      if (
+        game.forceHudFlush ||
+        (startedRef.current && !game.paused && hudAccumulator >= perfCfg.hudIntervalSec)
+      ) {
         hudAccumulator = 0;
         game.forceHudFlush = false;
 
         let bestTarget: typeof currentLockTarget = null;
         let bestScore = Infinity;
 
-        if (!game.seatedSeatId) {
+        if (!game.seatedSeatId && !game.downed) {
+          // Priority 1: Downed teammates needing revival
+          remoteActors.forEach((entry) => {
+            if (entry.state.zone !== game.zone) return;
+            if (!entry.state.downed && entry.state.hp > 0) return;
+            const dRev = Math.hypot(entry.rx - game.px, entry.rz - game.pz);
+            if (dRev <= 4.2 && dRev < bestScore) {
+              bestScore = dRev;
+              bestTarget = {
+                kind: 'revive_player',
+                id: entry.state.id,
+                pos: new THREE.Vector3(entry.rx, entry.ry + 1.05, entry.rz),
+                label: `Downed: ${entry.state.name}`,
+                prompt: '[SPACE / USE] Revive Teammate',
+              };
+            }
+          });
+
+          // Priority 2: Claimable instanced Loot Caches
+          lootDropVisuals.forEach((entry) => {
+            if (entry.zone !== game.zone) return;
+            const dLoot = Math.hypot(entry.dto.x - game.px, entry.dto.z - game.pz);
+            if (dLoot <= 4.4 && dLoot < bestScore) {
+              bestScore = dLoot;
+              bestTarget = {
+                kind: 'loot_drop',
+                id: entry.dto.id,
+                pos: new THREE.Vector3(entry.dto.x, entry.dto.y + 1.05, entry.dto.z),
+                label: entry.dto.label,
+                prompt: `[SPACE / USE] Claim ${entry.dto.rarity === 'raid' ? 'Raid Trophy' : 'Loot'}`,
+              };
+            }
+          });
+
           // Friendly NPCs
           Object.values(NPCS).forEach((npc) => {
             if (npc.zone !== game.zone) return;
@@ -7490,18 +9102,35 @@ export default function App() {
               };
             }
           } else if (game.zone === 'casino') {
-            const dExit = Math.hypot(0 - game.px, -28.0 - game.pz);
-            if (dExit < 5.2 && dExit < bestScore) {
-              bestScore = dExit;
-              bestTarget = {
-                kind: 'door',
-                id: 'casino_exit',
-                pos: new THREE.Vector3(0, 1.8, -28.2),
-                label: 'Spaceport Exit',
-                prompt: '[SPACE / USE] Exit to Mos Eisley',
-              };
+            if (game.py < 2.2) {
+              const dExit = Math.hypot(0 - game.px, -28.0 - game.pz);
+              if (dExit < 5.2 && dExit < bestScore) {
+                bestScore = dExit;
+                bestTarget = {
+                  kind: 'door',
+                  id: 'casino_exit',
+                  pos: new THREE.Vector3(0, 1.8, -28.2),
+                  label: 'Spaceport Exit',
+                  prompt: '[SPACE / USE] Exit to Mos Eisley',
+                };
+              }
+            }
+            for (const bar of casinoData.bars) {
+              if (Math.abs(bar.y - game.py) > 2.4) continue;
+              const dBar = Math.hypot(bar.x - game.px, bar.z - game.pz);
+              if (dBar < 4.6 && dBar < bestScore) {
+                bestScore = dBar;
+                bestTarget = {
+                  kind: 'casino_bar',
+                  id: bar.id,
+                  pos: new THREE.Vector3(bar.x, bar.y + 1.65, bar.z),
+                  label: `${bar.label} · ${bar.drinkName}`,
+                  prompt: `[SPACE / USE] Buy ${bar.drinkName} (${bar.cost} CR)`,
+                };
+              }
             }
             for (const sm of casinoData.slotMachines) {
+              if (Math.abs(sm.pos.y - game.py) > 2.2) continue;
               const dSlot = Math.hypot(sm.pos.x - game.px, sm.pos.z - game.pz);
               if (dSlot < 3.2 && dSlot < bestScore) {
                 bestScore = dSlot;
@@ -7515,15 +9144,16 @@ export default function App() {
               }
             }
             for (const tp of casinoData.tablePositions) {
+              if (Math.abs(tp.y - game.py) > 2.4) continue;
               const dtbl = Math.hypot(tp.x - game.px, tp.z - game.pz);
               if (dtbl < 4.8 && dtbl < bestScore) {
                 bestScore = dtbl;
-                const occ = sabaccOccupancyRef.current[tp.id] ?? 0;
+                const occ = sabaccOccupancyRef.current[tp.engineTableId] ?? 0;
                 const occLabel = occ > 0 ? ` · ${occ}/4 Seated` : ' · Open Table';
                 bestTarget = {
                   kind: 'sabacc',
                   id: tp.id,
-                  pos: new THREE.Vector3(tp.x, 1.65, tp.z),
+                  pos: new THREE.Vector3(tp.x, tp.y + 1.65, tp.z),
                   label: `${tp.label}${occLabel}`,
                   prompt: occ > 0 ? `[SPACE / USE] Join Sabacc (${occ}/4)` : '[SPACE / USE] Play Sabacc',
                 };
@@ -7659,6 +9289,26 @@ export default function App() {
               }
             }
           }
+
+          // Nearby connected players (lowest priority after NPCs, doors, terminals, loot, and crates)
+          if (!bestTarget) {
+            let bestPlayerDist = 4.2;
+            remoteActors.forEach((entry) => {
+              if (entry.state.zone !== game.zone) return;
+              if (entry.state.downed || entry.state.hp <= 0) return;
+              const dp = Math.hypot(entry.rx - game.px, entry.rz - game.pz);
+              if (dp <= bestPlayerDist) {
+                bestPlayerDist = dp;
+                bestTarget = {
+                  kind: 'player',
+                  id: entry.state.id,
+                  pos: new THREE.Vector3(entry.rx, entry.ry + 1.65, entry.rz),
+                  label: entry.state.name,
+                  prompt: '[SPACE / USE] Inspect · Trade',
+                };
+              }
+            });
+          }
         }
 
         currentLockTarget = bestTarget;
@@ -7787,6 +9437,21 @@ export default function App() {
               blips.push({ x: rx, z: rz, color: '#ef4444', kind: 'enemy' });
             }
           });
+          if (game.zone === 'jundland' && kraytBossState.alive) {
+            const [bx, bz, bClamped] = toRadar(kraytBossState.x, kraytBossState.z, true);
+            blips.push({ x: bx, z: bz, color: '#f97316', kind: 'enemy', clamped: bClamped });
+          }
+          lootDropVisuals.forEach((entry) => {
+            if (entry.zone !== game.zone) return;
+            const [lx, lz, lClamped] = toRadar(entry.dto.x, entry.dto.z, true);
+            blips.push({
+              x: lx,
+              z: lz,
+              color: entry.dto.rarity === 'raid' ? '#fbbf24' : '#34d399',
+              kind: 'loot',
+              clamped: lClamped,
+            });
+          });
         }
 
         // Zone-specific Taxi, Gate, Bookie & Seat Radar Icons
@@ -7813,15 +9478,24 @@ export default function App() {
           const [ux, uz, uClamp] = toRadar(-23.5, 12, true);
           blips.push({ x: ux, z: uz, color: '#fbbf24', kind: 'landmark', clamped: uClamp });
         } else if (game.zone === 'casino') {
-          const [dxDoor, dzDoor] = toRadar(0, -28.0, true);
-          blips.push({ x: dxDoor, z: dzDoor, color: '#f59e0b', kind: 'door' });
+          if (game.py < 2.2) {
+            const [dxDoor, dzDoor] = toRadar(0, -28.0, true);
+            blips.push({ x: dxDoor, z: dzDoor, color: '#f59e0b', kind: 'door' });
+          }
+          for (const bar of casinoData.bars) {
+            if (Math.abs(bar.y - game.py) > 2.8) continue;
+            const [bx, bz] = toRadar(bar.x, bar.z, true);
+            blips.push({ x: bx, z: bz, color: '#22d3ee', kind: 'casino' });
+          }
           for (const tp of casinoData.tablePositions) {
+            if (Math.abs(tp.y - game.py) > 2.8) continue;
             const [sx, sz] = toRadar(tp.x, tp.z, true);
             blips.push({ x: sx, z: sz, color: '#10b981', kind: 'sabacc' });
           }
           for (const sm of casinoData.slotMachines) {
+            if (Math.abs(sm.pos.y - game.py) > 2.8) continue;
             const [sx, sz] = toRadar(sm.pos.x, sm.pos.z, true);
-            blips.push({ x: sx, z: sz, color: '#fbbf24', kind: 'sabacc' });
+            blips.push({ x: sx, z: sz, color: '#ec4899', kind: 'sabacc' });
           }
         } else if (game.zone === 'jundland') {
           const [stx, stz] = toRadar(-6.5, 40.5, true);
@@ -7852,12 +9526,13 @@ export default function App() {
         mpClient.sendUpdate(getLocalSyncSnap());
         remoteActors.forEach((entry) => {
           if (entry.state.zone !== game.zone) return;
+          const isDown = Boolean(entry.state.downed || entry.state.hp <= 0);
           const [prx, prz, pClamped] = toRadar(entry.rx, entry.rz, true);
           blips.push({
             x: prx,
             z: prz,
-            color: getClassDef(entry.state.classId).boltColorCss,
-            kind: 'player',
+            color: isDown ? '#f43f5e' : getClassDef(entry.state.classId).boltColorCss,
+            kind: isDown ? 'revive' : 'player',
             clamped: pClamped,
           });
         });
@@ -7881,8 +9556,8 @@ export default function App() {
           }
         });
 
-        // Project plain name-only labels cleanly above visible enemies' heads
-        const enemyLabels: { id: string; name: string; x: number; y: number }[] = [];
+        // Project overhead combat nameplates + HP & aggro state
+        const enemyLabels: HudSnapshot['enemyLabels'] = [];
         if (game.zone === 'spaceport' || game.zone === 'jundland') {
           const activeEnemies = game.zone === 'spaceport' ? enemies : jundlandData.enemies;
           for (const e of activeEnemies) {
@@ -7890,6 +9565,7 @@ export default function App() {
             const dE = Math.hypot(e.x - game.px, e.z - game.pz);
             if (dE > 34) continue;
             const isCap = 'isCaptain' in e && e.isCaptain;
+            const meta = enemySyncMeta.get(e.id);
             _vProj.set(e.x, e.y + (isCap ? 2.58 : 2.26), e.z).project(camera);
             if (_vProj.z > -1 && _vProj.z < 1 && Math.abs(_vProj.x) <= 0.96 && Math.abs(_vProj.y) <= 0.96) {
               enemyLabels.push({
@@ -7897,10 +9573,38 @@ export default function App() {
                 name: e.name,
                 x: (_vProj.x * 0.5 + 0.5) * 100,
                 y: (-_vProj.y * 0.5 + 0.5) * 100,
+                hpPct: Math.max(0, Math.min(100, (e.hp / Math.max(1, e.maxHp)) * 100)),
+                aggroName: meta?.aggroTargetName ?? null,
+                isBoss: isCap,
               });
             }
           }
+          if (game.zone === 'jundland' && kraytBossState.alive) {
+            const dBoss = Math.hypot(kraytBossState.x - game.px, kraytBossState.z - game.pz);
+            if (dBoss <= 42 && (kraytBossState.hp < kraytBossState.maxHp || Boolean(kraytBossState.aggroTargetId))) {
+              _vProj.set(kraytBossState.x, kraytBossState.y + 4.1, kraytBossState.z).project(camera);
+              if (_vProj.z > -1 && _vProj.z < 1 && Math.abs(_vProj.x) <= 0.96 && Math.abs(_vProj.y) <= 0.96) {
+                enemyLabels.push({
+                  id: kraytBossState.id,
+                  name: kraytBossState.name,
+                  x: (_vProj.x * 0.5 + 0.5) * 100,
+                  y: (-_vProj.y * 0.5 + 0.5) * 100,
+                  hpPct: Math.max(0, Math.min(100, (kraytBossState.hp / Math.max(1, kraytBossState.maxHp)) * 100)),
+                  aggroName: kraytBossState.aggroTargetName,
+                  isBoss: true,
+                });
+              }
+            }
+          }
         }
+
+        const bossArenaDist = Math.hypot(game.px - -0.6, game.pz - -33.8);
+        const bossBarVisible =
+          game.zone === 'jundland' &&
+          (bossArenaDist <= 46 ||
+            !kraytBossState.alive ||
+            kraytBossState.hp < kraytBossState.maxHp ||
+            Boolean(kraytBossState.aggroTargetId));
 
         setHud({
           zone: game.zone,
@@ -7937,6 +9641,22 @@ export default function App() {
           lockReticle,
           speechBubbles,
           enemyLabels,
+          raidBoss: {
+            visible: bossBarVisible,
+            name: kraytBossState.name,
+            alive: kraytBossState.alive,
+            hp: Math.round(kraytBossState.hp),
+            maxHp: kraytBossState.maxHp,
+            phase: kraytBossState.phase,
+            respawnSec: kraytBossState.respawnRemainingSec,
+            aggroName: kraytBossState.aggroTargetName,
+            aggroIsSelf: kraytBossState.aggroTargetId === getSelfCombatId(),
+            telegraphActive: Boolean(kraytBossState.telegraph),
+          },
+          downed: {
+            active: game.downed,
+            secondsLeft: Math.max(0, Math.ceil(game.downedTimer)),
+          },
           podrace: game.zone === 'mos_espa' ? podraceCtrl.getHudSnapshot() : null,
           spectator: {
             seated: Boolean(seatedSeat),
@@ -7985,11 +9705,19 @@ export default function App() {
         broadcastAccumulator = effectiveBroadcastInterval;
       }
 
-      // 1. Center dynamic sky dome on main camera & update shadows on adaptive per-player cadence
+      // 1. Center dynamic sky dome on main camera & only re-rasterize shadows when moved or on slow cadence
       if (isOutdoorZone) {
         dynamicSky.update(dayNight, camera.position, elapsed);
-        if (renderer.shadowMap.enabled && frameCounter % perfCfg.shadowMapInterval === 0) {
-          renderer.shadowMap.needsUpdate = true;
+        if (renderer.shadowMap.enabled) {
+          const sx = Math.round(game.px / texelWorldSize) * texelWorldSize;
+          const sz = Math.round(game.pz / texelWorldSize) * texelWorldSize;
+          const movedDist = Math.hypot(sx - lastShadowSnapX, sz - lastShadowSnapZ);
+          if (movedDist >= 2.5 || elapsed - lastShadowUpdateSec >= 1.2) {
+            renderer.shadowMap.needsUpdate = true;
+            lastShadowSnapX = sx;
+            lastShadowSnapZ = sz;
+            lastShadowUpdateSec = elapsed;
+          }
         }
       }
       if (!contextLost) {
@@ -8036,12 +9764,30 @@ export default function App() {
 
       mpClient.dispose();
       clearRemoteActors();
-      announcer.dispose();
+      kraytBossRig.dispose();
+      bossTelegraphRing.dispose();
+      damageNumberPool.dispose();
+      lootDropVisuals.forEach((entry) => {
+        zoneGroupMap[entry.zone].remove(entry.visual.group);
+        entry.visual.dispose();
+      });
+      lootDropVisuals.clear();
+      aoeShockwaves.forEach((sw) => {
+        scene.remove(sw.mesh);
+        sw.mesh.geometry.dispose();
+        sw.mat.dispose();
+      });
+      boltGeo.dispose();
+      classBoltMats.forEach((m) => m.dispose());
+      if (pendingBetTimeout !== null) {
+        window.clearTimeout(pendingBetTimeout);
+        pendingBetTimeout = null;
+      }
+      localSpeechBubble.dispose();
       audio.dispose();
       podraceCtrl.disposeAudio();
       dynamicSky.dispose();
       broadcastRt.dispose();
-      envRT.dispose();
       disposeCharacterTextureCache();
       Object.values(tex).forEach((t) => t.dispose());
       renderer.dispose();
@@ -8050,7 +9796,6 @@ export default function App() {
 
   const handleStartGame = () => {
     audioRef.current?.init();
-    announcerRef.current?.unlock();
     setStarted(true);
   };
 
@@ -8075,8 +9820,8 @@ export default function App() {
         {/* Three.js Canvas Mount */}
         <div ref={mountRef} className="absolute inset-0 w-full h-full cursor-crosshair touch-none overflow-hidden" />
 
-        {/* Subtle CRT Scanline Sheen */}
-        <div className="crt-scanlines absolute inset-0 z-10 opacity-35" />
+        {/* Optional CRT Scanline Sheen (OFF by default; toggle in Settings) */}
+        {crtEnabled && <div className="crt-scanlines absolute inset-0 z-10 opacity-35" />}
 
         {/* Zone Transition Fade Wipe */}
         <div
@@ -8273,11 +10018,11 @@ export default function App() {
                       <div
                         key={i}
                         className={`absolute -translate-x-1/2 -translate-y-1/2 ${
-                          b.kind === 'quest'
+                          b.kind === 'quest' || b.kind === 'loot'
                             ? 'w-2.5 h-2.5 rotate-45 border border-black'
                             : b.kind === 'droid_vendor'
                             ? 'w-2.5 h-2.5 rotate-45 border border-white shadow-[0_0_6px_#c084fc]'
-                            : b.kind === 'player'
+                            : b.kind === 'player' || b.kind === 'revive'
                             ? 'w-2.5 h-2.5 rounded-full border-2 border-white shadow'
                             : b.kind === 'door'
                             ? 'w-2 h-2 rotate-45'
@@ -8388,6 +10133,22 @@ export default function App() {
                           {hud.podrace.lastSettlement}
                         </div>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTaxiModalOpen(false);
+                          setTicketModalOpen(false);
+                          setBettingModalOpen(true);
+                        }}
+                        className="mt-1.5 w-full py-1 bg-sky-900/85 hover:bg-sky-800 border border-sky-400/75 text-[9px] sm:text-[10px] font-hud-mono font-bold text-sky-100 cursor-pointer"
+                      >
+                        {hud.podrace.activeBet
+                          ? 'View Bet Slip'
+                          : hud.podrace.status === 'OPEN'
+                          ? 'Open Betting Slip'
+                          : 'View Race Odds'}
+                      </button>
                     </div>
                   )}
                 </>
@@ -8409,25 +10170,49 @@ export default function App() {
                 </div>
               ))}
 
-            {/* Enemy Overhead Name-Only Labels (no boxes, no borders, positioned clear above head) */}
+            {/* Enemy Overhead Nameplates with HP & Aggro Target */}
             {!dialogue &&
               !paused &&
               hud.enemyLabels.map((el) => (
                 <div
                   key={el.id}
-                  className="absolute pointer-events-none whitespace-nowrap text-[11px] sm:text-xs font-semibold tracking-wide text-red-100"
+                  className="absolute pointer-events-none flex flex-col items-center whitespace-nowrap"
                   style={{
                     left: `${el.x}%`,
                     top: `${el.y}%`,
                     transform: 'translate(-50%, calc(-100% - 8px))',
-                    textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)',
                   }}
                 >
-                  {el.name}
+                  <div
+                    className={`text-[10px] sm:text-xs font-semibold tracking-wide ${
+                      el.isBoss ? 'text-amber-300' : 'text-red-100'
+                    }`}
+                    style={{
+                      textShadow: '0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)',
+                    }}
+                  >
+                    {el.name}
+                  </div>
+                  <div className="w-20 sm:w-24 h-1 bg-black/85 border border-red-950/80 overflow-hidden mt-0.5">
+                    <div
+                      className={`h-full transition-all duration-100 ${
+                        el.isBoss ? 'bg-amber-500' : 'bg-red-500'
+                      }`}
+                      style={{ width: `${Math.max(0, Math.min(100, el.hpPct))}%` }}
+                    />
+                  </div>
+                  {el.aggroName && (
+                    <div
+                      className="text-[9px] font-hud-mono text-amber-200/90 mt-0.5"
+                      style={{ textShadow: '0 1px 2px rgba(0,0,0,0.95)' }}
+                    >
+                      Aggro: {el.aggroName}
+                    </div>
+                  )}
                 </div>
               ))}
 
-            {/* 3D Projected Interact Reticle (friendly NPCs, doors, terminals, crates only) */}
+            {/* 3D Projected Interact Reticle (friendly NPCs, doors, terminals, crates, loot, downed teammates) */}
             {hud.lockReticle.visible && !dialogue && !paused && (
               <div
                 className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
@@ -8448,6 +10233,7 @@ export default function App() {
             {/* Precision Manual Aim Crosshair (1st-person & 3rd-person combat / drawn blaster) */}
             {!dialogue &&
               !paused &&
+              !hud.downed.active &&
               !hud.spectator.seated &&
               (firstPerson || hud.gunDrawn || hud.zone === 'spaceport' || hud.zone === 'jundland') && (
                 <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
@@ -8461,20 +10247,127 @@ export default function App() {
                 </div>
               )}
 
-            {/* Mos Espa Live Podrace Announcer Callout */}
-            {hud.zone === 'mos_espa' && hud.podrace?.callout && !dialogue && !paused && (
+            {/* Jundland Canyon Apex Krayt Raid Boss Bar */}
+            {hud.raidBoss.visible && !dialogue && !paused && (
               <div
-                className={`absolute left-1/2 -translate-x-1/2 bg-[#1c1008]/95 border border-sky-400/75 px-3 py-1 text-[10px] sm:text-xs font-bold tracking-wide text-sky-200 whitespace-nowrap ${
-                  questOpen ? 'top-[86px] sm:top-[94px]' : 'top-11 sm:top-12'
-                }`}
+                className={`absolute left-1/2 -translate-x-1/2 w-[264px] sm:w-[348px] bg-[#160b07]/95 border px-3 py-1.5 pointer-events-none shadow-xl ${
+                  hud.raidBoss.telegraphActive
+                    ? 'border-orange-400'
+                    : hud.raidBoss.phase === 2
+                    ? 'border-red-500/85'
+                    : 'border-amber-600/80'
+                } ${questOpen ? 'top-[108px] sm:top-[116px]' : 'top-11 sm:top-12'}`}
               >
-                {hud.podrace.callout}
+                <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-hud-mono">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-bold uppercase tracking-wider text-amber-200 truncate">
+                      {hud.raidBoss.name}
+                    </span>
+                    {hud.raidBoss.alive && (
+                      <span
+                        className={`px-1 py-0.5 text-[8px] sm:text-[9px] font-bold uppercase shrink-0 ${
+                          hud.raidBoss.phase === 2
+                            ? 'bg-red-900/90 text-red-200 border border-red-500/70'
+                            : 'bg-amber-950/90 text-amber-300 border border-amber-700/60'
+                        }`}
+                      >
+                        {hud.raidBoss.phase === 2 ? 'Enraged · II' : 'Phase I'}
+                      </span>
+                    )}
+                  </div>
+                  <span className="tabular-nums font-bold text-amber-100 shrink-0">
+                    {hud.raidBoss.alive
+                      ? `${hud.raidBoss.hp}/${hud.raidBoss.maxHp}`
+                      : `Respawn ${hud.raidBoss.respawnSec}s`}
+                  </span>
+                </div>
+
+                <div className="mt-1 h-2 bg-black/80 border border-amber-950/90 overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-150 ${
+                      !hud.raidBoss.alive
+                        ? 'bg-zinc-700'
+                        : hud.raidBoss.phase === 2
+                        ? 'bg-red-500'
+                        : 'bg-amber-500'
+                    }`}
+                    style={{
+                      width: hud.raidBoss.alive
+                        ? `${Math.max(0, Math.min(100, (hud.raidBoss.hp / Math.max(1, hud.raidBoss.maxHp)) * 100))}%`
+                        : '0%',
+                    }}
+                  />
+                </div>
+
+                <div className="mt-1 flex items-center justify-between text-[9px] font-hud-mono">
+                  {hud.raidBoss.alive ? (
+                    <>
+                      <span
+                        className={
+                          hud.raidBoss.aggroIsSelf
+                            ? 'text-red-300 font-bold'
+                            : 'text-amber-200/80'
+                        }
+                      >
+                        Target:{' '}
+                        {hud.raidBoss.aggroName
+                          ? hud.raidBoss.aggroIsSelf
+                            ? `${hud.raidBoss.aggroName} (YOU)`
+                            : hud.raidBoss.aggroName
+                          : 'Unengaged'}
+                      </span>
+                      {hud.raidBoss.telegraphActive ? (
+                        <span className="text-orange-300 font-bold uppercase tracking-wider">
+                          Seismic Slam Incoming
+                        </span>
+                      ) : (
+                        <span className="text-amber-400/75 uppercase">World Raid Boss</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-amber-300/85">
+                      Defeated · Respawning in {hud.raidBoss.respawnSec}s
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Downed Squad Revival & Respawn Overlay */}
+            {hud.downed.active && !paused && !dialogue && (
+              <div
+                className="absolute bottom-14 sm:bottom-20 left-1/2 -translate-x-1/2 z-30 w-[290px] sm:w-[360px] bg-[#180a08]/95 border-2 border-red-500/85 px-4 py-3 text-center shadow-2xl pointer-events-auto"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <div className="text-xs sm:text-sm font-bold uppercase tracking-[0.2em] text-red-300">
+                  Critical — Downed
+                </div>
+                <div className="mt-1 text-[11px] font-hud-mono text-amber-100/90">
+                  Squadmates in this zone can revive you with{' '}
+                  <span className="text-amber-300 font-bold">[SPACE / USE]</span>.
+                </div>
+                <div className="mt-2 flex items-center justify-center gap-3">
+                  <span className="text-lg font-hud-mono font-bold tabular-nums text-red-200">
+                    {hud.downed.secondsLeft}s
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => engineBridgeRef.current.forceCantinaRespawn?.()}
+                    className="px-3 py-1.5 bg-red-800/90 hover:bg-red-700 border border-red-400/75 text-[11px] font-hud-mono font-bold text-white cursor-pointer"
+                  >
+                    [R] Respawn at Cantina
+                  </button>
+                </div>
               </div>
             )}
 
             {/* Toast Notification Banner */}
             {hud.toast && (
-              <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-[#1a110b]/95 border border-amber-500/70 px-4 py-1.5 text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap">
+              <div
+                className={`absolute left-1/2 -translate-x-1/2 bg-[#1a110b]/95 border border-amber-500/70 px-4 py-1.5 text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap ${
+                  hud.raidBoss.visible ? 'top-[146px] sm:top-[164px]' : 'top-20'
+                }`}
+              >
                 {hud.toast}
               </div>
             )}
@@ -8543,7 +10436,7 @@ export default function App() {
             )}
 
             {/* Toggleable Touch Controls Overlay (Analog Stick + Action Pad) */}
-            {touchEnabled && !dialogue && !paused && (
+            {touchEnabled && !dialogue && !paused && !hud.downed.active && (
               <>
                 {/* Left Virtual Analog Stick */}
                 <div
@@ -8555,7 +10448,6 @@ export default function App() {
                   onPointerDown={(e) => {
                     e.stopPropagation();
                     audioRef.current?.init();
-                    announcerRef.current?.unlock();
                     (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
                     stickPointerIdRef.current = e.pointerId;
                     const rect = e.currentTarget.getBoundingClientRect();
@@ -8639,7 +10531,6 @@ export default function App() {
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       audioRef.current?.init();
-                      announcerRef.current?.unlock();
                       setTouchSprint((prev) => {
                         const next = !prev;
                         touchSprintRef.current = next;
@@ -8659,7 +10550,6 @@ export default function App() {
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       audioRef.current?.init();
-                      announcerRef.current?.unlock();
                       engineBridgeRef.current.useBacta?.();
                     }}
                     className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-emerald-950/80 active:bg-emerald-700 border border-emerald-400/60 text-[10px] font-hud-mono font-bold text-emerald-100 flex flex-col items-center justify-center cursor-pointer"
@@ -8671,7 +10561,6 @@ export default function App() {
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       audioRef.current?.init();
-                      announcerRef.current?.unlock();
                       engineBridgeRef.current.interact?.();
                     }}
                     className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 text-[10px] sm:text-[11px] font-bold flex items-center justify-center cursor-pointer ${
@@ -8686,7 +10575,6 @@ export default function App() {
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       audioRef.current?.init();
-                      announcerRef.current?.unlock();
                       engineBridgeRef.current.fire?.();
                     }}
                     className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-cyan-950/85 active:bg-cyan-600 border-2 border-cyan-400/75 text-[11px] sm:text-xs font-bold tracking-wide text-cyan-100 flex items-center justify-center cursor-pointer"
@@ -8767,6 +10655,18 @@ export default function App() {
                 )}
 
                 <div className="flex items-center gap-1.5">
+                  {hud.zone === 'mos_espa' && hud.podrace && (
+                    <button
+                      onClick={() => {
+                        setTaxiModalOpen(false);
+                        setTicketModalOpen(false);
+                        setBettingModalOpen(true);
+                      }}
+                      className="px-2.5 py-1 bg-sky-900/90 hover:bg-sky-700/90 border border-sky-400/80 text-[10px] font-hud-mono font-bold text-sky-100 cursor-pointer shadow-md whitespace-nowrap"
+                    >
+                      {hud.podrace.activeBet ? 'Ticket' : 'Bet Slip'}
+                    </button>
+                  )}
                   <button
                     onClick={() => engineBridgeRef.current.lookAtPodium?.()}
                     className="px-2.5 py-1 bg-sky-950/90 hover:bg-sky-800/90 border border-sky-400/75 text-[10px] font-hud-mono font-bold text-sky-100 cursor-pointer shadow-md whitespace-nowrap"
@@ -8870,6 +10770,21 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {/* Room / Zone / Party Chat & Emote Strip */}
+            {!dialogue && !paused && !taxiModalOpen && !bettingModalOpen && !ticketModalOpen && !sabaccModalOpen && !droidPickerOpen && !tradeSession && (
+              <ChatOverlay
+                connected={mpStatus === 'connected'}
+                hasParty={Boolean(partyId)}
+                messages={chatMessages}
+                chatOpen={chatOpen}
+                onToggleChat={setChatOpen}
+                onSendChat={(channel, text) => engineBridgeRef.current.sendChat?.(channel, text)}
+                onOpenEmoteWheel={() => setEmoteWheelOpen(true)}
+                touchEnabled={touchEnabled}
+                focusTrigger={chatFocusTrigger}
+              />
+            )}
           </div>
         )}
 
@@ -9070,14 +10985,34 @@ export default function App() {
                 )}
 
                 {hud.podrace?.activeBet && (
-                  <div className="mb-2 px-2.5 py-1.5 bg-sky-950/80 border border-sky-400/70 text-[11px] font-hud-mono text-sky-200 flex items-center justify-between">
-                    <span>
-                      Active Ticket: {hud.podrace.activeBet.amount} CR on{' '}
-                      <strong>{hud.podrace.activeBet.racerName}</strong>
-                    </span>
-                    <span>
-                      Est. {Math.round(hud.podrace.activeBet.amount * hud.podrace.activeBet.odds)} CR
-                    </span>
+                  <div className="mb-2 px-2.5 py-1.5 bg-sky-950/80 border border-sky-400/70 text-[11px] font-hud-mono text-sky-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div>
+                        Active Ticket: <strong>{hud.podrace.activeBet.amount} CR</strong> on{' '}
+                        <strong>{hud.podrace.activeBet.racerName}</strong> ({hud.podrace.activeBet.odds.toFixed(1)}x)
+                      </div>
+                      <div className="text-[10px] text-sky-300/90">
+                        Est. Payout: {Math.round(hud.podrace.activeBet.amount * hud.podrace.activeBet.odds)} CR
+                      </div>
+                    </div>
+                    {hud.podrace.status === 'OPEN' && (
+                      <button
+                        type="button"
+                        disabled={betPending}
+                        onClick={() => engineBridgeRef.current.cancelPodBet?.()}
+                        className="px-2.5 py-1 bg-red-950/85 hover:bg-red-800 disabled:opacity-45 border border-red-500/70 text-[10px] font-hud-mono font-bold text-red-100 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                      >
+                        {betPending ? 'Working...' : 'Cancel & Refund'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {hud.podrace && hud.podrace.status !== 'OPEN' && (
+                  <div className="mb-2 px-2.5 py-1 bg-[#1e130c] border border-amber-700/60 text-[10px] font-hud-mono text-amber-200/90">
+                    {hud.podrace.status === 'LIVE'
+                      ? 'Betting window closed — race is underway. New wagers open after this heat finishes.'
+                      : `Heat finished — next betting window opens in ${Math.max(0, Math.ceil(hud.podrace.countdown))}s.`}
                   </div>
                 )}
 
@@ -9085,32 +11020,60 @@ export default function App() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mb-2.5">
                   {(hud.podrace?.standings ?? []).map((r) => {
                     const selected = selectedRacerId === r.id;
+                    const backed = hud.podrace?.activeBet?.racerId === r.id;
                     return (
                       <button
                         key={r.id}
+                        type="button"
                         onClick={() => setSelectedRacerId(r.id)}
                         className={`text-left px-2.5 py-1.5 border transition-colors cursor-pointer ${
-                          selected
+                          backed
+                            ? 'bg-emerald-950/70 border-emerald-400 text-amber-50'
+                            : selected
                             ? 'bg-sky-950/75 border-sky-400 text-amber-50'
                             : 'bg-[#1d130d] hover:bg-[#281a12] border-amber-800/60 text-amber-100'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <div className="flex items-center gap-1.5 min-w-0">
+                            {hud.podrace?.status !== 'OPEN' && (
+                              <span
+                                className={`text-[9px] font-hud-mono font-bold px-1 py-0.5 shrink-0 ${
+                                  r.dnf
+                                    ? 'bg-red-900/80 text-red-200'
+                                    : r.rank === 1
+                                    ? 'bg-amber-600/85 text-white'
+                                    : 'bg-amber-950/80 text-amber-300'
+                                }`}
+                              >
+                                {r.dnf ? 'DNF' : `P${r.rank}`}
+                              </span>
+                            )}
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: r.accentColor }}
                             />
-                            <span className="text-[11px] font-bold truncate">{r.name}</span>
+                            <span className={`text-[11px] font-bold truncate ${r.dnf ? 'line-through opacity-70' : ''}`}>
+                              {r.name}
+                            </span>
                           </div>
                           <span className="text-[11px] font-hud-mono font-bold text-amber-300 shrink-0">
                             {r.odds.toFixed(1)}x
                           </span>
                         </div>
                         <div className="flex items-center justify-between text-[9px] font-hud-mono text-amber-200/75 mt-0.5">
-                          <span className="truncate">{r.craftType}</span>
+                          <span className="truncate">
+                            {backed ? 'YOUR PICK · ' : ''}
+                            {r.craftType}
+                          </span>
                           <span className="shrink-0 ml-1">
-                            {r.condition} · {'★'.repeat(r.formScore)}
+                            {hud.podrace?.status === 'OPEN'
+                              ? `${r.condition} · ${'★'.repeat(r.formScore)}`
+                              : r.dnf
+                              ? 'OUT'
+                              : r.finished
+                              ? r.gapText
+                              : `L${r.lap}/${hud.podrace?.totalLaps ?? 3} · ${r.gapText}`}
                           </span>
                         </div>
                       </button>
@@ -9123,59 +11086,90 @@ export default function App() {
                   const standingsList = hud.podrace?.standings ?? [];
                   const chosen =
                     standingsList.find((r) => r.id === selectedRacerId) ?? standingsList[0];
-                  const effectiveWager = Math.min(hud.credits, Math.max(1, wagerAmount));
+                  const maxStake = Math.min(50000, Math.max(0, hud.credits));
+                  const effectiveWager =
+                    maxStake > 0 ? Math.min(maxStake, Math.max(1, Math.floor(wagerAmount || 1))) : 0;
                   const canBet =
                     hud.podrace?.status === 'OPEN' &&
                     !hud.podrace?.activeBet &&
-                    hud.credits > 0 &&
+                    !betPending &&
+                    effectiveWager > 0 &&
                     Boolean(chosen);
-                  const estPayout = chosen ? Math.round(effectiveWager * chosen.odds) : 0;
+                  const estPayout = chosen && effectiveWager > 0 ? Math.round(effectiveWager * chosen.odds) : 0;
 
                   return (
                     <div className="border-t border-amber-800/60 pt-2 space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <div className="flex flex-wrap items-center gap-1">
-                          {[10, 25, 50].map((amt) => (
+                          {[10, 25, 50, 100].map((amt) => (
                             <button
                               key={amt}
+                              type="button"
+                              disabled={betPending || maxStake < amt}
                               onClick={() => setWagerAmount(amt)}
-                              className={`px-2 py-1 border text-[10px] font-hud-mono cursor-pointer ${
-                                wagerAmount === amt
+                              className={`px-2 py-1 border text-[10px] font-hud-mono cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                                effectiveWager === amt
                                   ? 'bg-amber-600 border-amber-200 text-white font-bold'
                                   : 'bg-[#1f140d] border-amber-700/60 text-amber-200 hover:bg-amber-900/50'
                               }`}
                             >
-                              {amt} CR
+                              {amt}
                             </button>
                           ))}
                           <button
-                            onClick={() => setWagerAmount(Math.max(1, hud.credits))}
-                            className="px-2 py-1 bg-amber-900/70 hover:bg-amber-800 border border-amber-500/70 text-[10px] font-hud-mono font-bold text-amber-100 cursor-pointer"
+                            type="button"
+                            disabled={betPending || maxStake <= 0}
+                            onClick={() => setWagerAmount(Math.max(1, maxStake))}
+                            className="px-2 py-1 bg-amber-900/70 hover:bg-amber-800 disabled:opacity-35 border border-amber-500/70 text-[10px] font-hud-mono font-bold text-amber-100 cursor-pointer disabled:cursor-not-allowed"
                           >
-                            ALL-IN
+                            MAX
                           </button>
                           <button
-                            onClick={() => setWagerAmount((w) => Math.max(5, w - 10))}
-                            className="px-2 py-1 bg-[#1f140d] border border-amber-700/60 text-[10px] font-hud-mono text-amber-200 cursor-pointer"
+                            type="button"
+                            disabled={betPending || maxStake <= 0}
+                            onClick={() => setWagerAmount((w) => Math.max(1, Math.floor(w) - 10))}
+                            className="px-2 py-1 bg-[#1f140d] hover:bg-amber-900/50 disabled:opacity-35 border border-amber-700/60 text-[10px] font-hud-mono text-amber-200 cursor-pointer disabled:cursor-not-allowed"
                           >
                             -10
                           </button>
+                          <input
+                            type="number"
+                            min={1}
+                            max={Math.max(1, maxStake)}
+                            disabled={betPending || maxStake <= 0}
+                            aria-label="Wager amount in credits"
+                            value={maxStake > 0 ? effectiveWager : 0}
+                            onChange={(e) => {
+                              const parsed = parseInt(e.target.value, 10);
+                              if (!Number.isFinite(parsed)) {
+                                setWagerAmount(1);
+                              } else {
+                                setWagerAmount(Math.min(Math.max(1, maxStake), Math.max(1, parsed)));
+                              }
+                            }}
+                            className="w-16 px-1.5 py-1 bg-[#0f0906] border border-amber-700/75 text-[10px] font-hud-mono text-amber-100 text-center disabled:opacity-40"
+                          />
                           <button
+                            type="button"
+                            disabled={betPending || maxStake <= 0}
                             onClick={() =>
-                              setWagerAmount((w) => Math.min(Math.max(10, hud.credits), w + 10))
+                              setWagerAmount((w) => Math.min(Math.max(1, maxStake), Math.floor(w) + 10))
                             }
-                            className="px-2 py-1 bg-[#1f140d] border border-amber-700/60 text-[10px] font-hud-mono text-amber-200 cursor-pointer"
+                            className="px-2 py-1 bg-[#1f140d] hover:bg-amber-900/50 disabled:opacity-35 border border-amber-700/60 text-[10px] font-hud-mono text-amber-200 cursor-pointer disabled:cursor-not-allowed"
                           >
                             +10
                           </button>
                         </div>
                         <div className="text-[10px] font-hud-mono text-sky-300">
-                          Stake {effectiveWager} CR → Win {estPayout} CR
+                          {maxStake > 0
+                            ? `Stake ${effectiveWager} CR → Win ${estPayout} CR`
+                            : 'No Credits Available'}
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
+                          type="button"
                           disabled={!canBet}
                           onClick={() => {
                             if (chosen) {
@@ -9184,13 +11178,23 @@ export default function App() {
                           }}
                           className="min-h-[36px] px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-xs font-bold text-white cursor-pointer disabled:cursor-not-allowed"
                         >
-                          {hud.podrace?.activeBet ? 'Ticket Placed' : `Place ${effectiveWager} CR Bet`}
+                          {betPending
+                            ? 'Confirming...'
+                            : hud.podrace?.activeBet
+                            ? 'Ticket Placed'
+                            : hud.podrace?.status !== 'OPEN'
+                            ? 'Betting Closed'
+                            : maxStake <= 0
+                            ? 'Insufficient Credits'
+                            : `Place ${effectiveWager} CR Bet`}
                         </button>
 
                         {hud.podrace?.status === 'OPEN' && (
                           <button
+                            type="button"
+                            disabled={betPending}
                             onClick={() => engineBridgeRef.current.startPodraceNow?.()}
-                            className="min-h-[36px] px-3 py-1.5 bg-amber-700 hover:bg-amber-600 border border-amber-400/70 text-xs font-bold text-amber-50 cursor-pointer"
+                            className="min-h-[36px] px-3 py-1.5 bg-amber-700 hover:bg-amber-600 disabled:opacity-40 border border-amber-400/70 text-xs font-bold text-amber-50 cursor-pointer disabled:cursor-not-allowed"
                           >
                             Start Heat Now
                           </button>
@@ -9428,7 +11432,17 @@ export default function App() {
             onInviteToParty={(targetId) => engineBridgeRef.current.inviteToParty?.(targetId)}
             onRespondPartyInvite={(fromId, accept) => engineBridgeRef.current.respondPartyInvite?.(fromId, accept)}
             onLeaveParty={() => engineBridgeRef.current.leaveParty?.()}
+            onInspectPlayer={(targetId) => setInspectedPlayerId(targetId)}
+            onTradePlayer={(targetId) => engineBridgeRef.current.requestTrade?.(targetId)}
+            crtEnabled={crtEnabled}
+            onToggleCrt={toggleCrtFilter}
             apkMeta={apkMeta}
+            cloudUser={cloudUser}
+            cloudSyncStatus={cloudSyncStatus}
+            cloudLastSavedAt={cloudLastSavedAt}
+            cloudAuthBusy={cloudAuthBusy}
+            onSignInCloud={() => void handleCloudSignIn()}
+            onSignOutCloud={() => void handleCloudSignOut()}
           />
         )}
 
@@ -9441,7 +11455,63 @@ export default function App() {
           onClose={() => setDroidPickerOpen(false)}
         />
 
-        {/* Incoming Party Invite Toast (visible even when menu is closed) */}
+        {/* Character Emote Wheel Modal ([B]) */}
+        {started && emoteWheelOpen && !dialogue && !paused && (
+          <EmoteWheelModal
+            onSelectEmote={(emoteId) => engineBridgeRef.current.triggerEmote?.(emoteId)}
+            onClose={() => setEmoteWheelOpen(false)}
+          />
+        )}
+
+        {/* Nearby / Squad Player Inspection Modal */}
+        {started &&
+          inspectedPlayerId &&
+          !dialogue &&
+          !paused &&
+          (() => {
+            const target = mpPlayers.find((p) => p.id === inspectedPlayerId);
+            if (!target) return null;
+            return (
+              <PlayerInspectModal
+                target={target}
+                zoneName={ZONES[target.zone as ZoneId]?.name ?? target.zone}
+                myPartyId={partyId}
+                onOfferTrade={(targetId) => {
+                  setInspectedPlayerId(null);
+                  engineBridgeRef.current.requestTrade?.(targetId);
+                }}
+                onInviteParty={(targetId) => {
+                  engineBridgeRef.current.inviteToParty?.(targetId);
+                  setInspectedPlayerId(null);
+                }}
+                onWaveAtPlayer={() => {
+                  engineBridgeRef.current.triggerEmote?.('wave');
+                  setInspectedPlayerId(null);
+                }}
+                onClose={() => setInspectedPlayerId(null)}
+              />
+            );
+          })()}
+
+        {/* Two-Sided Locked Trade Escrow Modal */}
+        {started && tradeSession && !dialogue && !paused && (
+          <TradeModal
+            session={tradeSession}
+            selfId={mpSelfId}
+            myCredits={hud.credits}
+            myInventory={hud.inventory}
+            onUpdateOffer={(tradeId, credits, items) =>
+              engineBridgeRef.current.updateTradeOffer?.(tradeId, credits, items)
+            }
+            onSetLocked={(tradeId, locked) =>
+              engineBridgeRef.current.setTradeLocked?.(tradeId, locked)
+            }
+            onConfirm={(tradeId) => engineBridgeRef.current.confirmTrade?.(tradeId)}
+            onCancel={(tradeId) => engineBridgeRef.current.cancelTrade?.(tradeId)}
+          />
+        )}
+
+        {/* Incoming Party / Trade Invite Toast (visible even when menu is closed) */}
         {started && !paused && pendingPartyInvite && (
           <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 bg-[#251532]/95 border-2 border-purple-400 px-3 py-2 flex items-center gap-2.5 text-xs text-purple-100 shadow-2xl">
             <span>
@@ -9464,6 +11534,36 @@ export default function App() {
           </div>
         )}
 
+        {started && !paused && pendingTradeInvite && !tradeSession && (
+          <div
+            className={`absolute left-1/2 -translate-x-1/2 z-40 bg-[#1a1109]/96 border border-amber-500 px-3 py-2 flex items-center gap-2.5 text-xs text-amber-100 shadow-2xl ${
+              pendingPartyInvite ? 'top-24' : 'top-14'
+            }`}
+          >
+            <span>
+              Trade offer from <strong className="text-white">{pendingTradeInvite.fromName}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                engineBridgeRef.current.respondTrade?.(pendingTradeInvite.tradeId, true)
+              }
+              className="px-2.5 py-0.5 bg-amber-600 hover:bg-amber-500 text-[#140d07] font-bold cursor-pointer"
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                engineBridgeRef.current.respondTrade?.(pendingTradeInvite.tradeId, false)
+              }
+              className="px-2 py-0.5 bg-[#241710] hover:bg-red-950/70 border border-amber-700/60 text-amber-100 cursor-pointer"
+            >
+              Decline
+            </button>
+          </div>
+        )}
+
         {/* ================================================================ */}
         {/* TITLE / PRESS START OVERLAY                                      */}
         {/* ================================================================ */}
@@ -9478,9 +11578,76 @@ export default function App() {
               <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-amber-100 mb-1">
                 Outer Rim: Awakening
               </h1>
-              <p className="text-xs sm:text-sm text-amber-200/80 max-w-md mb-3 sm:mb-4 leading-relaxed">
-                Choose your Outer Rim class, explore Mos Eisley solo or with friends by room code, and hunt Captain Skar.
+              <p className="text-xs sm:text-sm text-amber-200/80 max-w-md mb-3 leading-relaxed">
+                Sign in to save your spacer across the galaxy, join friends by room code, and explore Mos Eisley.
               </p>
+
+              {/* Cloud Account & Character Locker Strip */}
+              <div className="w-full max-w-[620px] bg-[#160f0a]/92 border border-amber-700/65 p-2.5 sm:p-3 mb-3 text-left flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {cloudUser?.photoURL ? (
+                    <img
+                      src={cloudUser.photoURL}
+                      alt={cloudUser.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 object-cover border border-amber-500/70 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 flex items-center justify-center bg-[#241710] border border-amber-600/55 text-xs font-bold text-amber-200 shrink-0">
+                      {cloudUser ? cloudUser.displayName.slice(0, 2).toUpperCase() : 'ID'}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-amber-100 truncate">
+                      {cloudUser ? cloudUser.displayName : 'Guest Spacer Profile'}
+                    </div>
+                    <div className="text-[11px] font-hud-mono text-amber-200/75 truncate">
+                      {cloudUser
+                        ? cloudProfile
+                          ? `${ZONES[cloudProfile.zone]?.name ?? 'Mos Eisley'} · ${cloudProfile.credits} CR · Saved ${cloudProfile.savedAt}`
+                          : cloudSyncStatus === 'loading'
+                          ? 'Loading cloud character...'
+                          : `${cloudUser.email} · Ready for New Character`
+                        : 'Sign in with Google to carry credits, gear, and quests across devices.'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                  <input
+                    type="text"
+                    value={titleNameDraft}
+                    onChange={(e) => {
+                      const next = e.target.value.slice(0, 16);
+                      setTitleNameDraft(next);
+                      engineBridgeRef.current.setPlayerDisplayName?.(next);
+                    }}
+                    placeholder="Callsign"
+                    maxLength={16}
+                    aria-label="Character callsign"
+                    className="w-28 sm:w-32 min-h-[36px] bg-[#0f0906] border border-amber-700/70 px-2.5 text-xs text-amber-100 placeholder:text-amber-500/50 focus:outline-none focus:border-amber-400"
+                  />
+                  {cloudUser ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleCloudSignOut()}
+                      disabled={cloudAuthBusy}
+                      className="min-h-[36px] px-3 bg-[#241710] hover:bg-red-950/70 border border-amber-700/60 text-xs text-amber-200 cursor-pointer disabled:opacity-50"
+                    >
+                      Sign Out
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleCloudSignIn()}
+                      disabled={cloudAuthBusy}
+                      className="min-h-[36px] px-3.5 bg-amber-600 hover:bg-amber-500 border border-amber-300/70 text-xs font-bold text-[#140d07] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {cloudAuthBusy ? 'Signing In...' : 'Sign in with Google'}
+                    </button>
+                  )}
+                </div>
+              </div>
 
               {/* Compact Class Picker */}
               <div className="w-full max-w-[620px] grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3.5 sm:mb-4">
@@ -9520,15 +11687,30 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
-                <button
-                  type="button"
-                  data-start="true"
-                  data-gp-autofocus="true"
-                  onClick={handleStartGame}
-                  className="min-h-[40px] px-5 sm:px-6 py-2 sm:py-2.5 bg-amber-600 hover:bg-amber-500 text-xs sm:text-sm font-bold text-white tracking-wide cursor-pointer transition-colors"
-                >
-                  Enter Cantina
-                </button>
+                {cloudUser && cloudProfile ? (
+                  <button
+                    type="button"
+                    data-start="true"
+                    data-gp-autofocus="true"
+                    onClick={() => {
+                      engineBridgeRef.current.applyExternalSave?.(cloudProfile);
+                      handleStartGame();
+                    }}
+                    className="min-h-[40px] px-5 sm:px-6 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-500 border border-emerald-300/70 text-xs sm:text-sm font-bold text-white tracking-wide cursor-pointer transition-colors"
+                  >
+                    Continue Cloud Character
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-start="true"
+                    data-gp-autofocus="true"
+                    onClick={handleStartGame}
+                    className="min-h-[40px] px-5 sm:px-6 py-2 sm:py-2.5 bg-amber-600 hover:bg-amber-500 text-xs sm:text-sm font-bold text-white tracking-wide cursor-pointer transition-colors"
+                  >
+                    {cloudUser ? 'Start Cloud Character' : 'Enter Cantina'}
+                  </button>
+                )}
                 {!isFullViewport && (
                   <button
                     type="button"
@@ -9541,7 +11723,7 @@ export default function App() {
                     Full-Screen Horizontal
                   </button>
                 )}
-                {hasSaveFile && (
+                {hasSaveFile && !(cloudUser && cloudProfile) && (
                   <button
                     type="button"
                     onClick={() => {

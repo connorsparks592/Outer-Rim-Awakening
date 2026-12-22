@@ -5,6 +5,7 @@ import {
   type RemotePlayerState,
 } from '../game/multiplayerProtocol';
 import type { ConnectionStatus, MpHostMode } from '../game/multiplayerClient';
+import type { CloudAccountSummary } from '../game/firebaseClient';
 import { useModalTouchScroll } from './modalTouchScroll';
 
 interface InventoryEntry {
@@ -58,7 +59,17 @@ export interface MenuModalProps {
   onInviteToParty?: (targetId: string) => void;
   onRespondPartyInvite?: (fromId: string, accept: boolean) => void;
   onLeaveParty?: () => void;
+  onInspectPlayer?: (targetId: string) => void;
+  onTradePlayer?: (targetId: string) => void;
+  crtEnabled?: boolean;
+  onToggleCrt?: () => void;
   apkMeta?: { available: boolean; filename: string; sizeBytes?: number } | null;
+  cloudUser?: CloudAccountSummary | null;
+  cloudSyncStatus?: 'idle' | 'loading' | 'saving' | 'synced' | 'offline' | 'error';
+  cloudLastSavedAt?: string | null;
+  cloudAuthBusy?: boolean;
+  onSignInCloud?: () => void;
+  onSignOutCloud?: () => void;
 }
 
 export function MenuModal({
@@ -99,7 +110,17 @@ export function MenuModal({
   onInviteToParty,
   onRespondPartyInvite,
   onLeaveParty,
+  onInspectPlayer,
+  onTradePlayer,
+  crtEnabled = false,
+  onToggleCrt,
   apkMeta = null,
+  cloudUser = null,
+  cloudSyncStatus = 'offline',
+  cloudLastSavedAt = null,
+  cloudAuthBusy = false,
+  onSignInCloud,
+  onSignOutCloud,
 }: MenuModalProps) {
   const [joinInput, setJoinInput] = useState('');
   const [nameInput, setNameInput] = useState(playerName);
@@ -314,6 +335,65 @@ export function MenuModal({
               </div>
             </div>
 
+            {/* Cloud Account & Sync Card */}
+            <div className="mb-4 bg-[#1d130d] border border-amber-700/60 p-3 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {cloudUser?.photoURL ? (
+                  <img
+                    src={cloudUser.photoURL}
+                    alt={cloudUser.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 object-cover border border-amber-500/60 shrink-0"
+                  />
+                ) : (
+                  <div className="w-9 h-9 flex items-center justify-center bg-[#281b12] border border-amber-600/50 text-xs font-bold text-amber-200 shrink-0">
+                    {cloudUser ? cloudUser.displayName.slice(0, 2).toUpperCase() : 'ID'}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-amber-100 truncate">
+                    {cloudUser ? cloudUser.displayName : 'Local Guest Datapad'}
+                  </div>
+                  <div className="text-[11px] font-hud-mono text-amber-200/75 truncate">
+                    {cloudUser
+                      ? `${cloudUser.email} · ${
+                          cloudSyncStatus === 'saving'
+                            ? 'Saving to Cloud...'
+                            : cloudSyncStatus === 'loading'
+                            ? 'Syncing...'
+                            : cloudSyncStatus === 'error'
+                            ? 'Sync Attention Needed'
+                            : cloudLastSavedAt
+                            ? `Cloud Synced (${cloudLastSavedAt})`
+                            : 'Cloud Connected'
+                        }`
+                      : 'Sign in with Google to persist credits, gear, and quests across devices.'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {cloudUser ? (
+                  <button
+                    type="button"
+                    onClick={onSignOutCloud}
+                    disabled={cloudAuthBusy}
+                    className="min-h-[36px] px-3 bg-[#2a1c13] hover:bg-red-950/70 border border-amber-700/60 text-xs font-semibold text-amber-100 cursor-pointer disabled:opacity-50"
+                  >
+                    Sign Out
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onSignInCloud}
+                    disabled={cloudAuthBusy}
+                    className="min-h-[36px] px-3.5 bg-amber-600 hover:bg-amber-500 border border-amber-300/70 text-xs font-bold text-[#150f08] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {cloudAuthBusy ? 'Signing In...' : 'Sign in with Google'}
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-2">
                 <button
@@ -321,7 +401,7 @@ export function MenuModal({
                   onClick={onSaveGame}
                   className="px-3 py-1.5 bg-amber-700 hover:bg-amber-600 text-xs font-bold text-white cursor-pointer"
                 >
-                  Save Progress
+                  {cloudUser ? 'Save to Cloud' : 'Save Progress'}
                 </button>
                 <button
                   type="button"
@@ -329,7 +409,7 @@ export function MenuModal({
                   disabled={!hasSaveFile}
                   className="px-3 py-1.5 bg-[#2a1c13] hover:bg-amber-900/60 disabled:opacity-40 border border-amber-700/60 text-xs text-amber-100 cursor-pointer"
                 >
-                  Load Save
+                  {cloudUser ? 'Load Cloud Save' : 'Load Save'}
                 </button>
                 <button
                   type="button"
@@ -343,6 +423,31 @@ export function MenuModal({
                 <span className="text-[11px] font-hud-mono text-amber-300">{saveFeedback}</span>
               )}
             </div>
+
+            {onToggleCrt && (
+              <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider text-amber-400 font-bold">
+                    Display Settings
+                  </div>
+                  <p className="text-[11px] text-amber-100/70">
+                    Off by default for crisp native 4K output with sand haze.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleCrt}
+                  aria-pressed={crtEnabled}
+                  className={`px-3 py-1.5 text-xs font-bold border cursor-pointer transition-colors ${
+                    crtEnabled
+                      ? 'bg-amber-700 border-amber-400 text-white'
+                      : 'bg-[#2a1c13] hover:bg-amber-900/60 border-amber-700/60 text-amber-100'
+                  }`}
+                >
+                  CRT Filter: {crtEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            )}
 
             {apkMeta?.available && (
               <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">
@@ -636,6 +741,30 @@ export function MenuModal({
                           <span className="text-emerald-300">
                             {p.hp}/{p.maxHp}
                           </span>
+                          {!isMe && onInspectPlayer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onInspectPlayer(p.id);
+                              }}
+                              className="px-2 py-1 bg-[#241710] hover:bg-amber-900/60 border border-amber-600/70 text-[10px] text-amber-100 font-bold cursor-pointer"
+                            >
+                              Inspect
+                            </button>
+                          )}
+                          {!isMe && onTradePlayer && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onTradePlayer(p.id);
+                              }}
+                              className="px-2 py-1 bg-amber-600 hover:bg-amber-500 border border-amber-300/70 text-[10px] text-[#140d07] font-bold cursor-pointer"
+                            >
+                              Trade
+                            </button>
+                          )}
                           {!isMe && !inMyParty && onInviteToParty && (
                             <button
                               type="button"

@@ -8,6 +8,8 @@ import { WebSocketServer, WebSocket } from 'ws';
 import {
   RoomRegistry,
   SERVER_HOST_ID,
+  dispatchSabaccBundle,
+  routeHostClientMessage,
   type ClientMessage,
   type ServerMessage,
 } from './src/game/multiplayerProtocol.ts';
@@ -71,6 +73,20 @@ async function startServer() {
     httpClients.delete(playerId);
     const left = registry.leaveRoom(playerId);
     if (left) {
+      if (left.sabaccUpdate) {
+        dispatchSabaccBundle(left.sabaccUpdate, deliverToPlayer, broadcastToRoom);
+      }
+      if (left.tradeClosed) {
+        for (const nid of left.tradeClosed.notifyIds) {
+          if (nid !== playerId) {
+            deliverToPlayer(nid, {
+              type: 'trade:closed',
+              tradeId: left.tradeClosed.tradeId,
+              reason: left.tradeClosed.reason,
+            });
+          }
+        }
+      }
       left.partyUpdates?.updatedPlayers.forEach((p) => {
         broadcastToRoom(left.roomCode, { type: 'player:updated', roomCode: left.roomCode, player: p });
       });
@@ -85,228 +101,16 @@ async function startServer() {
 
   const handleClientMessage = (playerId: string, msg: ClientMessage) => {
     if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
-
-    if (msg.type === 'ping') {
-      deliverToPlayer(playerId, {
-        type: 'pong',
-        ts: typeof msg.ts === 'number' ? msg.ts : Date.now(),
-      });
-      return;
-    }
-
-    if (msg.type === 'room:join') {
-      const result = registry.joinRoom(playerId, msg.roomCode, {
-        name: msg.player?.name,
-        classId: msg.player?.classId,
-        zone: msg.player?.zone,
-        x: msg.player?.x,
-        y: msg.player?.y,
-        z: msg.player?.z,
-        yaw: msg.player?.yaw,
-        hp: msg.player?.hp,
-        maxHp: msg.player?.maxHp,
-      });
-      if (!result.ok) {
-        deliverToPlayer(playerId, { type: 'room:error', message: result.message });
-        return;
-      }
-      if (result.leftRoom) {
-        broadcastToRoom(result.leftRoom.roomCode, {
-          type: 'player:left',
-          roomCode: result.leftRoom.roomCode,
-          playerId,
-          hostId: result.leftRoom.hostId,
-        });
-      }
-      deliverToPlayer(playerId, {
-        type: 'room:init',
-        roomCode: result.roomCode,
-        selfId: playerId,
-        players: result.snapshot,
-        hostId: result.hostId,
-        dayTime: result.dayTime,
-        raceSnapshot: result.raceSnapshot,
-      });
-      broadcastToRoom(
-        result.roomCode,
-        {
-          type: 'player:joined',
-          roomCode: result.roomCode,
-          player: result.player,
-        },
-        playerId
-      );
-      return;
-    }
-
-    if (msg.type === 'player:update') {
-      const updated = registry.updatePlayer(playerId, msg.state ?? {});
-      if (!updated) return;
-      broadcastToRoom(
-        updated.roomCode,
-        {
-          type: 'player:updated',
-          roomCode: updated.roomCode,
-          player: updated.player,
-        },
-        playerId
-      );
-      return;
-    }
-
-    if (msg.type === 'seat:claim') {
-      const res = registry.claimSeat(playerId, msg.seatId);
-      if (!res.ok) {
-        deliverToPlayer(playerId, { type: 'seat:result', ok: false, seatId: res.seatId, message: res.message });
-        return;
-      }
-      deliverToPlayer(playerId, { type: 'seat:result', ok: true, seatId: res.seatId, seatSlot: res.seatSlot });
-      broadcastToRoom(res.roomCode, {
-        type: 'player:updated',
-        roomCode: res.roomCode,
-        player: res.player,
-      });
-      return;
-    }
-
-    if (msg.type === 'seat:release') {
-      const rel = registry.releaseSeat(playerId);
-      if (rel) {
-        broadcastToRoom(rel.roomCode, {
-          type: 'player:updated',
-          roomCode: rel.roomCode,
-          player: rel.player,
-        });
-      }
-      return;
-    }
-
-    if (msg.type === 'party:invite') {
-      const inv = registry.inviteToParty(playerId, msg.targetId);
-      if (!inv.ok) {
-        deliverToPlayer(playerId, { type: 'party:error', message: inv.message });
-        return;
-      }
-      deliverToPlayer(inv.targetId, {
-        type: 'party:invited',
-        fromId: inv.fromId,
-        fromName: inv.fromName,
-      });
-      return;
-    }
-
-    if (msg.type === 'party:respond') {
-      const res = registry.respondPartyInvite(playerId, msg.fromId, Boolean(msg.accept));
-      if (!res.ok) {
-        deliverToPlayer(playerId, { type: 'party:error', message: res.message });
-        return;
-      }
-      if (!res.accepted) {
-        deliverToPlayer(msg.fromId, { type: 'party:error', message: 'Party invite declined.' });
-        return;
-      }
-      res.updatedPlayers.forEach((p) => {
-        broadcastToRoom(res.roomCode, { type: 'player:updated', roomCode: res.roomCode, player: p });
-      });
-      res.memberIds.forEach((mid) => {
-        deliverToPlayer(mid, { type: 'party:updated', partyId: res.partyId, memberIds: res.memberIds });
-      });
-      return;
-    }
-
-    if (msg.type === 'party:leave') {
-      const left = registry.leaveParty(playerId);
-      if (!left) return;
-      left.updatedPlayers.forEach((p) => {
-        broadcastToRoom(left.roomCode, { type: 'player:updated', roomCode: left.roomCode, player: p });
-      });
-      deliverToPlayer(playerId, { type: 'party:updated', partyId: null, memberIds: [] });
-      left.remainingMemberIds.forEach((mid) => {
-        deliverToPlayer(mid, {
-          type: 'party:updated',
-          partyId: left.oldPartyId,
-          memberIds: left.remainingMemberIds,
-        });
-      });
-      return;
-    }
-
-    if (msg.type === 'party:missionProgress') {
-      const credit = registry.getPartyCreditTargets(
-        playerId,
-        msg.questKey,
-        msg.stage,
-        msg.rewardCredits
-      );
-      if (!credit) return;
-      credit.targetIds.forEach((tid) => {
-        deliverToPlayer(tid, {
-          type: 'party:missionCredit',
-          questKey: credit.questKey,
-          stage: credit.stage,
-          byName: credit.byName,
-          rewardCredits: credit.rewardCredits,
-        });
-      });
-      return;
-    }
-
-    if (msg.type === 'player:shot') {
-      const shot = registry.recordShot(playerId, msg.zone, msg.origin, msg.dir, msg.colorHex);
-      if (!shot) return;
-      broadcastToRoom(
-        shot.roomCode,
-        {
-          type: 'player:shot',
-          roomCode: shot.roomCode,
-          shot: shot.shot,
-        },
-        playerId
-      );
-      return;
-    }
-
-    if (msg.type === 'race:bet') {
-      const res = registry.placeRaceBet(playerId, msg.racerId, msg.amount);
-      if (!res.ok) {
-        deliverToPlayer(playerId, { type: 'race:betResult', ok: false, message: res.message });
-        return;
-      }
-      deliverToPlayer(playerId, { type: 'race:betResult', ok: true, bet: res.bet });
-      return;
-    }
-
-    if (msg.type === 'race:start') {
-      const started = registry.startRace(playerId);
-      if (started && started.ok) {
-        broadcastToRoom(started.roomCode, {
-          type: 'race:sync',
-          roomCode: started.roomCode,
-          snapshot: started.snapshot,
-        });
-      }
-      return;
-    }
-
-    if (msg.type === 'room:leave') {
-      const left = registry.leaveRoom(playerId);
-      if (left) {
-        left.partyUpdates?.updatedPlayers.forEach((p) => {
-          broadcastToRoom(left.roomCode, { type: 'player:updated', roomCode: left.roomCode, player: p });
-        });
-        broadcastToRoom(left.roomCode, {
-          type: 'player:left',
-          roomCode: left.roomCode,
-          playerId,
-          hostId: left.hostId,
-        });
-      }
-    }
+    routeHostClientMessage(registry, playerId, msg, deliverToPlayer, broadcastToRoom);
   };
 
   // Authoritative Server Host loop: drives Tatooine clock, Mos Espa podraces & bet settlements independently of any browser
+  let lastRaceTickAt = Date.now();
   const raceTickTimer = setInterval(() => {
-    const roomUpdates = registry.stepRooms(0.1);
+    const nowTick = Date.now();
+    const dtSec = Math.max(0.01, Math.min(0.25, (nowTick - lastRaceTickAt) / 1000));
+    lastRaceTickAt = nowTick;
+    const roomUpdates = registry.stepRooms(dtSec);
     for (const upd of roomUpdates) {
       broadcastToRoom(upd.roomCode, {
         type: 'race:sync',
@@ -318,6 +122,36 @@ async function startServer() {
           type: 'race:betSettled',
           settlement,
         });
+      }
+      for (const bundle of upd.sabaccUpdates) {
+        dispatchSabaccBundle(bundle, deliverToPlayer, broadcastToRoom);
+      }
+      if (upd.combatUpdate) {
+        broadcastToRoom(upd.roomCode, {
+          type: 'combat:sync',
+          roomCode: upd.roomCode,
+          snapshot: upd.combatUpdate.snapshot,
+        });
+        for (const shot of upd.combatUpdate.shots) {
+          broadcastToRoom(upd.roomCode, {
+            type: 'combat:enemyShot',
+            roomCode: upd.roomCode,
+            shot,
+          });
+        }
+        for (const burst of upd.combatUpdate.aoeBursts) {
+          broadcastToRoom(upd.roomCode, {
+            type: 'combat:aoeBurst',
+            roomCode: upd.roomCode,
+            burst,
+          });
+        }
+        if (upd.combatUpdate.respawnedBoss) {
+          broadcastToRoom(upd.roomCode, {
+            type: 'combat:bossRespawned',
+            roomCode: upd.roomCode,
+          });
+        }
       }
     }
   }, 100);

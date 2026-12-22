@@ -9,6 +9,7 @@ import {
   applyWorldCylinderUVs,
 } from './uvTiling';
 import { buildGonkDroid, buildMarketStall } from './architecture';
+import { animateAircraftLights, buildStarWarsAircraft } from './starWarsAircraft';
 import type { BoxCollider, CircleCollider } from './wastesAndArena';
 
 interface RovingDroid {
@@ -280,38 +281,7 @@ function buildRovingAstromech(tex: TextureLibrary, accentHex: number): { group: 
 }
 
 function buildLowSpeederTraffic(variant: number, tex: TextureLibrary): THREE.Group {
-  const g = new THREE.Group();
-  g.userData.dynamic = true;
-  const colors = [0xe07b34, 0xf29f54, 0x5c7a89, 0xcc6528];
-  const mat = new THREE.MeshPhongMaterial({
-    map: tex.metalPlating,
-    color: colors[variant % colors.length],
-    shininess: 46,
-  });
-  const darkMat = new THREE.MeshPhongMaterial({ color: 0x262b33, shininess: 35 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.52, 4.2), mat);
-  g.add(body);
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.36, 1.5), mat);
-  nose.position.set(0, -0.05, 2.35);
-  g.add(nose);
-  const screen = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.28, 0.42), darkMat);
-  screen.position.set(0, 0.34, 0.7);
-  screen.rotation.x = -0.35;
-  g.add(screen);
-  for (const sx of [-0.95, 0.95]) {
-    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 1.85, 8), darkMat);
-    pod.rotation.x = Math.PI * 0.5;
-    pod.position.set(sx, 0.05, -0.9);
-    g.add(pod);
-    const glow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.2, 8),
-      new THREE.MeshBasicMaterial({ color: variant % 2 === 0 ? 0xfbbf24 : 0x38bdf8 })
-    );
-    glow.rotation.y = Math.PI;
-    glow.position.set(sx, 0.05, -1.84);
-    g.add(glow);
-  }
-  return g;
+  return buildStarWarsAircraft(variant % 2 === 0 ? 'skyhopper' : 'skyhopper', tex, 0.92);
 }
 
 function buildStoneBench(tex: TextureLibrary): THREE.Group {
@@ -674,14 +644,9 @@ export function buildMosEisleyExpansion2(
   });
 
   // --------------------------------------------------------------------------
-  // 7. LOW-ALTITUDE REPULSOR SPEEDER TRAFFIC ALONG SKY LANES
+  // 7. LOW-ALTITUDE TRAFFIC (trimmed to keep sky uncluttered; hero fleet lives in mosEisleyDetails)
   // --------------------------------------------------------------------------
-  [
-    { axis: 'x' as const, fixed: 35.0, min: -92, max: 94, speed: 18, dir: 1 as const, y: 12.5 },
-    { axis: 'x' as const, fixed: 66.0, min: -92, max: 94, speed: 15, dir: -1 as const, y: 15.0 },
-    { axis: 'z' as const, fixed: -46.0, min: -28, max: 108, speed: 16, dir: 1 as const, y: 13.8 },
-    { axis: 'z' as const, fixed: 46.0, min: -28, max: 108, speed: 19, dir: -1 as const, y: 11.8 },
-  ].forEach((cfg, idx) => {
+  ([] as { axis: 'x' | 'z'; fixed: number; min: number; max: number; speed: number; dir: 1 | -1; y: number }[]).forEach((cfg, idx) => {
     const ship = buildLowSpeederTraffic(idx, tex);
     const startPos = cfg.min + ((idx + 1) / 5) * (cfg.max - cfg.min);
     if (cfg.axis === 'x') {
@@ -711,10 +676,12 @@ export function buildMosEisleyExpansion2(
   // 9. PER-FRAME UPDATE (DISTANCE-THROTTLED)
   // --------------------------------------------------------------------------
   const update = (dt: number, elapsed: number, px: number, pz: number) => {
-    // Roving astromech & Gonk droids
+    // Roving astromech & Gonk droids (distance visibility culling with hysteresis)
     for (const d of rovingDroids) {
       const dist = Math.hypot(d.group.position.x - px, d.group.position.z - pz);
-      if (dist > 60) continue;
+      const show = d.group.visible ? dist <= 62 : dist <= 54;
+      if (d.group.visible !== show) d.group.visible = show;
+      if (!show) continue;
 
       if (d.pauseTimer > 0) {
         d.pauseTimer -= dt;
@@ -746,19 +713,23 @@ export function buildMosEisleyExpansion2(
       }
     }
 
-    // Spinning exhaust turbines
+    // Spinning exhaust turbines (skip when distant)
     for (const f of fans) {
+      const fp = f.rotor.parent?.position;
+      if (fp && Math.hypot(fp.x - px, fp.z - pz) > 72) continue;
       f.rotor.rotation.z += dt * f.speed;
     }
 
-    // Low-altitude repulsor speeder traffic
+    // T-16 Skyhopper air traffic
     for (const sk of lowSpeeders) {
       sk.pos += sk.speed * sk.dir * dt;
       if (sk.dir > 0 && sk.pos > sk.maxPos) sk.pos = sk.minPos;
       if (sk.dir < 0 && sk.pos < sk.minPos) sk.pos = sk.maxPos;
-      const bobY = sk.baseY + Math.sin(elapsed * 1.9 + sk.phase) * 0.38;
+      const bobY = sk.baseY + Math.sin(elapsed * 1.4 + sk.phase) * 0.48;
       if (sk.axis === 'x') sk.group.position.set(sk.pos, bobY, sk.fixedCoord);
       else sk.group.position.set(sk.fixedCoord, bobY, sk.pos);
+      sk.group.rotation.z = Math.sin(elapsed * 0.9 + sk.phase) * 0.1;
+      animateAircraftLights(sk.group, elapsed, sk.phase);
     }
   };
 

@@ -541,12 +541,12 @@ export function createStarWarsCharacter(
       ] as [number, number, number][]) {
         const glass = new THREE.Mesh(
           new THREE.CylinderGeometry(0.04, 0.028, 0.13, 10),
-          new THREE.MeshStandardMaterial({
+          new THREE.MeshPhongMaterial({
             color: col,
             emissive: col,
             emissiveIntensity: 0.9,
-            roughness: 0.12,
-            metalness: 0.1,
+            specular: 0xe2e8f0,
+            shininess: 90,
           })
         );
         glass.position.set(dx, -0.07, 0.34 + dz);
