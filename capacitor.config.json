@@ -1,6 +1,6 @@
 {
   "appId": "com.outerrim.moskorr",
-  "appName": "Outer Rim: Mos Korr",
+  "appName": "Outer Rim: Awakening",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false,

@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Deploy to GitHub Pages (with Android APK)
 
 on:
   push:
@@ -31,13 +31,91 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install dependencies & build
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set Android SDK Environment
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
+
+      - name: Install dependencies & build web dist
         run: |
           npm install --legacy-peer-deps
           npm run build
+
+      - name: Bootstrap Capacitor Android project
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure AndroidManifest for Gamepad & Landscape
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            if (!fs.existsSync(p)) process.exit(0);
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("android.hardware.gamepad")) {
+              xml = xml.replace(
+                "<application",
+                "    <uses-feature android:name=\"android.hardware.gamepad\" android:required=\"false\" />\n    <application"
+              );
+            }
+            xml = xml.replace(
+              /<activity([^>]*android:name="\.MainActivity"[^>]*)>/,
+              (m, attrs) => {
+                let next = attrs;
+                if (!/screenOrientation/.test(next)) {
+                  next += " android:screenOrientation=\"sensorLandscape\"";
+                }
+                if (/android:configChanges="[^"]*"/.test(next)) {
+                  next = next.replace(
+                    /android:configChanges="([^"]*)"/,
+                    "android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation\""
+                  );
+                } else {
+                  next += " android:configChanges=\"orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation\"";
+                }
+                return "<activity" + next + ">";
+              }
+            );
+            fs.writeFileSync(p, xml);
+          '
+
+      - name: Build Android APK & Bundle into dist
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cd ..
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/OuterRim-Awakening.apk
+          node -e '
+            const fs = require("fs");
+            const stat = fs.statSync("dist/OuterRim-Awakening.apk");
+            fs.writeFileSync("dist/apk-meta.json", JSON.stringify({
+              available: true,
+              filename: "OuterRim-Awakening.apk",
+              sizeBytes: stat.size,
+              builtAt: new Date().toISOString()
+            }, null, 2));
+          '
           touch dist/.nojekyll
 
-      - name: Upload artifact
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OuterRim-Awakening-apk
+          path: dist/OuterRim-Awakening.apk
+          retention-days: 30
+
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist

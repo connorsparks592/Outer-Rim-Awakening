@@ -1645,6 +1645,42 @@ export default function App() {
     }
   });
 
+  const [apkMeta, setApkMeta] = useState<{
+    available: boolean;
+    filename: string;
+    sizeBytes?: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const isNativeCapacitor = Boolean(
+      (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.()
+    );
+    if (isNativeCapacitor) return;
+    let cancelled = false;
+    fetch('./apk-meta.json', { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        return (await res.json()) as { available?: boolean; filename?: string; sizeBytes?: number };
+      })
+      .then((data) => {
+        if (!cancelled && data && data.available === true && typeof data.filename === 'string' && data.filename) {
+          setApkMeta({
+            available: true,
+            filename: data.filename,
+            sizeBytes: typeof data.sizeBytes === 'number' ? data.sizeBytes : undefined,
+          });
+        }
+      })
+      .catch(() => {
+        // APK metadata optional in local/preview environments
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     document.body.dataset.state = !started ? 'title' : paused ? 'paused' : 'playing';
   }, [started, paused]);
@@ -9392,6 +9428,7 @@ export default function App() {
             onInviteToParty={(targetId) => engineBridgeRef.current.inviteToParty?.(targetId)}
             onRespondPartyInvite={(fromId, accept) => engineBridgeRef.current.respondPartyInvite?.(fromId, accept)}
             onLeaveParty={() => engineBridgeRef.current.leaveParty?.()}
+            apkMeta={apkMeta}
           />
         )}
 
@@ -9439,7 +9476,7 @@ export default function App() {
           >
             <div className="m-auto w-full max-w-[620px] flex flex-col items-center py-2">
               <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-amber-100 mb-1">
-                Mos Eisley Bounty
+                Outer Rim: Awakening
               </h1>
               <p className="text-xs sm:text-sm text-amber-200/80 max-w-md mb-3 sm:mb-4 leading-relaxed">
                 Choose your Outer Rim class, explore Mos Eisley solo or with friends by room code, and hunt Captain Skar.
@@ -9515,6 +9552,18 @@ export default function App() {
                   >
                     Continue Saved Run
                   </button>
+                )}
+                {apkMeta?.available && (
+                  <a
+                    href={`./${apkMeta.filename}`}
+                    download={apkMeta.filename}
+                    className="min-h-[40px] px-4 sm:px-5 py-2 sm:py-2.5 bg-emerald-800/90 hover:bg-emerald-700 border border-emerald-500/70 text-xs sm:text-sm font-bold text-white cursor-pointer transition-colors inline-flex items-center"
+                  >
+                    Download Android APK
+                    {typeof apkMeta.sizeBytes === 'number' && apkMeta.sizeBytes > 0
+                      ? ` (${(apkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`
+                      : ''}
+                  </a>
                 )}
               </div>
 

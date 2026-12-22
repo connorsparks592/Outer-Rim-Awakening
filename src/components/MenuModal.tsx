@@ -58,6 +58,7 @@ export interface MenuModalProps {
   onInviteToParty?: (targetId: string) => void;
   onRespondPartyInvite?: (fromId: string, accept: boolean) => void;
   onLeaveParty?: () => void;
+  apkMeta?: { available: boolean; filename: string; sizeBytes?: number } | null;
 }
 
 export function MenuModal({
@@ -98,6 +99,7 @@ export function MenuModal({
   onInviteToParty,
   onRespondPartyInvite,
   onLeaveParty,
+  apkMeta = null,
 }: MenuModalProps) {
   const [joinInput, setJoinInput] = useState('');
   const [nameInput, setNameInput] = useState(playerName);
@@ -341,6 +343,24 @@ export function MenuModal({
                 <span className="text-[11px] font-hud-mono text-amber-300">{saveFeedback}</span>
               )}
             </div>
+
+            {apkMeta?.available && (
+              <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-amber-200/80">
+                  Android / Retroid Pocket 5 Build
+                  {typeof apkMeta.sizeBytes === 'number' && apkMeta.sizeBytes > 0
+                    ? ` (${(apkMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB)`
+                    : ''}
+                </span>
+                <a
+                  href={`./${apkMeta.filename}`}
+                  download={apkMeta.filename}
+                  className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-700 border border-emerald-500/70 text-xs font-bold text-white cursor-pointer"
+                >
+                  Download Android APK
+                </a>
+              </div>
+            )}
           </div>
         )}
 

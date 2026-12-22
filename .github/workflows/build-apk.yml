@@ -87,18 +87,18 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../OuterRim-MosKorr-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ../OuterRim-Awakening.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OuterRim-MosKorr-debug-apk
-          path: OuterRim-MosKorr-debug.apk
+          name: OuterRim-Awakening-apk
+          path: OuterRim-Awakening.apk
           retention-days: 30
 
       - name: Attach APK to Tag Release (if tagged)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: OuterRim-MosKorr-debug.apk
+          files: OuterRim-Awakening.apk
 
