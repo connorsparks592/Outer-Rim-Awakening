@@ -190,56 +190,37 @@ export function buildStarWarsBlaster(
   gunSlide.name = 'gunSlide';
   group.add(gunSlide);
 
-  // Calibrated PS2-remaster PBR metallic & wood materials
-  const bodyMat = new THREE.MeshStandardMaterial({
+  // Fast PS2-era MeshPhongMaterial metallic & wood materials
+  const bodyMat = new THREE.MeshPhongMaterial({
     color: isE11 ? 0x3b434f : isCarbine ? 0x62544a : 0x4b5563,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: isE11 ? 0.95 : 0.88,
-    metalness: 0.95,
+    specular: 0x64748b,
+    shininess: 65,
   });
-  const silverMat = new THREE.MeshStandardMaterial({
+  const silverMat = new THREE.MeshPhongMaterial({
     color: isCarbine ? 0xb8966b : 0xc0cad8,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.38, 0.38),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: 0.78,
-    metalness: 1.0,
+    specular: 0xe2e8f0,
+    shininess: 85,
   });
-  const brassMat = new THREE.MeshStandardMaterial({
+  const brassMat = new THREE.MeshPhongMaterial({
     color: 0xd4a652,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.4, 0.4),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: 0.84,
-    metalness: 1.0,
+    specular: 0xffe4b5,
+    shininess: 82,
   });
   const woodTex = getWoodGripTexture();
-  const gripMat = new THREE.MeshStandardMaterial({
+  const gripMat = new THREE.MeshPhongMaterial({
     color: isE11 ? 0x3b3f47 : isCarbine ? 0xc09574 : 0xd4a47e,
     map: isE11 ? tex.metalPlating : woodTex,
-    normalMap: isE11 ? tex.metalPlatingNormal : tex.barkNormal,
-    normalScale: new THREE.Vector2(isE11 ? 0.42 : 0.24, isE11 ? 0.42 : 0.24),
-    roughnessMap: isE11 ? tex.metalPlatingRoughness : null,
-    roughness: isE11 ? 1.0 : 0.74,
-    metalness: isE11 ? 0.42 : 0.04,
+    specular: isE11 ? 0x64748b : 0x3b2818,
+    shininess: isE11 ? 45 : 18,
   });
-  const guardMat = new THREE.MeshStandardMaterial({
+  const guardMat = new THREE.MeshPhongMaterial({
     color: isE11 ? 0x3b434f : isCarbine ? 0x62544a : 0x4b5563,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: 0.92,
-    metalness: 0.94,
+    specular: 0x64748b,
+    shininess: 60,
     side: THREE.DoubleSide,
   });
   const energyBarMat = new THREE.MeshBasicMaterial({ color: energyHex });
@@ -555,26 +536,20 @@ export function buildFpvBlasterViewmodel(tex: TextureLibrary): BuiltFpvViewmodel
   const muzzleLight = new THREE.PointLight(0x38bdf8, 0, 8.5, 1.8);
   blaster.muzzlePoint.add(muzzleLight);
 
-  // Sculpted gloved right hand gripping the blaster handle with procedural leather PBR maps
+  // Sculpted gloved right hand gripping the blaster handle
   const glovePbr = getClothPBR(0x332821, 0x1d1612, true, 0.15);
   const cuffPbr = getClothPBR(0x5b3c28, 0x2f1e14, true, 0.2);
-  const gloveMat = new THREE.MeshStandardMaterial({
+  const gloveMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: glovePbr.map,
-    normalMap: glovePbr.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: glovePbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.06,
+    specular: 0x222222,
+    shininess: 16,
   });
-  const cuffMat = new THREE.MeshStandardMaterial({
+  const cuffMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: cuffPbr.map,
-    normalMap: cuffPbr.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: cuffPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.02,
+    specular: 0x1e1612,
+    shininess: 12,
   });
 
   const rightHand = new THREE.Group();

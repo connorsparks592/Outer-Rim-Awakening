@@ -199,16 +199,13 @@ export function buildTaxiStand(
   opts?: { withArchway?: boolean; beaconHex?: number }
 ): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd6ba92,
-    shininess: 14,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const metalMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: 0x565f6b,
     shininess: 46,
   });
@@ -237,7 +234,7 @@ export function buildTaxiStand(
   g.add(taxi);
 
   // Striped Taxi Canopy Awning
-  const awning = buildStreetCanopy(4.2, 3.2, tex, 0xe0b77c);
+  const awning = buildStreetCanopy(4.2, 3.2, tex, 0xf29f54);
   awning.position.set(-1.3, 3.6, 0);
   g.add(awning);
 
@@ -311,10 +308,6 @@ export function buildTaxiStand(
     g.add(lintel);
   }
 
-  const taxiLight = new THREE.PointLight(beaconHex, 10, 14, 1.6);
-  taxiLight.position.set(-1.5, 2.8, -0.5);
-  g.add(taxiLight);
-
   addGroundContactShadow(g, tex.blobShadow, 3.6, 2.9, 0.45, 0.02);
   return g;
 }
@@ -324,11 +317,9 @@ export function buildTaxiStand(
  */
 function buildRockArch(spanWidth: number, height: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xc2925e,
-    shininess: 10,
+    color: 0xcc6528,
     vertexColors: true,
   });
 
@@ -501,11 +492,9 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
-  const terrainMat = new THREE.MeshPhongMaterial({
+  const terrainMat = new THREE.MeshLambertMaterial({
     map: tex.desertSand,
-    normalMap: tex.desertSandNormal,
-    color: 0xd9b382,
-    shininess: 8,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
@@ -596,11 +585,9 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   circles.push({ x: skiffX, z: skiffZ, r: 3.1 });
 
   // Boulders for Tactical Cover
-  const boulderMat = new THREE.MeshPhongMaterial({
+  const boulderMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xb68b58,
-    shininess: 12,
+    color: 0xcc6528,
   });
   [
     [-4.8, 22, 1.7],
@@ -789,14 +776,12 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
 function buildDomedArenaTower(
   scale: number,
   tex: TextureLibrary,
-  bodyTint = 0xe5dac6
+  bodyTint = 0xf29f54
 ): THREE.Group {
   const g = new THREE.Group();
-  const plasterMat = new THREE.MeshPhongMaterial({
+  const plasterMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
     color: bodyTint,
-    shininess: 16,
     vertexColors: true,
   });
   const trimMat = new THREE.MeshPhongMaterial({
@@ -885,11 +870,9 @@ function buildDomedArenaTower(
  */
 function buildCliffSpire(width: number, height: number, depth: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const cliffMat = new THREE.MeshPhongMaterial({
+  const cliffMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xb78852,
-    shininess: 8,
+    color: 0xb24f20,
     vertexColors: true,
   });
 
@@ -914,15 +897,13 @@ function buildCliffSpire(width: number, height: number, depth: number, tex: Text
 }
 
 /**
- * Suspended cantilevered tan sail canopy hung over grandstand tiers (matches ILM miniature ref).
+ * Suspended cantilevered sail canopy hung over grandstand tiers (matches ILM miniature ref).
  */
-function buildSailCanopy(spanW: number, spanD: number, tex: TextureLibrary, tint = 0xd6b47e): THREE.Group {
+function buildSailCanopy(spanW: number, spanD: number, tex: TextureLibrary, tint = 0xf29f54): THREE.Group {
   const g = new THREE.Group();
-  const sailMat = new THREE.MeshPhongMaterial({
+  const sailMat = new THREE.MeshLambertMaterial({
     map: tex.clothFabric,
-    normalMap: tex.clothNormal,
     color: tint,
-    shininess: 8,
     side: THREE.DoubleSide,
   });
   const mastMat = new THREE.MeshPhongMaterial({ map: tex.metalPlating, color: 0x5c5349, shininess: 35 });
@@ -992,18 +973,15 @@ function buildSlopedGrandstandSection(
   const slopeAngle = Math.atan2(riseSpan, depth);
   const midY = (frontH + rise) * 0.5;
 
-  const sandstoneMat = new THREE.MeshPhongMaterial({
+  const sandstoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd0b084,
-    shininess: 12,
+    color: 0xe07b34,
     vertexColors: true,
   });
 
-  const crowdMat = new THREE.MeshPhongMaterial({
+  const crowdMat = new THREE.MeshLambertMaterial({
     map: tex.crowdTier,
-    color: 0xd8c3a5,
-    shininess: 6,
+    color: 0xf29f54,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -1152,20 +1130,17 @@ function buildOverheadStartGantry(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const metalMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: 0x525a66,
     shininess: 48,
   });
-  const sandstoneMat = new THREE.MeshPhongMaterial({
+  const sandstoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd8bd94,
-    shininess: 14,
+    color: 0xe07b34,
     vertexColors: true,
   });
 
   // North Domed Timing Tower (z = -12.4 -> cleanly clear of track curb) + Slender Open Steel Legs on South side
-  const northTower = buildDomedArenaTower(0.88, tex, 0xe4d7c1);
+  const northTower = buildDomedArenaTower(0.88, tex, 0xf29f54);
   northTower.position.set(0, 0, -12.4);
   g.add(northTower);
 
@@ -1268,24 +1243,18 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   const boxes: BoxCollider[] = [];
   const citizens: CitizenActor[] = [];
 
-  const sandstoneMat = new THREE.MeshPhongMaterial({
+  const sandstoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd8bd94,
-    shininess: 14,
+    color: 0xe07b34,
     vertexColors: true,
   });
-  const plazaMat = new THREE.MeshPhongMaterial({
+  const plazaMat = new THREE.MeshLambertMaterial({
     map: tex.cobblestonePaving,
-    normalMap: tex.cobblestoneNormal,
-    specularMap: tex.cobblestoneSpecular,
-    color: 0xe0c8a0,
-    shininess: 20,
+    color: 0xf29f54,
     vertexColors: true,
   });
   const metalMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: 0x585f68,
     shininess: 44,
   });
@@ -1304,10 +1273,10 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   floorGeo.rotateX(-Math.PI / 2);
   const fPos = floorGeo.attributes.position;
   const fCol = new Float32Array(fPos.count * 3);
-  const cSand = new THREE.Color(0xdcb47e);
-  const cAmber = new THREE.Color(0xc88d52);
-  const cTerracotta = new THREE.Color(0xa65a34);
-  const cRidge = new THREE.Color(0xcfa06e);
+  const cSand = new THREE.Color(0xf29f54);
+  const cAmber = new THREE.Color(0xe07b34);
+  const cTerracotta = new THREE.Color(0xb24f20);
+  const cRidge = new THREE.Color(0xcc6528);
   const cTmp = new THREE.Color();
 
   for (let i = 0; i < fPos.count; i++) {
@@ -1410,11 +1379,9 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   floorGeo.computeVertexNormals();
   const arenaFloor = new THREE.Mesh(
     floorGeo,
-    new THREE.MeshPhongMaterial({
+    new THREE.MeshLambertMaterial({
       map: tex.desertSand,
-      normalMap: tex.desertSandNormal,
       color: 0xffffff,
-      shininess: 8,
       vertexColors: true,
     })
   );
@@ -1570,7 +1537,7 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   safetyCable.position.set(0, 8.26, 36.05);
   group.add(safetyCable);
 
-  const terraceBackRail = buildBalustradeRun(50.0, tex, 0xd8be96);
+  const terraceBackRail = buildBalustradeRun(50.0, tex, 0xe07b34);
   terraceBackRail.position.set(0, 7.72, 56.2);
   group.add(terraceBackRail);
 
@@ -1783,10 +1750,6 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   const bookieNpc = buildCitizenNPC(tex, 'noble_teal');
   bookieNpc.group.position.set(0, 0, -0.05);
   bookieGroup.add(bookieNpc.group);
-
-  const bookieLight = new THREE.PointLight(0x38bdf8, 11, 14, 1.6);
-  bookieLight.position.set(0, 2.6, 0.8);
-  bookieGroup.add(bookieLight);
   circles.push({ x: -4.6, z: 49.5, r: 2.15 });
 
   // Single Ground-Floor Arena Seat Ticket Vendor Booth inside Arena Lobby Right (+4.6, 0, 49.5)
@@ -1829,10 +1792,6 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   const ticketNpc = buildCitizenNPC(tex, 'lady_teal');
   ticketNpc.group.position.set(0, 0, -0.05);
   ticketGroup.add(ticketNpc.group);
-
-  const ticketLight = new THREE.PointLight(0xfbbf24, 12, 14, 1.6);
-  ticketLight.position.set(0, 2.6, 0.8);
-  ticketGroup.add(ticketLight);
   circles.push({ x: 4.6, z: 49.5, r: 2.15 });
 
   // Ground-Floor Mos Espa City District Buildings flanking the Plaza Boulevard (clean open center sightline!)
@@ -1859,9 +1818,9 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
 
   // City Plaza Market Vendor Stalls + Overhead Desert Tarps + Palms + Street Lamps (y = 0)
   [
-    { x: -10.8, z: 66.5, yaw: Math.PI * 0.48, col: 0xa64b2a },
+    { x: -10.8, z: 66.5, yaw: Math.PI * 0.48, col: 0xb24f20 },
     { x: -10.8, z: 79.0, yaw: Math.PI * 0.48, col: 0x3b635c },
-    { x: 10.8, z: 64.0, yaw: -Math.PI * 0.48, col: 0xc27d38 },
+    { x: 10.8, z: 64.0, yaw: -Math.PI * 0.48, col: 0xe07b34 },
   ].forEach((st) => {
     const stall = buildMarketStall(tex, st.col);
     stall.position.set(st.x, 0, st.z);
@@ -1870,7 +1829,7 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
     circles.push({ x: st.x, z: st.z, r: 1.55 });
   });
 
-  const leftAlleyCanopy = buildStreetCanopy(5.0, 9.0, tex, 0xd4a36a);
+  const leftAlleyCanopy = buildStreetCanopy(5.0, 9.0, tex, 0xe07b34);
   leftAlleyCanopy.position.set(-11.2, 4.4, 72.5);
   group.add(leftAlleyCanopy);
 
@@ -2114,7 +2073,7 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
     { x: -52.5, y: 15.0, z: 45.5, s: 0.85 },
     { x: 52.5, y: 15.0, z: 45.5, s: 0.85 },
   ].forEach((t) => {
-    const tower = buildDomedArenaTower(t.s, tex, 0xe8ddca);
+    const tower = buildDomedArenaTower(t.s, tex, 0xf29f54);
     tower.position.set(t.x, t.y, t.z);
     group.add(tower);
   });
@@ -2143,18 +2102,14 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   // BOONTA EVE CLASSIC CANYON LANDMARKS (Episode I: Mushroom Mesa, Arch Canyon,
   // Beggar's Canyon, Service Ramp, Ben's Mesa & Towering Stratified Mountain Walls)
   // --------------------------------------------------------------------------
-  const canyonRockMat = new THREE.MeshPhongMaterial({
+  const canyonRockMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xb67646,
-    shininess: 8,
+    color: 0xb24f20,
     vertexColors: true,
   });
-  const canyonCapMat = new THREE.MeshPhongMaterial({
+  const canyonCapMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd09a64,
-    shininess: 10,
+    color: 0xe07b34,
     vertexColors: true,
   });
 

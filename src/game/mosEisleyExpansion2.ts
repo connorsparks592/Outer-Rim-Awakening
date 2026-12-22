@@ -70,14 +70,9 @@ function buildStratifiedMesaWall(
   tint: number
 ): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughnessMap: tex.stoneWallRoughness,
     color: tint,
-    roughness: 0.96,
-    metalness: 0.02,
     vertexColors: true,
   });
 
@@ -105,13 +100,11 @@ function buildStratifiedMesaWall(
   return g;
 }
 
-function buildDistantOutskirtHomestead(tex: TextureLibrary, tint = 0xd6b88d): THREE.Group {
+function buildDistantOutskirtHomestead(tex: TextureLibrary, tint = 0xe07b34): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
     color: tint,
-    roughness: 0.92,
-    metalness: 0.02,
   });
   const base = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 5.0, 2.2, 10), mat);
   base.position.y = 1.1;
@@ -130,11 +123,9 @@ function buildDistantOutskirtHomestead(tex: TextureLibrary, tint = 0xd6b88d): TH
 
 function buildOverheadSkybridge(span: number, width: number, height: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd4b589,
-    shininess: 12,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const darkMat = new THREE.MeshBasicMaterial({ color: 0x1c150f });
@@ -291,7 +282,7 @@ function buildRovingAstromech(tex: TextureLibrary, accentHex: number): { group: 
 function buildLowSpeederTraffic(variant: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   g.userData.dynamic = true;
-  const colors = [0xc26e3c, 0xd8c3a5, 0x5c7a89, 0x9b5a36];
+  const colors = [0xe07b34, 0xf29f54, 0x5c7a89, 0xcc6528];
   const mat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
     color: colors[variant % colors.length],
@@ -325,10 +316,9 @@ function buildLowSpeederTraffic(variant: number, tex: TextureLibrary): THREE.Gro
 
 function buildStoneBench(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xcfaa7b,
-    shininess: 10,
+    color: 0xe07b34,
   });
   const seat = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.22, 0.68), stoneMat);
   seat.position.y = 0.52;
@@ -393,19 +383,19 @@ export function buildMosEisleyExpansion2(
   // --------------------------------------------------------------------------
   const mesaSpots: [number, number, number, number, number, number][] = [
     // [x, z, w, h, d, tint] — framing West, East, South & far corners (North stays open to Dune Gate!)
-    [-128, -32, 34, 28, 28, 0xb88652],
-    [-136, 12, 38, 34, 34, 0xa87646],
-    [-130, 62, 36, 30, 32, 0xc2915c],
-    [-118, 118, 42, 32, 30, 0xb07f4c],
-    [-70, 140, 46, 26, 30, 0xbc8c58],
-    [-14, 148, 42, 34, 32, 0xa67442],
-    [48, 144, 44, 28, 30, 0xc2905b],
-    [108, 126, 40, 36, 34, 0xb58350],
-    [134, 72, 36, 32, 34, 0xa97848],
-    [136, 18, 38, 35, 32, 0xbf8e5a],
-    [126, -34, 34, 29, 28, 0xb2814e],
-    [76, -68, 40, 26, 26, 0xba8955],
-    [-78, -68, 42, 27, 26, 0xac7a48],
+    [-128, -32, 34, 28, 28, 0xcc6528],
+    [-136, 12, 38, 34, 34, 0xb24f20],
+    [-130, 62, 36, 30, 32, 0xe07b34],
+    [-118, 118, 42, 32, 30, 0xcc6528],
+    [-70, 140, 46, 26, 30, 0xe07b34],
+    [-14, 148, 42, 34, 32, 0xb24f20],
+    [48, 144, 44, 28, 30, 0xe07b34],
+    [108, 126, 40, 36, 34, 0xcc6528],
+    [134, 72, 36, 32, 34, 0xb24f20],
+    [136, 18, 38, 35, 32, 0xe07b34],
+    [126, -34, 34, 29, 28, 0xcc6528],
+    [76, -68, 40, 26, 26, 0xe07b34],
+    [-78, -68, 42, 27, 26, 0xb24f20],
   ];
   mesaSpots.forEach(([x, z, w, h, d, tint]) => {
     const mesa = buildStratifiedMesaWall(w, h, d, tex, tint);
@@ -423,7 +413,7 @@ export function buildMosEisleyExpansion2(
     [-46, 122, 0.8],
     [46, 122, -1.1],
   ].forEach(([ox, oz, yaw]) => {
-    const farm = buildDistantOutskirtHomestead(tex, 0xd4b589);
+    const farm = buildDistantOutskirtHomestead(tex, 0xe07b34);
     farm.position.set(ox, -0.2, oz);
     farm.rotation.y = yaw;
     mesaGroup.add(farm);
@@ -573,13 +563,13 @@ export function buildMosEisleyExpansion2(
     [83.5, 7.2, -12.5, 0.92], [83.0, 7.6, 81.5, 0.95], [-57.8, 6.0, 85.0, 0.84],
   ];
   const cisternGeo = new THREE.CylinderGeometry(0.95, 1.0, 1.45, 10);
-  const cisternMat = new THREE.MeshStandardMaterial({
+  const cisternMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    roughness: 0.62,
-    metalness: 0.35,
+    specular: 0x64748b,
+    shininess: 32,
   });
   const instCisterns = new THREE.InstancedMesh(cisternGeo, cisternMat, cisternSpots.length);
-  const cisternCols = [0x9e9588, 0x7c8691, 0xa8825a, 0x6b7c75];
+  const cisternCols = [0xe07b34, 0x7c8691, 0xcc6528, 0x6b7c75];
   cisternSpots.forEach(([x, y, z, s], i) => {
     dummy.position.set(x, y + 0.72 * s, z);
     dummy.rotation.set(0, i * 0.9, 0);
@@ -603,10 +593,10 @@ export function buildMosEisleyExpansion2(
     [14.0, 7.2, 81.5, -0.2], [58.0, 6.4, -18.2, 1.8], [-58.0, 6.6, 74.0, -1.5],
   ];
   const solarGeo = new THREE.BoxGeometry(2.1, 0.12, 1.25);
-  const solarMat = new THREE.MeshStandardMaterial({
+  const solarMat = new THREE.MeshPhongMaterial({
     color: 0x22384f,
-    roughness: 0.32,
-    metalness: 0.72,
+    specular: 0x94a3b8,
+    shininess: 64,
   });
   const instSolar = new THREE.InstancedMesh(solarGeo, solarMat, solarSpots.length);
   solarSpots.forEach(([x, y, z, yaw], i) => {
@@ -629,11 +619,9 @@ export function buildMosEisleyExpansion2(
     [28.5, 7.8, 99.5], [-66.5, 7.6, 99.5], [66.5, 7.8, 99.5],
   ];
   const chimneyGeo = new THREE.CylinderGeometry(0.32, 0.44, 1.55, 7);
-  const chimneyMat = new THREE.MeshStandardMaterial({
+  const chimneyMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xc29e70,
-    roughness: 0.9,
-    metalness: 0.04,
+    color: 0xcc6528,
   });
   const instChimneys = new THREE.InstancedMesh(chimneyGeo, chimneyMat, chimneySpots.length);
   chimneySpots.forEach(([x, y, z], i) => {

@@ -175,16 +175,13 @@ function buildYT1300Freighter(tex: TextureLibrary): THREE.Group {
  */
 function buildControlTower(tex: TextureLibrary): { group: THREE.Group; radarDish: THREE.Group } {
   const group = new THREE.Group();
-  const plasterMat = new THREE.MeshPhongMaterial({
+  const plasterMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xe3d0af,
-    shininess: 14,
+    color: 0xf29f54,
     vertexColors: true,
   });
   const metalMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: 0x525b66,
     shininess: 48,
   });
@@ -577,11 +574,9 @@ function buildCourierShip(tex: TextureLibrary): THREE.Group {
  */
 function buildStreetArchBridge(span: number, height: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd5b78c,
-    shininess: 12,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const hw = span * 0.5;
@@ -635,11 +630,9 @@ function buildStreetArchBridge(span: number, height: number, tex: TextureLibrary
  */
 function buildCornerTower(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const mat = new THREE.MeshPhongMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xcfad80,
-    shininess: 12,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const shaft = new THREE.Mesh(
@@ -725,10 +718,9 @@ function buildCargoStack(tex: TextureLibrary, seed = 0): THREE.Group {
  */
 function buildWaterTrough(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xc8aa80,
-    shininess: 10,
+    color: 0xe07b34,
   });
   const base = new THREE.Mesh(
     applyWorldBoxUVs(new THREE.BoxGeometry(2.6, 0.72, 1.15), 2.6, 0.72, 1.15, TILE_METERS.STONE_WALL),
@@ -772,10 +764,9 @@ function buildWaterTrough(tex: TextureLibrary): THREE.Group {
  */
 function buildCafeTableSet(tex: TextureLibrary, umbrellaColor = 0xa64b2a): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xd4b68c,
-    shininess: 12,
+    color: 0xf29f54,
   });
   const poleMat = new THREE.MeshPhongMaterial({ color: 0x4b3f35, shininess: 22 });
 
@@ -963,10 +954,9 @@ function buildSandDrift(w: number, d: number, h: number, tex: TextureLibrary): T
   geo.scale(w * 0.5, h, d * 0.5);
   const mesh = new THREE.Mesh(
     geo,
-    new THREE.MeshPhongMaterial({
+    new THREE.MeshLambertMaterial({
       map: tex.desertSand,
-      color: 0xd9bb8b,
-      shininess: 6,
+      color: 0xe07b34,
     })
   );
   mesh.receiveShadow = true;
@@ -983,7 +973,7 @@ function createStreetFlagstoneTextures(): {
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const size = 512;
+  const size = 256;
   const colCanvas = document.createElement('canvas');
   colCanvas.width = size;
   colCanvas.height = size;
@@ -999,8 +989,8 @@ function createStreetFlagstoneTextures(): {
   rghCanvas.height = size;
   const r = rghCanvas.getContext('2d')!;
 
-  // Base warm recessed sand mortar
-  c.fillStyle = '#9c784c';
+  // Base warm recessed orange sand mortar
+  c.fillStyle = '#9c4e20';
   c.fillRect(0, 0, size, size);
   b.fillStyle = '#383838';
   b.fillRect(0, 0, size, size);
@@ -1020,30 +1010,29 @@ function createStreetFlagstoneTextures(): {
     const baseColW = size / cols;
     const offset = row % 2 === 0 ? 0 : baseColW * 0.42;
     for (let col = -1; col <= cols; col++) {
-      const gap = 5 + rand() * 3;
+      const gap = 3 + rand() * 2;
       const x = col * baseColW + offset + gap * 0.5;
       const y = row * rowH + gap * 0.5;
       const w = baseColW - gap;
       const h = rowH - gap;
 
-      const warm = Math.floor(214 + (rand() - 0.5) * 30);
-      const mid = Math.floor(179 + (rand() - 0.5) * 26);
-      const cool = Math.floor(126 + (rand() - 0.5) * 22);
+      const warm = Math.floor(234 + (rand() - 0.5) * 24);
+      const mid = Math.floor(142 + (rand() - 0.5) * 24);
+      const cool = Math.floor(72 + (rand() - 0.5) * 18);
       c.fillStyle = `rgb(${warm},${mid},${cool})`;
       c.fillRect(x, y, w, h);
 
       // Subtle beveled top highlight & bottom lip
-      c.fillStyle = 'rgba(255,244,218,0.22)';
-      c.fillRect(x, y, w, 3);
-      c.fillRect(x, y, 3, h);
-      c.fillStyle = 'rgba(72,48,24,0.20)';
-      c.fillRect(x, y + h - 4, w, 4);
-      c.fillRect(x + w - 4, y, 4, h);
+      c.fillStyle = 'rgba(255,216,170,0.22)';
+      c.fillRect(x, y, w, 2);
+      c.fillRect(x, y, 2, h);
+      c.fillStyle = 'rgba(90,34,12,0.22)';
+      c.fillRect(x, y + h - 3, w, 3);
+      c.fillRect(x + w - 3, y, 3, h);
 
-      // Surface bump value per stone
       const bv = Math.floor(175 + rand() * 55);
       b.fillStyle = `rgb(${bv},${bv},${bv})`;
-      b.fillRect(x + 2, y + 2, w - 4, h - 4);
+      b.fillRect(x + 1, y + 1, w - 2, h - 2);
 
       const rv = Math.floor(165 + rand() * 48);
       r.fillStyle = `rgb(${rv},${rv},${rv})`;
@@ -1052,20 +1041,20 @@ function createStreetFlagstoneTextures(): {
   }
 
   // Soft wind-blown sand streaks & subtle wear grit
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 320; i++) {
     const sx = rand() * size;
     const sy = rand() * size;
-    const sw = 2 + rand() * 14;
-    const sh = 1 + rand() * 2.5;
-    c.fillStyle = rand() > 0.45 ? 'rgba(226,195,142,0.14)' : 'rgba(110,78,42,0.10)';
+    const sw = 2 + rand() * 10;
+    const sh = 1 + rand() * 2;
+    c.fillStyle = rand() > 0.45 ? 'rgba(246,164,88,0.16)' : 'rgba(130,54,20,0.12)';
     c.fillRect(sx, sy, sw, sh);
   }
   const grad = c.createLinearGradient(0, 0, size, 0);
-  grad.addColorStop(0.0, 'rgba(218,184,128,0.18)');
-  grad.addColorStop(0.22, 'rgba(218,184,128,0.0)');
-  grad.addColorStop(0.5, 'rgba(120,86,48,0.08)');
-  grad.addColorStop(0.78, 'rgba(218,184,128,0.0)');
-  grad.addColorStop(1.0, 'rgba(218,184,128,0.18)');
+  grad.addColorStop(0.0, 'rgba(240,140,64,0.18)');
+  grad.addColorStop(0.22, 'rgba(240,140,64,0.0)');
+  grad.addColorStop(0.5, 'rgba(130,54,20,0.08)');
+  grad.addColorStop(0.78, 'rgba(240,140,64,0.0)');
+  grad.addColorStop(1.0, 'rgba(240,140,64,0.18)');
   c.fillStyle = grad;
   c.fillRect(0, 0, size, size);
 
@@ -1260,51 +1249,38 @@ export function buildMosEisleyExpansion(
 } {
   // Darker compacted earth/courtyard foundation so the bright sandy streets stand out unmistakably!
   const streetTex = createStreetFlagstoneTextures();
-  const earthBaseMat = new THREE.MeshStandardMaterial({
+  const earthBaseMat = new THREE.MeshLambertMaterial({
     map: tex.cobblestonePaving,
-    normalMap: tex.cobblestoneNormal,
-    color: 0xb08a5d,
-    roughness: 0.94,
-    metalness: 0.02,
+    color: 0xcc6528,
   });
-  const roadMat = new THREE.MeshStandardMaterial({
+  const roadMat = new THREE.MeshLambertMaterial({
     map: streetTex.map,
-    color: 0xf2e1c2,
-    roughness: 0.9,
-    metalness: 0.02,
+    color: 0xf4a862,
   });
-  const inlayMat = new THREE.MeshStandardMaterial({
+  const inlayMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xc29356,
-    roughness: 0.82,
-    metalness: 0.04,
+    color: 0xe07b34,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const curbRingMat = new THREE.MeshStandardMaterial({
-    color: 0x9e7748,
-    roughness: 0.88,
+  const curbRingMat = new THREE.MeshLambertMaterial({
+    color: 0xb24f20,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const curbMat = new THREE.MeshStandardMaterial({
+  const curbMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xb68b58,
-    roughness: 0.88,
-    metalness: 0.02,
+    color: 0xcc6528,
   });
-  const wallMat = new THREE.MeshPhongMaterial({
+  const wallMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd8bd94,
-    shininess: 14,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const metalMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: 0x525b66,
     shininess: 44,
   });
@@ -1480,10 +1456,10 @@ export function buildMosEisleyExpansion(
 
   // Overhead Desert Shade Sails — EVERY pole grounded flush to y=0 with stone plinth bases!
   [
-    { x: 0, y: 6.2, z: 45, w: 11.2, l: 5.5, col: 0xd6b47e },
-    { x: -28, y: 5.9, z: 66, w: 11.5, l: 9.6, col: 0xc2925e },
-    { x: 28, y: 5.9, z: 66, w: 11.5, l: 9.6, col: 0xd9a86c },
-    { x: -46, y: 5.9, z: 76, w: 9.4, l: 6.5, col: 0xa64b2a },
+    { x: 0, y: 6.2, z: 45, w: 11.2, l: 5.5, col: 0xf29f54 },
+    { x: -28, y: 5.9, z: 66, w: 11.5, l: 9.6, col: 0xe07b34 },
+    { x: 28, y: 5.9, z: 66, w: 11.5, l: 9.6, col: 0xf29f54 },
+    { x: -46, y: 5.9, z: 76, w: 9.4, l: 6.5, col: 0xb24f20 },
   ].forEach((s) => {
     const sail = buildStreetCanopy(s.w, s.l, tex, s.col, s.y);
     sail.position.set(s.x, s.y, s.z);
@@ -1510,10 +1486,9 @@ export function buildMosEisleyExpansion(
 
   const casinoDome = new THREE.Mesh(
     bakeVerticalAO(new THREE.SphereGeometry(6.2, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.52), 0, 6.2, 0.72, 1.06),
-    new THREE.MeshPhongMaterial({
+    new THREE.MeshLambertMaterial({
       map: tex.stoneWallArcade,
-      color: 0xc28a45,
-      shininess: 24,
+      color: 0xcc6528,
       vertexColors: true,
     })
   );
@@ -1562,10 +1537,6 @@ export function buildMosEisleyExpansion(
   casinoSign.position.set(0, 4.58, 8.58);
   casinoExt.add(casinoSign);
 
-  const casinoLight = new THREE.PointLight(0x34d399, 16, 20, 1.5);
-  casinoLight.position.set(0, 4.0, 10.0);
-  casinoExt.add(casinoLight);
-
   for (const sx of [-2.35, 2.35]) {
     const brazier = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.22, 1.2, 8), metalMat);
     brazier.position.set(sx, 0.6, 9.2);
@@ -1606,10 +1577,6 @@ export function buildMosEisleyExpansion(
   falcon.rotation.y = -Math.PI * 0.45;
   spaceportGroup.add(falcon);
   spaceCircles.push({ x: bay94X, z: bay94Z - 0.5, r: 5.5 });
-
-  const bay94Light = new THREE.PointLight(0x60a5fa, 18, 24, 1.4);
-  bay94Light.position.set(bay94X - 2, 5.2, bay94Z + 4.5);
-  spaceportGroup.add(bay94Light);
 
   // 4. STARPORT CENTRAL CONTROL TOWER — Iconic skyline beacon in NE-Midtown block (34.5, 0, 54.0)
   const { group: ctrlTower, radarDish } = buildControlTower(tex);
@@ -1679,7 +1646,7 @@ export function buildMosEisleyExpansion(
   garagePad.position.y = 0.08;
   garage.add(garagePad);
 
-  const garageCanopy = buildStreetCanopy(7.6, 8.0, tex, 0xb88d59);
+  const garageCanopy = buildStreetCanopy(7.6, 8.0, tex, 0xe07b34);
   garageCanopy.position.set(0, 4.6, 0);
   garage.add(garageCanopy);
 
@@ -1736,7 +1703,7 @@ export function buildMosEisleyExpansion(
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const sx = Math.cos(a) * 10.6;
     const sz = 66 + Math.sin(a) * 10.6;
-    const stall = buildMarketStall(tex, [0xa64b2a, 0x3b635c, 0xc27d38, 0x7a482c][i]);
+    const stall = buildMarketStall(tex, [0xb24f20, 0x3b635c, 0xe07b34, 0xcc6528][i]);
     stall.position.set(sx, 0, sz);
     stall.rotation.y = -a + Math.PI * 0.5;
     spaceportGroup.add(stall);
@@ -1769,24 +1736,24 @@ export function buildMosEisleyExpansion(
   // 11. Dense Low-Rise Mos Eisley City Blocks — STRICTLY INSIDE BLOCKS, ZERO STREET OR TERRACE OVERLAPS!
   const cityBlocks = [
     // West of West Market Street (x <= -54) — NW block sized clear of adjacent alley houses
-    { x: -68.5, z: -11.5, w: 13.0, h: 7.4, d: 10.5, tint: 0xd7ba8e, domes: 2, banners: false },
-    { x: -69.5, z: 50.5, w: 17.0, h: 8.0, d: 15.0, tint: 0xcfb186, domes: 2, banners: true },
-    { x: -69.5, z: 79.0, w: 17.0, h: 8.6, d: 12.5, tint: 0xd9be96, domes: 2, banners: true },
+    { x: -68.5, z: -11.5, w: 13.0, h: 7.4, d: 10.5, tint: 0xe07b34, domes: 2, banners: false },
+    { x: -69.5, z: 50.5, w: 17.0, h: 8.0, d: 15.0, tint: 0xcc6528, domes: 2, banners: true },
+    { x: -69.5, z: 79.0, w: 17.0, h: 8.6, d: 12.5, tint: 0xf29f54, domes: 2, banners: true },
     // East of East Starport Road (x >= 54)
-    { x: 69.5, z: 22.5, w: 16.0, h: 7.2, d: 10.0, tint: 0xd4b68c, domes: 2, banners: false },
-    { x: 69.5, z: 80.5, w: 15.5, h: 7.6, d: 10.0, tint: 0xcfae84, domes: 2, banners: true },
+    { x: 69.5, z: 22.5, w: 16.0, h: 7.2, d: 10.0, tint: 0xe07b34, domes: 2, banners: false },
+    { x: 69.5, z: 80.5, w: 15.5, h: 7.6, d: 10.0, tint: 0xcc6528, domes: 2, banners: true },
     // SW Residential Dome Compound (strictly south of Freighter Row & north of SW spoke)
-    { x: -34.2, z: 74.8, w: 10.6, h: 7.4, d: 5.8, tint: 0xcba97a, domes: 2, banners: true },
+    { x: -34.2, z: 74.8, w: 10.6, h: 7.4, d: 5.8, tint: 0xcc6528, domes: 2, banners: true },
     // SE Residential / Customs Dome Compound (strictly south of Freighter Row & north of SE spoke)
-    { x: 34.2, z: 74.8, w: 10.6, h: 7.8, d: 5.8, tint: 0xd2b58b, domes: 2, banners: true },
+    { x: 34.2, z: 74.8, w: 10.6, h: 7.8, d: 5.8, tint: 0xe07b34, domes: 2, banners: true },
     // Inner SW/SE flank blocks hugging Great South Promenade (south of SW/SE spokes, north of Rim Blvd)
-    { x: -11.5, z: 82.8, w: 8.8, h: 6.8, d: 6.0, tint: 0xe0c8a0, domes: 1, banners: true },
-    { x: 11.5, z: 82.8, w: 8.8, h: 7.0, d: 6.0, tint: 0xd9be96, domes: 1, banners: true },
+    { x: -11.5, z: 82.8, w: 8.8, h: 6.8, d: 6.0, tint: 0xf29f54, domes: 1, banners: true },
+    { x: 11.5, z: 82.8, w: 8.8, h: 7.0, d: 6.0, tint: 0xe07b34, domes: 1, banners: true },
     // Southern Rim Boulevard Rowhouses (flush inside South Outer Wall z = 97.6..103.4)
-    { x: -69.5, z: 100.3, w: 19.0, h: 7.6, d: 5.4, tint: 0xd2b58b, domes: 2, banners: false },
-    { x: -24.5, z: 100.3, w: 20.0, h: 7.4, d: 5.4, tint: 0xd8bd94, domes: 2, banners: false },
-    { x: 24.5, z: 100.3, w: 20.0, h: 7.6, d: 5.4, tint: 0xcfad80, domes: 2, banners: false },
-    { x: 69.5, z: 100.3, w: 19.0, h: 7.8, d: 5.4, tint: 0xd4b68c, domes: 2, banners: false },
+    { x: -69.5, z: 100.3, w: 19.0, h: 7.6, d: 5.4, tint: 0xcc6528, domes: 2, banners: false },
+    { x: -24.5, z: 100.3, w: 20.0, h: 7.4, d: 5.4, tint: 0xe07b34, domes: 2, banners: false },
+    { x: 24.5, z: 100.3, w: 20.0, h: 7.6, d: 5.4, tint: 0xf29f54, domes: 2, banners: false },
+    { x: 69.5, z: 100.3, w: 19.0, h: 7.8, d: 5.4, tint: 0xe07b34, domes: 2, banners: false },
   ];
   cityBlocks.forEach((b) => {
     const bldg = buildArcadeBuilding(b.w, b.h, b.d, tex, {

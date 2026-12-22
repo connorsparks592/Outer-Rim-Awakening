@@ -298,19 +298,16 @@ export function createStarWarsCharacter(
 
   // Opaque inner base suit / flightsuit material (guarantees solid body silhouette everywhere!)
   const suitPbr = getClothPBR(secondary, primary, false, 0.2);
-  const bodySuitMat = new THREE.MeshStandardMaterial({
+  const bodySuitMat = new THREE.MeshPhongMaterial({
     map: suitPbr.map,
-    normalMap: suitPbr.normalMap,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: suitPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.04,
+    specular: 0x161616,
+    shininess: 10,
     side: THREE.FrontSide,
     emissive: new THREE.Color(rimTint),
     emissiveIntensity: 0.08,
   });
 
-  // Metallic armor & trim (catches RoomEnvironment reflections + warm amber cantina & desert sun)
+  // Metallic armor & trim (fast Phong specular highlights without CubeUV PBR overhead)
   const isTrooper = cfg.archetype === 'stormtrooper';
   const armorPbr = getArmorPBR(
     primary,
@@ -318,99 +315,75 @@ export function createStarWarsCharacter(
     isTrooper ? 0.12 : 0.26,
     Boolean(cfg.shoulderDecal)
   );
-  const armorMat = new THREE.MeshStandardMaterial({
+  const armorMat = new THREE.MeshPhongMaterial({
     map: armorPbr.map,
-    normalMap: armorPbr.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: armorPbr.roughnessMap,
-    metalnessMap: isTrooper ? null : armorPbr.metalnessMap ?? null,
-    roughness: isTrooper ? 0.72 : 0.92,
-    metalness: isTrooper ? 0.18 : 0.88,
+    specular: isTrooper ? 0xdbeafe : 0x94a3b8,
+    shininess: isTrooper ? 78 : 58,
     side: THREE.FrontSide,
     emissive: new THREE.Color(rimTint),
     emissiveIntensity: 0.08,
   });
   const trimPbr = getArmorPBR(accent, primary, 0.12, false);
-  const trimMetalMat = new THREE.MeshStandardMaterial({
+  const trimMetalMat = new THREE.MeshPhongMaterial({
     map: trimPbr.map,
-    normalMap: trimPbr.normalMap,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughnessMap: trimPbr.roughnessMap,
-    metalnessMap: trimPbr.metalnessMap,
-    roughness: 0.84,
-    metalness: 1.0,
+    specular: 0xcbd5e1,
+    shininess: 76,
     side: THREE.FrontSide,
     emissive: new THREE.Color(accent),
     emissiveIntensity: 0.06,
   });
   const darkMetalPbr = getArmorPBR(0x3e4754, accent, 0.22, false);
-  const darkMetalMat = new THREE.MeshStandardMaterial({
+  const darkMetalMat = new THREE.MeshPhongMaterial({
     map: darkMetalPbr.map,
-    normalMap: darkMetalPbr.normalMap,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: darkMetalPbr.roughnessMap,
-    metalnessMap: darkMetalPbr.metalnessMap,
-    roughness: 1.0,
-    metalness: 0.92,
+    specular: 0x64748b,
+    shininess: 52,
     side: THREE.FrontSide,
     emissive: new THREE.Color(0x161c24),
     emissiveIntensity: 0.08,
   });
 
-  // Thin layered cloth/ponchos/scarves/capes use DoubleSide + matte linen roughness
+  // Thin layered cloth/ponchos/scarves/capes use DoubleSide + matte linen shading
   const clothPbr = getClothPBR(cloth, accent, false, 0.26);
-  const clothMat = new THREE.MeshStandardMaterial({
+  const clothMat = new THREE.MeshPhongMaterial({
     map: clothPbr.map,
-    normalMap: clothPbr.normalMap,
-    normalScale: new THREE.Vector2(0.52, 0.52),
-    roughnessMap: clothPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.0,
+    specular: 0x111111,
+    shininess: 8,
     side: THREE.DoubleSide,
     emissive: new THREE.Color(rimTint),
     emissiveIntensity: 0.07,
   });
   const primaryClothPbr = getClothPBR(primary, accent, false, 0.22);
-  const primaryClothMat = new THREE.MeshStandardMaterial({
+  const primaryClothMat = new THREE.MeshPhongMaterial({
     map: primaryClothPbr.map,
-    normalMap: primaryClothPbr.normalMap,
-    normalScale: new THREE.Vector2(0.52, 0.52),
-    roughnessMap: primaryClothPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.0,
+    specular: 0x111111,
+    shininess: 8,
     side: THREE.DoubleSide,
     emissive: new THREE.Color(rimTint),
     emissiveIntensity: 0.07,
   });
   const leatherPbr = getClothPBR(secondary, accent, true, 0.26);
-  const leatherMat = new THREE.MeshStandardMaterial({
+  const leatherMat = new THREE.MeshPhongMaterial({
     map: leatherPbr.map,
-    normalMap: leatherPbr.normalMap,
-    normalScale: new THREE.Vector2(0.58, 0.58),
-    roughnessMap: leatherPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.06,
+    specular: 0x33221a,
+    shininess: 22,
     side: THREE.FrontSide,
     emissive: new THREE.Color(0x1c140e),
     emissiveIntensity: 0.07,
   });
   const skinPbr = getSkinPBR(skin, 0.78, false);
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: skinPbr.map,
-    normalMap: skinPbr.normalMap,
-    normalScale: new THREE.Vector2(0.32, 0.32),
-    roughnessMap: skinPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.0,
+    specular: 0x221a16,
+    shininess: 14,
     side: THREE.FrontSide,
     emissive: new THREE.Color(0x241610),
     emissiveIntensity: 0.05,
   });
-  const visorMat = new THREE.MeshStandardMaterial({
+  const visorMat = new THREE.MeshPhongMaterial({
     color: visorHex,
-    roughness: 0.08,
-    metalness: 0.28,
+    specular: 0xe2e8f0,
+    shininess: 95,
     side: THREE.FrontSide,
     emissive: new THREE.Color(cfg.visorStyle === 't_visor' ? 0x0e2a47 : visorHex),
     emissiveIntensity:
@@ -424,14 +397,10 @@ export function createStarWarsCharacter(
   // ==========================================================================
   if (cfg.archetype === 'protocol_droid') {
     const droidPbr = getDroidPBR(primary, accent);
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = new THREE.MeshPhongMaterial({
       map: droidPbr.map,
-      normalMap: droidPbr.normalMap,
-      normalScale: new THREE.Vector2(0.48, 0.48),
-      roughnessMap: droidPbr.roughnessMap,
-      metalnessMap: droidPbr.metalnessMap,
-      roughness: 0.88,
-      metalness: 1.0,
+      specular: 0xe2e8f0,
+      shininess: 78,
       side: THREE.FrontSide,
       emissive: new THREE.Color(rimTint),
       emissiveIntensity: 0.08,
@@ -1201,12 +1170,10 @@ export function createStarWarsCharacter(
       feminine: cfg.feminine,
       weathered: cfg.weathered,
     });
-    const faceMat = new THREE.MeshStandardMaterial({
+    const faceMat = new THREE.MeshPhongMaterial({
       map: faceTex,
-      normalMap: skinPbr.normalMap,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughness: 0.8,
-      metalness: 0.0,
+      specular: 0x1a1410,
+      shininess: 14,
       side: THREE.FrontSide,
       emissive: new THREE.Color(0x1f140d),
       emissiveIntensity: 0.05,
@@ -1246,10 +1213,10 @@ export function createStarWarsCharacter(
       head.add(ear);
     }
 
-    const hairMat = new THREE.MeshStandardMaterial({
+    const hairMat = new THREE.MeshPhongMaterial({
       color: hairHex,
-      roughness: 0.82,
-      metalness: 0.04,
+      specular: 0x1f1a16,
+      shininess: 16,
       side: THREE.FrontSide,
     });
     const cap = new THREE.Mesh(
@@ -1489,12 +1456,12 @@ export function createStarWarsCharacter(
     rArmObj.arm.add(pole);
     const canopy = new THREE.Mesh(
       new THREE.ConeGeometry(0.48, 0.19, 14, 1, true),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         color: 0x7c4f42,
         map: tex.tapestryBanner,
         side: THREE.DoubleSide,
-        roughness: 0.92,
-        metalness: 0.0,
+        specular: 0x111111,
+        shininess: 8,
       })
     );
     canopy.position.set(0, 0.06, 0.55);

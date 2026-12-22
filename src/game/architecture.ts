@@ -10,29 +10,20 @@ import {
   applyWorldPlaneUVs,
 } from './uvTiling';
 
-function makeSandstoneMat(tex: TextureLibrary, tint = 0xe6cfa8) {
-  return new THREE.MeshStandardMaterial({
+function makeSandstoneMat(tex: TextureLibrary, tint = 0xf29f54) {
+  return new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    normalScale: new THREE.Vector2(0.62, 0.62),
-    roughnessMap: tex.stoneWallRoughness,
-    roughness: 1.0,
-    metalness: 0.02,
     color: tint,
     vertexColors: true,
   });
 }
 
 function makeMetalMat(tex: TextureLibrary, tint = 0x8d887e, roughness = 0.42, metalness = 0.78) {
-  return new THREE.MeshStandardMaterial({
+  return new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.65, 0.65),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
     color: tint,
-    roughness: Math.min(1.0, Math.max(0.82, roughness * 2.1)),
-    metalness: Math.min(1.0, metalness * 1.15),
+    specular: metalness > 0.6 ? 0x94a3b8 : 0x5c554c,
+    shininess: Math.round(Math.max(12, Math.min(72, (1 - roughness) * 68))),
   });
 }
 
@@ -93,35 +84,23 @@ export function buildExteriorBlastDoor(
   const g = new THREE.Group();
   g.name = 'exterior_blast_door';
 
-  const frameMat = new THREE.MeshStandardMaterial({
+  const frameMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
     color: opts?.frameTint ?? 0x4f5864,
-    roughness: 0.88,
-    metalness: 0.68,
+    specular: 0x64748b,
+    shininess: 32,
   });
-  const leafMat = new THREE.MeshStandardMaterial({
+  const leafMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.65, 0.65),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
     color: opts?.leafTint ?? 0x737d89,
-    roughness: 0.82,
-    metalness: 0.62,
+    specular: 0x85909d,
+    shininess: 38,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
     color: opts?.trimTint ?? 0xb88d4f,
-    roughness: 0.58,
-    metalness: 0.82,
+    specular: 0xd4aa6a,
+    shininess: 54,
   });
   const backingMat = new THREE.MeshBasicMaterial({ color: 0x0b0907 });
 
@@ -272,7 +251,7 @@ export function buildExteriorBlastDoor(
 export function buildBalustradeRun(
   length: number,
   tex: TextureLibrary,
-  stoneTint = 0xd6ba92
+  stoneTint = 0xe07b34
 ): THREE.Group {
   const g = new THREE.Group();
   const stoneMat = makeSandstoneMat(tex, stoneTint);
@@ -342,7 +321,7 @@ export function buildStoneStaircase(
   tex: TextureLibrary
 ): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = makeSandstoneMat(tex, 0xd4b68c);
+  const stoneMat = makeSandstoneMat(tex, 0xe07b34);
   const stepH = height / steps;
   const stepD = runLength / steps;
 
@@ -414,25 +393,21 @@ export function buildArcadeBuilding(
   }
 ): THREE.Group {
   const g = new THREE.Group();
-  const wallTint = opts?.wallTint ?? 0xd8be96;
+  const wallTint = opts?.wallTint ?? 0xe07b34;
   const wallMat = makeSandstoneMat(tex, wallTint);
-  const trimMat = makeSandstoneMat(tex, 0xe4cca4);
+  const trimMat = makeSandstoneMat(tex, 0xf29f54);
   const pipeMat = makeMetalMat(tex, 0x62584d);
-  const awningMat = new THREE.MeshStandardMaterial({
+  const awningMat = new THREE.MeshLambertMaterial({
     map: tex.tarpStriped,
-    normalMap: tex.tarpNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    color: 0xf29f54,
     side: THREE.DoubleSide,
-    roughness: 0.94,
-    metalness: 0.0,
   });
-  const winMat = new THREE.MeshStandardMaterial({
+  const winMat = new THREE.MeshPhongMaterial({
     map: tex.stainedLatticeWindow,
     emissiveMap: tex.stainedLatticeEmissive,
     emissive: 0xffaa44,
     emissiveIntensity: 0.85,
-    roughness: 0.28,
-    metalness: 0.14,
+    shininess: 48,
   });
 
   // Main mud-plaster compound block with world-space proportional sandstone UVs
@@ -584,10 +559,8 @@ export function buildArcadeBuilding(
   addDesertFace(d, w, -Math.PI / 2);
 
   if (opts?.hasBanners) {
-    const bannerMat = new THREE.MeshStandardMaterial({
+    const bannerMat = new THREE.MeshLambertMaterial({
       map: tex.tapestryBanner,
-      roughness: 0.94,
-      metalness: 0.0,
       side: THREE.DoubleSide,
     });
     const ban = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 2.1), bannerMat);
@@ -605,22 +578,18 @@ export function buildStreetCanopy(
   width: number,
   length: number,
   tex: TextureLibrary,
-  tint = 0xd6b88e,
+  tint = 0xe07b34,
   poleHeight = 4.4,
   omitPoles = false
 ): THREE.Group {
   const g = new THREE.Group();
-  const tarpMat = new THREE.MeshStandardMaterial({
+  const tarpMat = new THREE.MeshLambertMaterial({
     map: tex.tarpStriped,
-    normalMap: tex.tarpNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
     color: tint,
     side: THREE.DoubleSide,
-    roughness: 0.94,
-    metalness: 0.0,
   });
   const poleMat = makeMetalMat(tex, 0x5c4a38);
-  const plinthMat = makeSandstoneMat(tex, 0xb89668);
+  const plinthMat = makeSandstoneMat(tex, 0xcc6528);
 
   const geo = applyWorldPlaneUVs(
     new THREE.PlaneGeometry(width, length, 6, 4),
@@ -665,8 +634,8 @@ export function buildStreetCanopy(
  */
 export function buildDockingBayRing(radius: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const wallMat = makeSandstoneMat(tex, 0xcfae84);
-  const trimMat = makeSandstoneMat(tex, 0xdfcaa4);
+  const wallMat = makeSandstoneMat(tex, 0xe07b34);
+  const trimMat = makeSandstoneMat(tex, 0xf29f54);
   const steelMat = makeMetalMat(tex, 0x5d6268);
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
   const floodMat = new THREE.MeshBasicMaterial({ color: 0xffe09a });
@@ -761,13 +730,12 @@ export function buildDockingBayRing(radius: number, tex: TextureLibrary): THREE.
 
   const baySign = new THREE.Mesh(
     new THREE.BoxGeometry(0.24, 1.0, 3.6),
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhongMaterial({
       map: tex.aurebeshSignCyan,
       emissiveMap: tex.aurebeshSignCyan,
       emissive: 0x38bdf8,
       emissiveIntensity: 1.1,
-      roughness: 0.25,
-      metalness: 0.35,
+      shininess: 48,
     })
   );
   baySign.position.set(gateX - 1.25, 5.8, 0);
@@ -804,18 +772,18 @@ export function buildDockingBayRing(radius: number, tex: TextureLibrary): THREE.
  */
 export function buildDowagerSpire(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = makeSandstoneMat(tex, 0xe8d2ad);
-  const trimStoneMat = makeSandstoneMat(tex, 0xd4ba92);
+  const stoneMat = makeSandstoneMat(tex, 0xf29f54);
+  const trimStoneMat = makeSandstoneMat(tex, 0xe07b34);
   const steelMat = makeMetalMat(tex, 0xa8aeb6, 0.36, 0.82);
   const darkSteelMat = makeMetalMat(tex, 0x5a636e, 0.46, 0.74);
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c52, roughness: 0.28, metalness: 0.88 });
-  const copperMat = new THREE.MeshStandardMaterial({ color: 0xb06b42, roughness: 0.34, metalness: 0.84 });
-  const waterMat = new THREE.MeshStandardMaterial({
+  const brassMat = new THREE.MeshPhongMaterial({ color: 0xc99c52, specular: 0xfde68a, shininess: 64 });
+  const copperMat = new THREE.MeshPhongMaterial({ color: 0xb06b42, specular: 0xfdba74, shininess: 56 });
+  const waterMat = new THREE.MeshPhongMaterial({
     color: 0x1c7ea0,
     emissive: 0x0b3a4f,
     emissiveIntensity: 0.5,
-    roughness: 0.14,
-    metalness: 0.12,
+    specular: 0x7dd3fc,
+    shininess: 88,
   });
   const glowMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
 
@@ -940,8 +908,8 @@ export function buildMosEisleyGateArch(
   opts?: { omitWalls?: boolean }
 ): THREE.Group {
   const g = new THREE.Group();
-  const wallMat = makeSandstoneMat(tex, 0xd4b88e);
-  const trimMat = makeSandstoneMat(tex, 0xe2ca9f);
+  const wallMat = makeSandstoneMat(tex, 0xe07b34);
+  const trimMat = makeSandstoneMat(tex, 0xf29f54);
   const steelMat = makeMetalMat(tex, 0x55524d);
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xffb347 });
 
@@ -1013,7 +981,7 @@ export function buildMosEisleyGateArch(
  */
 export function buildMesaButte(sx: number, sy: number, sz: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const mat = makeSandstoneMat(tex, 0xbc915e);
+  const mat = makeSandstoneMat(tex, 0xcc6528);
 
   const base = new THREE.Mesh(
     applyWorldCylinderUVs(
@@ -1054,8 +1022,8 @@ export function buildGonkDroid(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const shellMat = makeMetalMat(tex, 0x8e99a4, 0.38, 0.74);
   const trimMat = makeMetalMat(tex, 0x525c68, 0.44, 0.8);
-  const copperMat = new THREE.MeshStandardMaterial({ color: 0xa67048, roughness: 0.38, metalness: 0.82 });
-  const housingMat = new THREE.MeshStandardMaterial({ color: 0x1e252e, roughness: 0.55, metalness: 0.5 });
+  const copperMat = new THREE.MeshPhongMaterial({ color: 0xa67048, specular: 0xfdba74, shininess: 52 });
+  const housingMat = new THREE.MeshPhongMaterial({ color: 0x1e252e, specular: 0x64748b, shininess: 36 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
 
   // Lower chassis box + waist seam collar + upper power housing
@@ -1119,14 +1087,9 @@ export function buildGonkDroid(tex: TextureLibrary): THREE.Group {
  */
 export function buildFoliageTree(scale: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const barkMat = new THREE.MeshStandardMaterial({
+  const barkMat = new THREE.MeshLambertMaterial({
     map: tex.barkWood,
-    normalMap: tex.barkNormal,
-    normalScale: new THREE.Vector2(0.75, 0.75),
-    roughnessMap: tex.barkRoughness,
     color: 0x826546,
-    roughness: 1.0,
-    metalness: 0.02,
     vertexColors: true,
   });
   const leafCoolMat = new THREE.MeshLambertMaterial({
@@ -1178,9 +1141,9 @@ export function buildFoliageTree(scale: number, tex: TextureLibrary): THREE.Grou
  */
 export function buildOrnateStreetlamp(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const plinthMat = makeSandstoneMat(tex, 0xe0c8a0);
+  const plinthMat = makeSandstoneMat(tex, 0xf29f54);
   const poleMat = makeMetalMat(tex, 0x6b645c, 0.44, 0.76);
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc89e55, roughness: 0.28, metalness: 0.88 });
+  const brassMat = new THREE.MeshPhongMaterial({ color: 0xc89e55, specular: 0xfde68a, shininess: 64 });
   const glassMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0 });
 
   const base = new THREE.Mesh(
@@ -1228,16 +1191,12 @@ export function buildOrnateStreetlamp(tex: TextureLibrary): THREE.Group {
 export function buildMarketStall(tex: TextureLibrary, awningTint: number): THREE.Group {
   const g = new THREE.Group();
   const woodMat = makeMetalMat(tex, 0x6b513b);
-  const awningMat = new THREE.MeshStandardMaterial({
+  const awningMat = new THREE.MeshLambertMaterial({
     map: tex.tarpStriped,
-    normalMap: tex.tarpNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
     color: awningTint,
     side: THREE.DoubleSide,
-    roughness: 0.94,
-    metalness: 0.0,
   });
-  const counterMat = makeSandstoneMat(tex, 0xceb086);
+  const counterMat = makeSandstoneMat(tex, 0xe07b34);
 
   const counter = new THREE.Mesh(
     applyWorldBoxUVs(
@@ -1271,7 +1230,7 @@ export function buildMarketStall(tex: TextureLibrary, awningTint: number): THREE
   canopy.castShadow = true;
   g.add(canopy);
 
-  const stopperMat = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.85, metalness: 0.05 });
+  const stopperMat = new THREE.MeshLambertMaterial({ color: 0x5c3c24 });
   const amphoraPts = [
     new THREE.Vector2(0.004, 0),
     new THREE.Vector2(0.105, 0),
@@ -1290,12 +1249,12 @@ export function buildMarketStall(tex: TextureLibrary, awningTint: number): THREE
   ] as [number, number, number][]) {
     const jar = new THREE.Mesh(
       amphoraGeo,
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhongMaterial({
         color: col,
         emissive: col,
         emissiveIntensity: 0.12,
-        roughness: 0.2,
-        metalness: 0.08,
+        specular: 0xfde68a,
+        shininess: 68,
       })
     );
     jar.position.set(jx, 0.94, 0.18);
@@ -1318,8 +1277,14 @@ export function buildMarketStall(tex: TextureLibrary, awningTint: number): THREE
  */
 export function buildSkylineBackdrop(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = makeSandstoneMat(tex, 0xd4b78e);
-  const mesaMat = makeSandstoneMat(tex, 0xb88b58);
+  const stoneMat = makeSandstoneMat(tex, 0xe07b34);
+  const doubleStoneMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0xe07b34,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  });
+  const mesaMat = makeSandstoneMat(tex, 0xb24f20);
   const winMat = new THREE.MeshBasicMaterial({ color: 0xf7c96e });
 
   // Distant Outer Rim City Skyline strictly OUTSIDE the walled playable city (x in [-89,91], z in [-24,104.5])
@@ -1369,10 +1334,8 @@ export function buildSkylineBackdrop(tex: TextureLibrary): THREE.Group {
           5.5,
           TILE_METERS.STONE_WALL * 1.6
         ),
-        stoneMat
+        doubleStoneMat
       );
-      bayRing.material = stoneMat.clone();
-      bayRing.material.side = THREE.DoubleSide;
       bayRing.position.set(x, h + 1.5, z);
       g.add(bayRing);
     }
@@ -1436,32 +1399,22 @@ export function buildSkySkiff(tex: TextureLibrary): THREE.Group {
 
 export function buildShuttleModel(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({
+  const hullMat = new THREE.MeshPhongMaterial({
     color: 0xd0c6b8,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.62, 0.62),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: 0.92,
-    metalness: 0.9,
+    specular: 0x94a3b8,
+    shininess: 38,
   });
   const trimMat = makeMetalMat(tex, 0x9b4424, 0.42, 0.68);
   const darkMat = makeMetalMat(tex, 0x454d58, 0.46, 0.78);
-  const glassMat = new THREE.MeshStandardMaterial({
+  const glassMat = new THREE.MeshPhongMaterial({
     color: 0x0f172a,
     emissive: 0x0c4a6e,
     emissiveIntensity: 0.45,
-    roughness: 0.08,
-    metalness: 0.22,
+    specular: 0x7dd3fc,
+    shininess: 88,
   });
-  const glowMat = new THREE.MeshStandardMaterial({
-    color: 0x7dd3fc,
-    emissive: 0x0ea5e9,
-    emissiveIntensity: 1.5,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
 
   const hullShape = new THREE.Shape();
   hullShape.moveTo(-1.35, -0.8);
@@ -1571,13 +1524,7 @@ export function buildSpeederModel(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const bodyMat = makeMetalMat(tex, 0xb25b36, 0.36, 0.7);
   const darkMat = makeMetalMat(tex, 0x434a54, 0.48, 0.74);
-  const glowMat = new THREE.MeshStandardMaterial({
-    color: 0xfb923c,
-    emissive: 0xea580c,
-    emissiveIntensity: 1.4,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xfb923c });
 
   const hull = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.88, 3.6, 12), bodyMat);
   hull.rotation.x = Math.PI / 2;
@@ -1593,12 +1540,12 @@ export function buildSpeederModel(tex: TextureLibrary): THREE.Group {
 
   const windshield = new THREE.Mesh(
     new THREE.CylinderGeometry(0.68, 0.72, 0.4, 12, 1, true, -Math.PI * 0.4, Math.PI * 0.8),
-    new THREE.MeshStandardMaterial({
+    new THREE.MeshPhongMaterial({
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.56,
-      roughness: 0.08,
-      metalness: 0.2,
+      specular: 0xbae6fd,
+      shininess: 88,
       side: THREE.DoubleSide,
     })
   );

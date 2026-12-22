@@ -461,16 +461,15 @@ function buildHydraulicCrane(tex: TextureLibrary, accentHex = 0xc27d38): { group
 /**
  * Horizontal pressurized fuel tank cluster with saddle piers & manifold pipe.
  */
-function buildFuelTankCluster(tex: TextureLibrary, tint = 0xb49c79): THREE.Group {
+function buildFuelTankCluster(tex: TextureLibrary, tint = 0xe07b34): THREE.Group {
   const g = new THREE.Group();
   const tankMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: tint,
-    shininess: 38,
+    shininess: 36,
   });
   const pipeMat = new THREE.MeshPhongMaterial({ map: tex.metalPlating, color: 0x4b5563, shininess: 40 });
-  const stripeMat = new THREE.MeshPhongMaterial({ map: tex.cargoStripe, color: 0xa64b2a, shininess: 20 });
+  const stripeMat = new THREE.MeshPhongMaterial({ map: tex.cargoStripe, color: 0xb24f20, shininess: 20 });
 
   for (const dz of [-1.2, 1.2]) {
     const body = new THREE.Mesh(
@@ -514,7 +513,7 @@ function buildFuelTankCluster(tex: TextureLibrary, tint = 0xb49c79): THREE.Group
 function buildScaffoldingGantry(len: number, h: number, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const metalMat = new THREE.MeshPhongMaterial({ map: tex.metalPlating, color: 0x515861, shininess: 32 });
-  const deckMat = new THREE.MeshPhongMaterial({ map: tex.cargoStripe, color: 0x6b5a45, shininess: 18 });
+  const deckMat = new THREE.MeshLambertMaterial({ map: tex.cargoStripe, color: 0xb24f20 });
 
   const posts = Math.max(2, Math.round(len / 3.6) + 1);
   for (let i = 0; i < posts; i++) {
@@ -546,7 +545,7 @@ function buildScaffoldingGantry(len: number, h: number, tex: TextureLibrary): TH
 function buildCommsMast(height: number, tex: TextureLibrary, beaconColor = 0xff6b35): THREE.Group {
   const g = new THREE.Group();
   const metalMat = new THREE.MeshPhongMaterial({ map: tex.metalPlating, color: 0x4e5661, shininess: 40 });
-  const rustMat = new THREE.MeshPhongMaterial({ map: tex.stoneWallArcade, color: 0xa47d50, shininess: 14 });
+  const rustMat = new THREE.MeshLambertMaterial({ map: tex.stoneWallArcade, color: 0xcc6528 });
 
   const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.5, 2.2, 8), rustMat);
   plinth.position.y = 1.1;
@@ -590,11 +589,9 @@ function buildAlleyHouse(
   wallTint: number
 ): THREE.Group {
   const g = new THREE.Group();
-  const wallMat = new THREE.MeshPhongMaterial({
+  const wallMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
     color: wallTint,
-    shininess: 12,
     vertexColors: true,
   });
   const darkMat = new THREE.MeshBasicMaterial({ color: 0x1b1510 });
@@ -718,11 +715,9 @@ function buildAlleyHouse(
  */
 function buildExteriorStairMesh(ramp: StairRamp, tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshPhongMaterial({
+  const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xcfaa7b,
-    shininess: 12,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const spanX = ramp.maxX - ramp.minX;
@@ -849,16 +844,13 @@ export function buildMosEisleyDetails(
   const secSouthWards = makeSector('south_wards', 0, 88, 52);
   const secMidtown = makeSector('midtown_bazaar', 0, 48, 46);
 
-  const wallMat = new THREE.MeshPhongMaterial({
+  const wallMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xd5b78c,
-    shininess: 12,
+    color: 0xe07b34,
     vertexColors: true,
   });
   const metalMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
     color: 0x4f5761,
     shininess: 38,
   });
@@ -1010,8 +1002,8 @@ export function buildMosEisleyDetails(
   }
 
   // Overhead draped fabric & cable lines crisscrossing West/East Cantina Lanes
-  secCantina.add(buildOverheadLine(-15.5, 5.3, 3.0, -9.8, 5.1, 5.2, 0.72, [0xa64b2a, 0xd9a86c, 0x3b635c]));
-  secCantina.add(buildOverheadLine(-15.5, 5.5, 7.2, -10.2, 5.2, 8.8, 0.65, [0xc27d38, 0x8b4513, 0x5c6f68]));
+  secCantina.add(buildOverheadLine(-15.5, 5.3, 3.0, -9.8, 5.1, 5.2, 0.72, [0xb24f20, 0xf29f54, 0x3b635c]));
+  secCantina.add(buildOverheadLine(-15.5, 5.5, 7.2, -10.2, 5.2, 8.8, 0.65, [0xe07b34, 0x8b4513, 0x5c6f68]));
   secCantina.add(buildOverheadLine(10.2, 5.4, 10.6, 15.8, 5.3, 9.8, 0.68, null));
 
   // --------------------------------------------------------------------------
@@ -1028,27 +1020,27 @@ export function buildMosEisleyDetails(
     v: number;
   }[] = [
     // NW Smuggler's Warrens (North of Jawa Scrapyard, West of West Market St)
-    { sector: secWestAlleys, x: -57.5, z: -15.5, w: 6.2, h: 6.0, d: 6.8, tint: 0xcfaa7d, v: 0 },
-    { sector: secWestAlleys, x: -79.5, z: -2.0, w: 7.4, h: 7.2, d: 8.2, tint: 0xd9be96, v: 1 },
-    { sector: secWestAlleys, x: -56.5, z: -3.2, w: 5.4, h: 5.2, d: 5.2, tint: 0xc8a373, v: 2 },
+    { sector: secWestAlleys, x: -57.5, z: -15.5, w: 6.2, h: 6.0, d: 6.8, tint: 0xe07b34, v: 0 },
+    { sector: secWestAlleys, x: -79.5, z: -2.0, w: 7.4, h: 7.2, d: 8.2, tint: 0xf29f54, v: 1 },
+    { sector: secWestAlleys, x: -56.5, z: -3.2, w: 5.4, h: 5.2, d: 5.2, tint: 0xcc6528, v: 2 },
     // West Alley Switchback Pocket (between Grand Bazaar Ave & Freighter Row, x < -52)
-    { sector: secWestAlleys, x: -81.5, z: 35.0, w: 6.2, h: 6.8, d: 7.6, tint: 0xd4b68c, v: 3 },
-    { sector: secWestAlleys, x: -56.8, z: 45.2, w: 5.8, h: 5.8, d: 5.4, tint: 0xcfae84, v: 1 },
-    { sector: secWestAlleys, x: -82.0, z: 54.5, w: 6.0, h: 7.4, d: 8.0, tint: 0xd9c099, v: 0 },
+    { sector: secWestAlleys, x: -81.5, z: 35.0, w: 6.2, h: 6.8, d: 7.6, tint: 0xe07b34, v: 3 },
+    { sector: secWestAlleys, x: -56.8, z: 45.2, w: 5.8, h: 5.8, d: 5.4, tint: 0xcc6528, v: 1 },
+    { sector: secWestAlleys, x: -82.0, z: 54.5, w: 6.0, h: 7.4, d: 8.0, tint: 0xf29f54, v: 0 },
     // SW Backstreets & Ambush Pockets (z = 60..95, x < -52 & mid-SW)
-    { sector: secSwQuarter, x: -57.5, z: 72.5, w: 6.4, h: 6.4, d: 5.8, tint: 0xcba97a, v: 2 },
-    { sector: secSwQuarter, x: -82.0, z: 74.0, w: 6.2, h: 7.8, d: 7.4, tint: 0xd2b58b, v: 3 },
-    { sector: secSwQuarter, x: -57.8, z: 85.0, w: 6.0, h: 5.8, d: 5.2, tint: 0xd9be96, v: 0 },
-    { sector: secSwQuarter, x: -81.8, z: 86.5, w: 6.4, h: 6.8, d: 6.4, tint: 0xcfaa7d, v: 1 },
-    { sector: secSwQuarter, x: -34.0, z: 85.5, w: 7.2, h: 6.2, d: 5.0, tint: 0xd5b78c, v: 2 },
+    { sector: secSwQuarter, x: -57.5, z: 72.5, w: 6.4, h: 6.4, d: 5.8, tint: 0xe07b34, v: 2 },
+    { sector: secSwQuarter, x: -82.0, z: 74.0, w: 6.2, h: 7.8, d: 7.4, tint: 0xcc6528, v: 3 },
+    { sector: secSwQuarter, x: -57.8, z: 85.0, w: 6.0, h: 5.8, d: 5.2, tint: 0xf29f54, v: 0 },
+    { sector: secSwQuarter, x: -81.8, z: 86.5, w: 6.4, h: 6.8, d: 6.4, tint: 0xe07b34, v: 1 },
+    { sector: secSwQuarter, x: -34.0, z: 85.5, w: 7.2, h: 6.2, d: 5.0, tint: 0xcc6528, v: 2 },
     // SE Repair & Cargo Alleys
-    { sector: secSeQuarter, x: 56.5, z: 83.5, w: 5.8, h: 5.8, d: 5.2, tint: 0xcba97a, v: 1 },
-    { sector: secSeQuarter, x: 83.0, z: 81.5, w: 6.4, h: 7.4, d: 7.8, tint: 0xd8bd94, v: 0 },
-    { sector: secSeQuarter, x: 34.0, z: 85.5, w: 7.0, h: 6.0, d: 5.0, tint: 0xd1b184, v: 3 },
+    { sector: secSeQuarter, x: 56.5, z: 83.5, w: 5.8, h: 5.8, d: 5.2, tint: 0xe07b34, v: 1 },
+    { sector: secSeQuarter, x: 83.0, z: 81.5, w: 6.4, h: 7.4, d: 7.8, tint: 0xf29f54, v: 0 },
+    { sector: secSeQuarter, x: 34.0, z: 85.5, w: 7.0, h: 6.0, d: 5.0, tint: 0xcc6528, v: 3 },
     // East Alley Flanking Blocks (North & South of Docking Bay 94)
-    { sector: secEastDocks, x: 83.5, z: -12.5, w: 6.6, h: 7.0, d: 8.8, tint: 0xd4b68c, v: 2 },
-    { sector: secEastDocks, x: 58.2, z: -16.8, w: 7.2, h: 6.2, d: 5.6, tint: 0xc8a373, v: 0 },
-    { sector: secEastDocks, x: 83.5, z: 24.5, w: 6.0, h: 6.6, d: 6.8, tint: 0xd9be96, v: 1 },
+    { sector: secEastDocks, x: 83.5, z: -12.5, w: 6.6, h: 7.0, d: 8.8, tint: 0xe07b34, v: 2 },
+    { sector: secEastDocks, x: 58.2, z: -16.8, w: 7.2, h: 6.2, d: 5.6, tint: 0xcc6528, v: 0 },
+    { sector: secEastDocks, x: 83.5, z: 24.5, w: 6.0, h: 6.6, d: 6.8, tint: 0xf29f54, v: 1 },
   ];
 
   alleyDefs.forEach((b) => {
@@ -1065,10 +1057,10 @@ export function buildMosEisleyDetails(
 
   // Overhead laundry lines & tangled power cables anchored between opposing Smuggler's Alley walls
   [
-    { sec: secWestAlleys, p: [-78, 5.2, -10, -61, 5.5, -13], cloth: [0xa64b2a, 0xd9a86c, 0x3b635c] },
-    { sec: secWestAlleys, p: [-76, 5.4, -1, -60, 5.1, -3], cloth: [0xc27d38, 0x8d4a2d, 0xd9cbb8] },
-    { sec: secSwQuarter, p: [-78, 5.4, 72, -61, 5.1, 73], cloth: [0x3b635c, 0xa64b2a, 0xc2925e] },
-    { sec: secSwQuarter, p: [-78, 5.3, 85, -61, 5.0, 84], cloth: [0xc27d38, 0x5c6670] },
+    { sec: secWestAlleys, p: [-78, 5.2, -10, -61, 5.5, -13], cloth: [0xb24f20, 0xf29f54, 0x3b635c] },
+    { sec: secWestAlleys, p: [-76, 5.4, -1, -60, 5.1, -3], cloth: [0xe07b34, 0xcc6528, 0xf29f54] },
+    { sec: secSwQuarter, p: [-78, 5.4, 72, -61, 5.1, 73], cloth: [0x3b635c, 0xb24f20, 0xe07b34] },
+    { sec: secSwQuarter, p: [-78, 5.3, 85, -61, 5.0, 84], cloth: [0xe07b34, 0x5c6670] },
     { sec: secSeQuarter, p: [61.2, 5.1, 81.5, 80.2, 5.4, 81.0], cloth: null },
     { sec: secEastDocks, p: [62, 5.3, -15, 80, 5.6, -11], cloth: null },
   ].forEach((ln) => {
@@ -1112,10 +1104,10 @@ export function buildMosEisleyDetails(
 
   // Horizontal pressurized fuel tank clusters (clear of roads, Bay 7, crawler & floodlights!)
   [
-    { x: 79.0, z: 14.5, yaw: 0, tint: 0xb99d77, sec: secEastDocks },
-    { x: 78.8, z: -4.5, yaw: Math.PI * 0.5, tint: 0xa68964, sec: secEastDocks },
+    { x: 79.0, z: 14.5, yaw: 0, tint: 0xe07b34, sec: secEastDocks },
+    { x: 78.8, z: -4.5, yaw: Math.PI * 0.5, tint: 0xcc6528, sec: secEastDocks },
     { x: 79.5, z: 56.5, yaw: Math.PI * 0.5, tint: 0x9aa2ab, sec: secSeQuarter },
-    { x: -79.5, z: 25.5, yaw: Math.PI * 0.5, tint: 0x8d6346, sec: secWestAlleys },
+    { x: -79.5, z: 25.5, yaw: Math.PI * 0.5, tint: 0xb24f20, sec: secWestAlleys },
   ].forEach((ft) => {
     const cluster = buildFuelTankCluster(tex, ft.tint);
     cluster.position.set(ft.x, 0, ft.z);
@@ -1238,10 +1230,8 @@ export function buildMosEisleyDetails(
     [-31.2, 4.2, 57.5, 0.75, 0.3], [-15.2, 0, 87.5, 0.9, 0.4], [15.5, 0, 87.5, 0.95, -0.2],
     [-25.5, 0, 96.2, 1.0, 0.1], [25.5, 0, 96.2, 0.95, -0.4],
   ];
-  const instCrateMat = new THREE.MeshStandardMaterial({
+  const instCrateMat = new THREE.MeshLambertMaterial({
     map: tex.cargoStripe,
-    roughness: 0.72,
-    metalness: 0.18,
   });
   const instCrateGeo = new THREE.BoxGeometry(1.18, 0.92, 1.02);
   const instCrates = new THREE.InstancedMesh(instCrateGeo, instCrateMat, cratePositions.length);
@@ -1249,7 +1239,7 @@ export function buildMosEisleyDetails(
   instCrates.receiveShadow = true;
   const dummy = new THREE.Object3D();
   const cColor = new THREE.Color();
-  const cratePalette = [0xa67346, 0x626b75, 0x8f4e30, 0xbf925a, 0x4b6a64];
+  const cratePalette = [0xe07b34, 0x626b75, 0xcc6528, 0xf29f54, 0x4b6a64];
   cratePositions.forEach(([x, y, z, s, yaw], i) => {
     dummy.position.set(x, y + 0.46 * s, z);
     dummy.rotation.set(0, yaw, 0);
@@ -1274,16 +1264,16 @@ export function buildMosEisleyDetails(
     [77.8, 0, 73.2, 0.96], [15.8, 0, 15.2, 0.9], [-18.0, 0, 17.5, 0.92],
     [19.2, 0, 41.2, 1.0], [-20.0, 0, 44.2, 1.0], [-14.2, 0, 88.2, 0.94], [14.2, 0, 88.2, 0.96],
   ];
-  const instDrumMat = new THREE.MeshStandardMaterial({
+  const instDrumMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
-    roughness: 0.56,
-    metalness: 0.42,
+    specular: 0x64748b,
+    shininess: 38,
   });
   const instDrumGeo = new THREE.CylinderGeometry(0.32, 0.33, 1.0, 9);
   const instDrums = new THREE.InstancedMesh(instDrumGeo, instDrumMat, drumSpots.length);
   instDrums.castShadow = false;
   instDrums.receiveShadow = true;
-  const drumPalette = [0x823e27, 0x3b635c, 0x4f565f, 0xb4783a];
+  const drumPalette = [0xb24f20, 0x3b635c, 0x4f565f, 0xe07b34];
   drumSpots.forEach(([x, y, z, s], i) => {
     dummy.position.set(x, y + 0.5 * s, z);
     dummy.rotation.set(0, i * 0.7, 0);
@@ -1308,11 +1298,11 @@ export function buildMosEisleyDetails(
     [-34.0, 6.5, 85.5, 0.2], [-69.5, 8.2, 50.5, 1.5], [69.5, 7.8, 80.5, -1.4],
   ];
   const instDishGeo = new THREE.CylinderGeometry(0.95, 0.26, 0.34, 9);
-  const instDishMat = new THREE.MeshStandardMaterial({
+  const instDishMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
     color: 0xbac2cb,
-    roughness: 0.48,
-    metalness: 0.55,
+    specular: 0x94a3b8,
+    shininess: 46,
   });
   const instDishes = new THREE.InstancedMesh(instDishGeo, instDishMat, dishSpots.length);
   dishSpots.forEach(([x, y, z, yaw], i) => {
@@ -1409,7 +1399,7 @@ export function buildMosEisleyDetails(
 
   // Swirling dust devils & heat shimmer cones in wide sun-baked squares
   const dustMat = new THREE.MeshBasicMaterial({
-    color: 0xe6c896,
+    color: 0xf29f54,
     transparent: true,
     opacity: 0.13,
     depthWrite: false,
@@ -1604,7 +1594,7 @@ export function buildMosEisleyDetails(
   // --------------------------------------------------------------------------
   // K. SECTOR VISIBILITY CULLING (DISTANCE + GENEROUS HYSTERESIS)
   // --------------------------------------------------------------------------
-  const updateSectorCulling = (camX: number, camZ: number, maxDist = 84) => {
+  const updateSectorCulling = (camX: number, camZ: number, maxDist = 64) => {
     for (const sec of sectors) {
       const d = Math.hypot(camX - sec.cx, camZ - sec.cz) - sec.radius;
       const show = sec.group.visible ? d <= maxDist + 14 : d <= maxDist;

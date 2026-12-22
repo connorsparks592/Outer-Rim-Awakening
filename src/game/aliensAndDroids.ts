@@ -69,37 +69,25 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
   if (kind === 'astromech_blue' || kind === 'astromech_red' || kind === 'astromech_ochre') {
     const accent = kind === 'astromech_blue' ? 0x1d4ed8 : kind === 'astromech_red' ? 0xb91c1c : 0xd97706;
     const bodyPbr = getDroidPBR(0xe2e8f0, accent);
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = new THREE.MeshPhongMaterial({
       color: 0xffffff,
       map: bodyPbr.map,
-      normalMap: bodyPbr.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: bodyPbr.roughnessMap,
-      metalnessMap: bodyPbr.metalnessMap,
-      roughness: 0.88,
-      metalness: 0.92,
+      specular: 0x94a3b8,
+      shininess: 58,
     });
-    const trimMat = new THREE.MeshStandardMaterial({
+    const trimMat = new THREE.MeshPhongMaterial({
       color: accent,
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
-      roughness: 0.85,
-      metalness: 0.95,
+      specular: 0xcbd5e1,
+      shininess: 68,
     });
-    const domeMat = new THREE.MeshStandardMaterial({
+    const domeMat = new THREE.MeshPhongMaterial({
       color: kind === 'astromech_blue' ? 0xcbd5e1 : 0xf1f5f9,
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.38, 0.38),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
-      roughness: 0.72,
-      metalness: 1.0,
+      specular: 0xe2e8f0,
+      shininess: 88,
     });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.45 });
+    const darkMat = new THREE.MeshPhongMaterial({ color: 0x1e293b, specular: 0x475569, shininess: 35 });
     const blinkMat = new THREE.MeshBasicMaterial({ color: kind === 'astromech_red' ? 0xfbbf24 : 0xef4444 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
@@ -204,17 +192,13 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
   if (kind === 'protocol_gold' || kind === 'protocol_silver') {
     const baseHex = kind === 'protocol_gold' ? 0xd4a64a : 0xcbd5e1;
     const metalPbr = getArmorPBR(baseHex, 0x334155, 0.18, false);
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshPhongMaterial({
       color: 0xffffff,
       map: metalPbr.map,
-      normalMap: metalPbr.normalMap,
-      normalScale: new THREE.Vector2(0.42, 0.42),
-      roughnessMap: metalPbr.roughnessMap,
-      metalnessMap: metalPbr.metalnessMap,
-      roughness: 0.72,
-      metalness: 1.0,
+      specular: kind === 'protocol_gold' ? 0xffe4a0 : 0xe2e8f0,
+      shininess: 85,
     });
-    const wireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.68, metalness: 0.48 });
+    const wireMat = new THREE.MeshPhongMaterial({ color: 0x1e293b, specular: 0x475569, shininess: 38 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
 
     group.add(makeBlobShadow(tex.blobShadow, 0.42));
@@ -273,15 +257,11 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
   }
 
   if (kind === 'hover_probe') {
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = new THREE.MeshPhongMaterial({
       color: 0x334155,
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
-      roughness: 0.84,
-      metalness: 0.96,
+      specular: 0x94a3b8,
+      shininess: 68,
     });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
     group.add(makeBlobShadow(tex.blobShadow, 0.36));
@@ -311,15 +291,11 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
   }
 
   // MSE-6 Mouse Droid zipping along streets
-  const shellMat = new THREE.MeshStandardMaterial({
+  const shellMat = new THREE.MeshPhongMaterial({
     color: 0x2a303c,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.4, 0.4),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: 0.9,
-    metalness: 0.9,
+    specular: 0x64748b,
+    shininess: 55,
   });
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.44), shellMat);
   body.position.y = 0.11;
@@ -350,37 +326,25 @@ export function buildCustomCompanionDroid(
 
   if (type === 'astromech') {
     const bodyPbr = getDroidPBR(bodyHex, accentHex);
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = new THREE.MeshPhongMaterial({
       color: 0xffffff,
       map: bodyPbr.map,
-      normalMap: bodyPbr.normalMap,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: bodyPbr.roughnessMap,
-      metalnessMap: bodyPbr.metalnessMap,
-      roughness: 0.85,
-      metalness: 0.94,
+      specular: 0x94a3b8,
+      shininess: 60,
     });
-    const trimMat = new THREE.MeshStandardMaterial({
+    const trimMat = new THREE.MeshPhongMaterial({
       color: accentHex,
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.42, 0.42),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
-      roughness: 0.82,
-      metalness: 0.96,
+      specular: 0xcbd5e1,
+      shininess: 68,
     });
-    const domeMat = new THREE.MeshStandardMaterial({
+    const domeMat = new THREE.MeshPhongMaterial({
       color: bodyHex === 0x2b313c ? 0x3b4252 : 0xdbe3ec,
       map: tex.metalPlating,
-      normalMap: tex.metalPlatingNormal,
-      normalScale: new THREE.Vector2(0.38, 0.38),
-      roughnessMap: tex.metalPlatingRoughness,
-      metalnessMap: tex.metalPlatingMetalness,
-      roughness: 0.72,
-      metalness: 1.0,
+      specular: 0xe2e8f0,
+      shininess: 85,
     });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.45 });
+    const darkMat = new THREE.MeshPhongMaterial({ color: 0x1e293b, specular: 0x475569, shininess: 35 });
     const blinkMat = new THREE.MeshBasicMaterial({ color: accentHex });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
 
@@ -473,27 +437,19 @@ export function buildCustomCompanionDroid(
 
   // Customizable Protocol Droid
   const metalPbr = getArmorPBR(bodyHex, accentHex, 0.16, false);
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: metalPbr.map,
-    normalMap: metalPbr.normalMap,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    roughnessMap: metalPbr.roughnessMap,
-    metalnessMap: metalPbr.metalnessMap,
-    roughness: 0.74,
-    metalness: 1.0,
+    specular: 0xe2e8f0,
+    shininess: 82,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = new THREE.MeshPhongMaterial({
     color: accentHex,
     map: tex.metalPlating,
-    normalMap: tex.metalPlatingNormal,
-    normalScale: new THREE.Vector2(0.42, 0.42),
-    roughnessMap: tex.metalPlatingRoughness,
-    metalnessMap: tex.metalPlatingMetalness,
-    roughness: 0.82,
-    metalness: 0.96,
+    specular: 0xcbd5e1,
+    shininess: 68,
   });
-  const wireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.68, metalness: 0.48 });
+  const wireMat = new THREE.MeshPhongMaterial({ color: 0x1e293b, specular: 0x475569, shininess: 38 });
   const blinkMat = new THREE.MeshBasicMaterial({ color: accentHex === 0x475569 ? 0xfef08a : accentHex });
 
   group.add(makeBlobShadow(tex.blobShadow, 0.4));
@@ -585,36 +541,27 @@ export function buildAlienNPC(
 
   const tunicPbr = getClothPBR(tunicHex, 0x271e16, false, 0.26);
   const trouserPbr = getClothPBR(0x3a2e25, 0x1e1610, false, 0.34);
-  const tunicMat = new THREE.MeshStandardMaterial({
+  const tunicMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: tunicPbr.map,
-    normalMap: tunicPbr.normalMap,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: tunicPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.0,
+    specular: 0x141414,
+    shininess: 10,
   });
-  const trouserMat = new THREE.MeshStandardMaterial({
+  const trouserMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: trouserPbr.map,
-    normalMap: trouserPbr.normalMap,
-    normalScale: new THREE.Vector2(0.5, 0.5),
-    roughnessMap: trouserPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.0,
+    specular: 0x141414,
+    shininess: 10,
   });
   const isReptilian = species === 'rodian' || species === 'trandoshan';
   const skinPbr = getSkinPBR(skinHex, species === 'rodian' ? 0.58 : 0.78, isReptilian);
-  const skinMat = new THREE.MeshStandardMaterial({
+  const skinMat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
     map: skinPbr.map,
-    normalMap: skinPbr.normalMap,
-    normalScale: new THREE.Vector2(isReptilian ? 0.55 : 0.34, isReptilian ? 0.55 : 0.34),
-    roughnessMap: skinPbr.roughnessMap,
-    roughness: 1.0,
-    metalness: 0.02,
+    specular: 0x222222,
+    shininess: isReptilian ? 22 : 14,
   });
-  const bootMat = new THREE.MeshStandardMaterial({ color: 0x3a2417, roughness: 0.68, metalness: 0.06 });
+  const bootMat = new THREE.MeshPhongMaterial({ color: 0x3a2417, specular: 0x33221a, shininess: 22 });
   const eyeGloss = new THREE.MeshBasicMaterial({ color: 0x05070a });
   const amberEye = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 

@@ -342,7 +342,6 @@ export interface SlotMachineObject {
   reelAngles: [number, number, number];
   reelSpeeds: [number, number, number];
   spinTimer: number;
-  jackpotLight: THREE.PointLight;
   pos: THREE.Vector3;
   cost: number;
   resultIndices: [number, number, number];
@@ -479,11 +478,6 @@ function buildSlotMachine(
   coins.position.set(0, 0.49, 0.46);
   group.add(coins);
 
-  // Jackpot Beacon Light
-  const jackpotLight = new THREE.PointLight(0xf59e0b, 0, 8, 1.8);
-  jackpotLight.position.set(0, 2.1, 0.5);
-  group.add(jackpotLight);
-
   addGroundContactShadow(group, tex.blobShadow, 0.78, 0.72, 0.55);
 
   return {
@@ -495,7 +489,6 @@ function buildSlotMachine(
     reelAngles: [0, 0, 0],
     reelSpeeds: [0, 0, 0],
     spinTimer: 0,
-    jackpotLight,
     pos: new THREE.Vector3(x, 0, z),
     cost,
     resultIndices: [0, 0, 0],
@@ -571,6 +564,7 @@ export function buildCasinoInteriorGroup(tex: TextureLibrary): {
   citizens: CitizenActor[];
   holoRings: THREE.Mesh[];
   slotMachines: SlotMachineObject[];
+  slotJackpotLight: THREE.PointLight;
   tablePositions: { id: string; x: number; z: number; label: string }[];
 } {
   const group = new THREE.Group();
@@ -773,9 +767,9 @@ export function buildCasinoInteriorGroup(tex: TextureLibrary): {
   slotArch.position.set(21.5, 5.2, -4.8);
   group.add(slotArch);
 
-  const slotLight = new THREE.PointLight(0xf59e0b, 28, 22, 1.4);
-  slotLight.position.set(21.5, 4.8, -4.8);
-  group.add(slotLight);
+  const slotJackpotLight = new THREE.PointLight(0xf59e0b, 0, 14, 1.6);
+  slotJackpotLight.position.set(21.5, 2.2, -4.8);
+  group.add(slotJackpotLight);
 
   // ==========================================================================
   // 5. WEST WING: LUXURY VIP LOUNGE & CANTINA BAR
@@ -891,21 +885,13 @@ export function buildCasinoInteriorGroup(tex: TextureLibrary): {
   chanRing.position.set(0, 10.5, 0);
   group.add(chanRing);
 
-  const centerChandelier = new THREE.PointLight(0xfff1cf, 48, 45, 1.2);
+  const centerChandelier = new THREE.PointLight(0xfff1cf, 52, 48, 1.2);
   centerChandelier.position.set(0, 10.0, 0);
   group.add(centerChandelier);
 
-  const pitGlow = new THREE.PointLight(0x10b981, 32, 28, 1.4);
+  const pitGlow = new THREE.PointLight(0x10b981, 34, 30, 1.4);
   pitGlow.position.set(0, 4.5, 0);
   group.add(pitGlow);
-
-  const barLight = new THREE.PointLight(0x38bdf8, 28, 26, 1.4);
-  barLight.position.set(-20.5, 5.5, 0);
-  group.add(barLight);
-
-  const stageLight = new THREE.PointLight(0xf43f5e, 32, 28, 1.3);
-  stageLight.position.set(0, 6.5, 22.5);
-  group.add(stageLight);
 
   // Strolling High-Roller Patrons
   [
@@ -929,6 +915,6 @@ export function buildCasinoInteriorGroup(tex: TextureLibrary): {
     });
   });
 
-  return { group, circles, boxes, citizens, holoRings, slotMachines, tablePositions };
+  return { group, circles, boxes, citizens, holoRings, slotMachines, slotJackpotLight, tablePositions };
 }
 

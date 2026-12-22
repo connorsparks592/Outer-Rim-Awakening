@@ -168,8 +168,8 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   const [cbRC, cbR] = makeCanvas(512, 512);
   const [cbSC, cbS] = makeCanvas(512, 512);
 
-  // Pale windblown Tatooine sand filling joints cleanly (high roughness 0.94)
-  cb.fillStyle = '#c8aa7c';
+  // Warm orange-ochre windblown Tatooine sand filling joints cleanly
+  cb.fillStyle = '#b85c24';
   cb.fillRect(0, 0, 512, 512);
   cbH.fillStyle = '#5c5c5c';
   cbH.fillRect(0, 0, 512, 512);
@@ -178,7 +178,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   cbS.fillStyle = '#181818';
   cbS.fillRect(0, 0, 512, 512);
 
-  // Varied limestone paving slabs (organic running-bond ashlar — no rigid waffle grid!)
+  // Varied orange-sandstone paving slabs (organic running-bond ashlar)
   const cbRows = 8;
   const cbRowH = 512 / cbRows;
   for (let r = 0; r < cbRows; r++) {
@@ -191,17 +191,17 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
       const cx = x + w * 0.5;
       const cy = y + h * 0.5;
 
-      // Sun-bleached pale sandstone buff / cream-ochre slab tones
-      const tone = (rand() - 0.5) * 28;
-      const warm = rand() * 14;
-      const baseR = Math.round(196 + tone + warm * 0.5);
-      const baseG = Math.round(170 + tone + warm * 0.25);
-      const baseB = Math.round(132 + tone * 0.85);
+      // Sun-baked orange sandstone & apricot-ochre slab tones
+      const tone = (rand() - 0.5) * 26;
+      const warm = rand() * 16;
+      const baseR = Math.round(226 + tone * 0.8 + warm * 0.45);
+      const baseG = Math.round(132 + tone * 0.75 + warm * 0.25);
+      const baseB = Math.round(62 + tone * 0.5);
 
       const sg = cb.createLinearGradient(x, y, x + w, y + h);
-      sg.addColorStop(0, `rgb(${Math.min(240, baseR + 12)}, ${Math.min(224, baseG + 10)}, ${Math.min(198, baseB + 8)})`);
+      sg.addColorStop(0, `rgb(${Math.min(248, baseR + 14)}, ${Math.min(182, baseG + 14)}, ${Math.min(118, baseB + 12)})`);
       sg.addColorStop(0.55, `rgb(${baseR}, ${baseG}, ${baseB})`);
-      sg.addColorStop(1, `rgb(${Math.max(115, baseR - 18)}, ${Math.max(96, baseG - 16)}, ${Math.max(70, baseB - 14)})`);
+      sg.addColorStop(1, `rgb(${Math.max(145, baseR - 22)}, ${Math.max(72, baseG - 18)}, ${Math.max(28, baseB - 12)})`);
 
       const drawRoundedSlab = (ctx: CanvasRenderingContext2D, sx: number, sy: number, sw: number, sh: number, rad: number) => {
         ctx.beginPath();
@@ -261,7 +261,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
       if (rand() > 0.45) {
         const dg = cb.createRadialGradient(cx, cy, 4, cx, cy, 24 + rand() * 24);
         const isDust = rand() > 0.35;
-        dg.addColorStop(0, isDust ? 'rgba(226, 198, 154, 0.26)' : 'rgba(92, 72, 50, 0.18)');
+        dg.addColorStop(0, isDust ? 'rgba(246, 174, 102, 0.28)' : 'rgba(138, 66, 28, 0.18)');
         dg.addColorStop(1, 'rgba(0,0,0,0)');
         cb.fillStyle = dg;
         cb.fillRect(cx - 48, cy - 48, 96, 96);
@@ -292,9 +292,9 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
     const sw2 = 80 + rand() * 190;
     const sx = rand() * 512;
     const g = cb.createLinearGradient(sx, sy, sx + sw2, sy + 18);
-    g.addColorStop(0, 'rgba(232, 206, 162, 0)');
-    g.addColorStop(0.5, 'rgba(232, 206, 162, 0.19)');
-    g.addColorStop(1, 'rgba(232, 206, 162, 0)');
+    g.addColorStop(0, 'rgba(244, 166, 92, 0)');
+    g.addColorStop(0.5, 'rgba(244, 166, 92, 0.22)');
+    g.addColorStop(1, 'rgba(244, 166, 92, 0)');
     cb.fillStyle = g;
     cb.fillRect(sx, sy, sw2, 8 + rand() * 14);
 
@@ -309,7 +309,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   for (let i = 0; i < 7500; i++) {
     const px = rand() * 512;
     const py = rand() * 512;
-    cb.fillStyle = rand() > 0.48 ? 'rgba(255, 244, 224, 0.13)' : 'rgba(104, 78, 48, 0.11)';
+    cb.fillStyle = rand() > 0.48 ? 'rgba(255, 206, 146, 0.14)' : 'rgba(142, 68, 28, 0.12)';
     cb.fillRect(px, py, 1.5 + rand() * 2.2, 1.5 + rand() * 1.4);
     if (i % 2 === 0) {
       cbR.fillStyle = rand() > 0.45 ? 'rgba(236, 236, 236, 0.25)' : 'rgba(170, 170, 170, 0.22)';
@@ -330,11 +330,11 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   const [swSC, swS] = makeCanvas(512, 512);
 
   const swGrad = sw.createLinearGradient(0, 0, 0, 512);
-  swGrad.addColorStop(0.0, '#edd9b8'); // Sun-bleached upper parapet plaster
-  swGrad.addColorStop(0.14, '#dcc39b'); // Subtle cornice shadow band
-  swGrad.addColorStop(0.48, '#d4b88d'); // Warm cream-ochre Tatooine stucco
-  swGrad.addColorStop(0.78, '#b8976b'); // Weathered mid wall
-  swGrad.addColorStop(1.0, '#8e7049'); // Sand-blasted dusty plinth base
+  swGrad.addColorStop(0.0, '#f2a860'); // Sun-lit apricot upper parapet plaster
+  swGrad.addColorStop(0.14, '#e5883e'); // Warm orange cornice band
+  swGrad.addColorStop(0.48, '#d8722c'); // Rich orange-sand Tatooine stucco
+  swGrad.addColorStop(0.78, '#b85822'); // Weathered ochre mid wall
+  swGrad.addColorStop(1.0, '#8e4018'); // Terracotta dusty plinth base
   sw.fillStyle = swGrad;
   sw.fillRect(0, 0, 512, 512);
 
@@ -357,7 +357,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
     const r = 24 + rand() * 68;
     const mg = sw.createRadialGradient(px, py, 2, px, py, r);
     const light = rand() > 0.45;
-    mg.addColorStop(0, light ? 'rgba(255, 244, 222, 0.16)' : 'rgba(98, 70, 40, 0.16)');
+    mg.addColorStop(0, light ? 'rgba(255, 204, 146, 0.18)' : 'rgba(136, 58, 22, 0.16)');
     mg.addColorStop(1, 'rgba(0,0,0,0)');
     sw.fillStyle = mg;
     sw.fillRect(px - r, py - r, r * 2, r * 2);
@@ -393,7 +393,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
     const py = 24 + rand() * 464;
     const rx = 14 + rand() * 32;
     const ry = 8 + rand() * 14;
-    sw.fillStyle = 'rgba(116, 82, 50, 0.28)';
+    sw.fillStyle = 'rgba(142, 66, 28, 0.28)';
     sw.beginPath();
     sw.ellipse(px, py, rx, ry, (rand() - 0.5) * 0.25, 0, Math.PI * 2);
     sw.fill();
@@ -411,23 +411,23 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   for (let x = 18; x < 512; x += 38 + rand() * 32) {
     const len = 85 + rand() * 155;
     const drip = sw.createLinearGradient(0, 0, 0, len);
-    drip.addColorStop(0, 'rgba(76, 54, 32, 0.28)');
-    drip.addColorStop(1, 'rgba(76, 54, 32, 0)');
+    drip.addColorStop(0, 'rgba(116, 52, 22, 0.28)');
+    drip.addColorStop(1, 'rgba(116, 52, 22, 0)');
     sw.fillStyle = drip;
     sw.fillRect(x, 0, 8 + rand() * 14, len);
   }
 
   // Baked lower sand-splash gradient + fine stucco sand grain
   const dustWall = sw.createLinearGradient(0, 340, 0, 512);
-  dustWall.addColorStop(0, 'rgba(188, 148, 96, 0)');
-  dustWall.addColorStop(1, 'rgba(148, 110, 68, 0.34)');
+  dustWall.addColorStop(0, 'rgba(220, 120, 52, 0)');
+  dustWall.addColorStop(1, 'rgba(168, 76, 30, 0.36)');
   sw.fillStyle = dustWall;
   sw.fillRect(0, 340, 512, 172);
 
   for (let i = 0; i < 8500; i++) {
     const px = rand() * 512;
     const py = rand() * 512;
-    sw.fillStyle = rand() > 0.48 ? 'rgba(255, 246, 226, 0.11)' : 'rgba(96, 68, 42, 0.11)';
+    sw.fillStyle = rand() > 0.48 ? 'rgba(255, 204, 146, 0.12)' : 'rgba(132, 62, 26, 0.12)';
     sw.fillRect(px, py, 1.5 + rand() * 2, 1.5 + rand() * 2);
     const hv = 128 + Math.floor(rand() * 75);
     swH.fillStyle = `rgba(${hv},${hv},${hv},0.28)`;
@@ -458,15 +458,15 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   // 3. CARVED ADOBE PARAPET & ORNATE CANTINA FILIGREE WINDOW (512px)
   // ==========================================================================
   const [blC, bl] = makeCanvas(256, 128);
-  bl.fillStyle = '#d4b88e';
+  bl.fillStyle = '#d46e2c';
   bl.fillRect(0, 0, 256, 128);
-  bl.fillStyle = '#ebd4ae';
+  bl.fillStyle = '#f09a4e';
   bl.fillRect(0, 0, 256, 22);
-  bl.fillStyle = '#7c6042';
+  bl.fillStyle = '#7c3c1c';
   bl.fillRect(0, 22, 256, 6);
   bl.fillRect(0, 102, 256, 26);
   for (let x = 10; x < 256; x += 32) {
-    bl.fillStyle = '#5a432c';
+    bl.fillStyle = '#5a2b14';
     bl.fillRect(x, 30, 18, 68);
   }
   const carvedBalustrade = finalizeTexture(blC, 2, 1, true, maxAnisotropy);
@@ -684,7 +684,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   const [dsC, ds] = makeCanvas(512, 512);
   const [dsHC, dsH] = makeCanvas(512, 512);
   const [dsRC, dsR] = makeCanvas(512, 512);
-  ds.fillStyle = '#e0b87d';
+  ds.fillStyle = '#e88438';
   ds.fillRect(0, 0, 512, 512);
   dsH.fillStyle = '#808080';
   dsH.fillRect(0, 0, 512, 512);
@@ -693,7 +693,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
 
   for (let y = 0; y < 512; y += 10) {
     const isCrest = y % 20 === 0;
-    ds.fillStyle = isCrest ? 'rgba(255, 240, 208, 0.22)' : 'rgba(154, 110, 62, 0.14)';
+    ds.fillStyle = isCrest ? 'rgba(255, 196, 128, 0.24)' : 'rgba(162, 68, 22, 0.18)';
     dsH.fillStyle = isCrest ? '#c6c6c6' : '#4a4a4a';
     dsR.fillStyle = isCrest ? '#dedede' : '#f4f4f4';
     const phase = rand() * 0.4;
@@ -712,7 +712,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   for (let i = 0; i < 6500; i++) {
     const px = rand() * 512;
     const py = rand() * 512;
-    ds.fillStyle = rand() > 0.45 ? 'rgba(255, 244, 218, 0.14)' : 'rgba(124, 88, 48, 0.1)';
+    ds.fillStyle = rand() > 0.45 ? 'rgba(255, 200, 134, 0.16)' : 'rgba(156, 66, 24, 0.12)';
     ds.fillRect(px, py, 2, 2);
     if (i % 3 === 0) {
       dsR.fillStyle = rand() > 0.3 ? 'rgba(218, 218, 218, 0.3)' : 'rgba(248, 248, 248, 0.3)';
@@ -1034,18 +1034,18 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   // Sun-Bleached Mos Eisley Bazaar Striped Sailcloth Tarp (512x512 + normal map)
   const [tpC, tp] = makeCanvas(512, 512);
   const [tpHC, tpH] = makeCanvas(256, 256);
-  tp.fillStyle = '#c8aa7e';
+  tp.fillStyle = '#d87432';
   tp.fillRect(0, 0, 512, 512);
   tpH.fillStyle = '#848484';
   tpH.fillRect(0, 0, 256, 256);
 
   for (let x = 0; x < 512; x += 64) {
-    tp.fillStyle = (x / 64) % 2 === 0 ? '#9c4c2a' : '#d6bc92';
+    tp.fillStyle = (x / 64) % 2 === 0 ? '#9c3b1a' : '#f09e4e';
     tp.fillRect(x, 0, 64, 512);
     // Stitched seam dark thread AO + pale highlight thread along stripe border
     tp.fillStyle = 'rgba(28, 15, 8, 0.56)';
     tp.fillRect(x, 0, 3.5, 512);
-    tp.fillStyle = 'rgba(255, 240, 214, 0.24)';
+    tp.fillStyle = 'rgba(255, 210, 160, 0.24)';
     tp.fillRect(x + 3.5, 0, 1.5, 512);
   }
   // Baked canopy sag fold shadow troughs so awnings sculpt cleanly even under overcast/shade
@@ -1055,7 +1055,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
       tp.fillStyle = `rgba(38, 22, 10, ${(-sag * 0.14).toFixed(3)})`;
       tp.fillRect(0, y, 512, 2);
     } else {
-      tp.fillStyle = `rgba(255, 242, 216, ${(sag * 0.08).toFixed(3)})`;
+      tp.fillStyle = `rgba(255, 206, 152, ${(sag * 0.08).toFixed(3)})`;
       tp.fillRect(0, y, 512, 2);
     }
   }
@@ -1072,7 +1072,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   for (let i = 0; i < 4200; i++) {
     const tx = rand() * 512;
     const ty = rand() * 512;
-    tp.fillStyle = rand() > 0.5 ? 'rgba(255,244,218,0.1)' : 'rgba(65,42,24,0.14)';
+    tp.fillStyle = rand() > 0.5 ? 'rgba(255,204,146,0.1)' : 'rgba(92,42,20,0.14)';
     tp.fillRect(tx, ty, 4, 2);
     tpH.fillStyle = rand() > 0.5 ? 'rgba(170,170,170,0.22)' : 'rgba(92,92,92,0.22)';
     tpH.fillRect(tx * 0.5, ty * 0.5, 2, 1);
@@ -1610,9 +1610,9 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   const skGrad = sk.createLinearGradient(0, 0, 0, 256);
   skGrad.addColorStop(0.0, '#4e6f8f');
   skGrad.addColorStop(0.24, '#8b999c');
-  skGrad.addColorStop(0.44, '#d6b687');
-  skGrad.addColorStop(0.58, '#e8c488');
-  skGrad.addColorStop(1.0, '#c89b64');
+  skGrad.addColorStop(0.44, '#e6914c');
+  skGrad.addColorStop(0.58, '#f09d52');
+  skGrad.addColorStop(1.0, '#c96528');
   sk.fillStyle = skGrad;
   sk.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 48; i++) {
@@ -1620,7 +1620,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
     const cy = 54 + rand() * 76;
     const w = 30 + rand() * 68;
     const h = 3 + rand() * 8;
-    sk.fillStyle = rand() > 0.4 ? 'rgba(255, 242, 212, 0.16)' : 'rgba(136, 114, 92, 0.12)';
+    sk.fillStyle = rand() > 0.4 ? 'rgba(255, 224, 176, 0.18)' : 'rgba(166, 98, 56, 0.12)';
     sk.beginPath();
     sk.ellipse(cx, cy, w, h, 0, 0, Math.PI * 2);
     sk.fill();
@@ -1631,31 +1631,31 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
 
   // Mos Espa Grandstand Tiered Crowd Texture (512x512 stepped stone risers + packed spectators)
   const [crC, cr] = makeCanvas(512, 512);
-  cr.fillStyle = '#9a7852';
+  cr.fillStyle = '#b85c24';
   cr.fillRect(0, 0, 512, 512);
   const crowdPalette = [
-    '#d9b68c', '#8c5332', '#2f5d6b', '#b86e2e', '#d6c6ad',
-    '#6b3c28', '#3e4e68', '#c79348', '#526348', '#9e3e2f',
+    '#f29f54', '#8c5332', '#2f5d6b', '#d97706', '#e6843c',
+    '#6b3c28', '#3e4e68', '#ea580c', '#526348', '#9e3e2f',
   ];
   const rowH = 32;
   for (let row = 0; row < 16; row++) {
     const ry = row * rowH;
-    cr.fillStyle = '#6f5236';
+    cr.fillStyle = '#7c3c1c';
     cr.fillRect(0, ry, 512, 8);
-    cr.fillStyle = '#bfa074';
+    cr.fillStyle = '#e0823c';
     cr.fillRect(0, ry + 8, 512, 4);
-    cr.fillStyle = '#8b6a46';
+    cr.fillStyle = '#a24e1e';
     cr.fillRect(0, ry + 12, 512, rowH - 12);
     for (let sx = 4; sx < 508; sx += 10 + Math.floor(rand() * 6)) {
       const robe = crowdPalette[Math.floor(rand() * crowdPalette.length)];
-      const headShade = rand() > 0.35 ? '#caa074' : '#7c5336';
+      const headShade = rand() > 0.35 ? '#d98448' : '#7c482a';
       cr.fillStyle = robe;
       cr.fillRect(sx, ry + 14, 8, 16);
       cr.fillStyle = headShade;
       cr.fillRect(sx + 2, ry + 6, 5, 8);
     }
   }
-  cr.fillStyle = '#cdb085';
+  cr.fillStyle = '#e89048';
   cr.fillRect(0, 0, 12, 512);
   cr.fillRect(252, 0, 12, 512);
   const crowdTier = finalizeTexture(crC, 4, 3, true, maxAnisotropy);

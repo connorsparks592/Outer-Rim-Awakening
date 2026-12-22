@@ -12,33 +12,33 @@ export interface PerfConfig {
 export const PERF_CONFIGS: Record<PerfTier, PerfConfig> = {
   high: {
     tier: 'high',
-    pixelRatioCap: 1.0,
-    shadowMapInterval: 5,
-    broadcastIntervalSec: 0,
+    pixelRatioCap: 0.85,
+    shadowMapInterval: 6,
+    broadcastIntervalSec: 0.05,
     hudIntervalSec: 0.22,
     ambientParticlesEnabled: true,
   },
   balanced: {
     tier: 'balanced',
-    pixelRatioCap: 0.9,
-    shadowMapInterval: 6,
-    broadcastIntervalSec: 0.016,
+    pixelRatioCap: 0.75,
+    shadowMapInterval: 8,
+    broadcastIntervalSec: 0.066,
     hudIntervalSec: 0.25,
     ambientParticlesEnabled: true,
   },
   performance: {
     tier: 'performance',
-    pixelRatioCap: 0.8,
-    shadowMapInterval: 8,
-    broadcastIntervalSec: 0.024,
+    pixelRatioCap: 0.65,
+    shadowMapInterval: 10,
+    broadcastIntervalSec: 0.085,
     hudIntervalSec: 0.30,
     ambientParticlesEnabled: true,
   },
   eco: {
     tier: 'eco',
-    pixelRatioCap: 0.7,
-    shadowMapInterval: 12,
-    broadcastIntervalSec: 0.036,
+    pixelRatioCap: 0.55,
+    shadowMapInterval: 14,
+    broadcastIntervalSec: 0.12,
     hudIntervalSec: 0.35,
     ambientParticlesEnabled: false,
   },
@@ -169,9 +169,9 @@ export function getEffectiveBroadcastIntervalSec(
   perfCfg: PerfConfig,
   opts: { isSeated: boolean; spectatorCamMode: 'stand' | 'trackside' | 'follow'; isSoftwareGl?: boolean }
 ): number {
-  if (opts.isSoftwareGl) return perfCfg.broadcastIntervalSec;
+  if (opts.isSoftwareGl) return Math.max(perfCfg.broadcastIntervalSec, 0.1);
   if (opts.isSeated && opts.spectatorCamMode === 'stand') {
-    return 0;
+    return Math.min(perfCfg.broadcastIntervalSec, 0.033);
   }
   return perfCfg.broadcastIntervalSec;
 }

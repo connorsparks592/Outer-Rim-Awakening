@@ -95,7 +95,7 @@ export interface PodracerRuntime {
   group: THREE.Group;
   flameL: THREE.Mesh;
   flameR: THREE.Mesh;
-  engineLight: THREE.PointLight;
+  engineLight?: THREE.PointLight | null;
   spinners: THREE.Object3D[];
   binder?: THREE.Mesh;
   progress: number; // 0 .. totalLaps
@@ -337,11 +337,9 @@ function buildCaveTunnelMesh(
   innerGeo.setIndex(indices);
   innerGeo.computeVertexNormals();
 
-  const innerMat = new THREE.MeshPhongMaterial({
+  const innerMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0x7c6348,
-    shininess: 8,
+    color: 0x8f4c24,
     vertexColors: true,
     side: THREE.DoubleSide,
   });
@@ -352,11 +350,9 @@ function buildCaveTunnelMesh(
   outerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(extUvs, 2));
   outerGeo.setIndex(extIndices);
   outerGeo.computeVertexNormals();
-  const outerMat = new THREE.MeshPhongMaterial({
+  const outerMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xbc8c58,
-    shininess: 6,
+    color: 0xcc6528,
     side: THREE.DoubleSide,
   });
   const outerMesh = new THREE.Mesh(outerGeo, outerMat);
@@ -365,10 +361,9 @@ function buildCaveTunnelMesh(
   g.add(outerMesh);
 
   // Jagged hanging stalactites & wall guide beacons inside the cave
-  const stalMat = new THREE.MeshPhongMaterial({
+  const stalMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0x5c4733,
-    shininess: 10,
+    color: 0x7a3d1c,
   });
   const beaconMat = new THREE.MeshBasicMaterial({ color: beaconColor });
 
@@ -401,13 +396,6 @@ function buildCaveTunnelMesh(
     }
   }
 
-  // Soft interior cave atmosphere point light halfway through tunnel
-  const midT = (tStart + tEnd) * 0.5;
-  const midPt = curve.getPointAt(midT);
-  const caveLight = new THREE.PointLight(beaconColor, 26, 75, 1.3);
-  caveLight.position.set(midPt.x, height * 0.55, midPt.z);
-  g.add(caveLight);
-
   return g;
 }
 
@@ -422,13 +410,12 @@ function buildTuskenRaiderModel(tex: TextureLibrary): {
   const g = new THREE.Group();
   const robeMat = new THREE.MeshPhongMaterial({
     map: tex.clothFabric,
-    normalMap: tex.clothNormal,
-    color: 0xa68a64,
+    color: 0xcc6528,
     shininess: 6,
   });
   const wrapMat = new THREE.MeshPhongMaterial({
     map: tex.clothFabric,
-    color: 0xd0be9d,
+    color: 0xf29f54,
     shininess: 8,
   });
   const leatherMat = new THREE.MeshPhongMaterial({ color: 0x3f2918, shininess: 18 });
@@ -599,11 +586,9 @@ export function buildPodraceTrackMesh(
   trackGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   trackGeo.setIndex(indices);
 
-  const trackMat = new THREE.MeshPhongMaterial({
+  const trackMat = new THREE.MeshLambertMaterial({
     map: tex.desertSand,
-    normalMap: tex.desertSandNormal,
-    color: 0xb78b54,
-    shininess: 10,
+    color: 0xe07b34,
   });
   const trackMesh = new THREE.Mesh(trackGeo, trackMat);
   trackMesh.receiveShadow = true;
@@ -674,11 +659,9 @@ export function buildPodraceTrackMesh(
 
   // 3. Tusken Raider Ambush Ledges & Snipers above Canyon Dune Turn
   const tuskenSnipers: TuskenSniperRuntime[] = [];
-  const ledgeMat = new THREE.MeshPhongMaterial({
+  const ledgeMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    normalMap: tex.stoneWallNormal,
-    color: 0xb78852,
-    shininess: 8,
+    color: 0xb24f20,
     vertexColors: true,
   });
   const sniperTs = [0.638, 0.656, 0.676, 0.696, 0.715];
@@ -1635,12 +1618,8 @@ export function buildPodracerModel(
   );
   g.add(binder);
 
-  const engineLight = new THREE.PointLight(spec.engineHex, 8.5, 15, 1.7);
-  engineLight.position.set(0, 0.3, -0.2);
-  g.add(engineLight);
-
   g.scale.setScalar(1.26);
-  return { group: g, flameL, flameR, engineLight, spinners, binder };
+  return { group: g, flameL, flameR, spinners, binder };
 }
 
 /**
@@ -1739,6 +1718,7 @@ export class PodraceController {
   private _tmpRel = new THREE.Vector3();
   private _tmpMuzzlePos = new THREE.Vector3();
   private _tmpAimDir = new THREE.Vector3();
+  private _tmpAimScatter = new THREE.Vector3();
 
   constructor(tex: TextureLibrary, broadcastTex?: THREE.Texture) {
     this.curve = createPodraceTrackCurve();
@@ -1751,14 +1731,14 @@ export class PodraceController {
     this.nightLampMats = trackBuilt.nightLampMats;
     this.nightBeaconMats = trackBuilt.nightBeaconMats;
 
-    // 2 Arena Straightaway Flood PointLights (gantry + starting grid) & 3 Dynamic Pooled Circuit Lights
-    for (const ax of [-14, 10]) {
-      const al = new THREE.PointLight(0xffe1a8, 0, 86, 1.25);
+    // 1 Arena Straightaway Flood PointLight & 2 Dynamic Pooled Circuit Lights (total 3 active PointLights!)
+    for (const ax of [-2]) {
+      const al = new THREE.PointLight(0xffe1a8, 0, 92, 1.25);
       al.position.set(ax, 12.2, 14.5);
       this.group.add(al);
       this.arenaFloodLights.push(al);
     }
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const pl = new THREE.PointLight(0xffd89b, 0, 96, 1.25);
       pl.position.set(0, 9.5, -20);
       this.group.add(pl);
@@ -1849,7 +1829,7 @@ export class PodraceController {
         group: built.group,
         flameL: built.flameL,
         flameR: built.flameR,
-        engineLight: built.engineLight,
+        engineLight: null,
         spinners: built.spinners,
         binder: built.binder,
         progress: slot.t,
@@ -1885,7 +1865,7 @@ export class PodraceController {
       const sp = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: tex.blasterGlow,
-          color: 0xdab482,
+          color: 0xe6843c,
           transparent: true,
           opacity: 0.48,
           depthWrite: false,
@@ -2347,7 +2327,7 @@ export class PodraceController {
       : (0.75 + speedRatio * 0.45) + Math.sin(elapsed * 26 + r.laneOffset) * 0.14;
     r.flameL.scale.set(1.1, flameScale, 1.1);
     r.flameR.scale.set(1.1, flameScale, 1.1);
-    r.engineLight.intensity = r.dnf ? 0.4 : r.parked ? 4.5 : r.boostTimer > 0 ? 18 : 8.5;
+    if (r.engineLight) r.engineLight.intensity = r.dnf ? 0.4 : r.parked ? 4.5 : r.boostTimer > 0 ? 18 : 8.5;
 
     // Spin gyro-rings & intake fans + pulse crackling energy binder
     const spinSpeed = r.dnf ? 0.4 : r.parked ? 3.5 : r.boostTimer > 0 ? 18 : 11;
@@ -2380,9 +2360,9 @@ export class PodraceController {
 
     if (chosenFocus && this.broadcastMode === 'flyby') {
       const aheadT = ((chosenFocus.progress + 0.048) % 1 + 1) % 1;
-      const pt = this.curve.getPointAt(aheadT);
-      const tan = this.curve.getTangentAt(aheadT).normalize();
-      const side = new THREE.Vector3().crossVectors(tan, this._tmpUp).normalize();
+      const pt = this.curve.getPointAt(aheadT, this._tmpPos);
+      const tan = this.curve.getTangentAt(aheadT, this._tmpTan).normalize();
+      const side = this._tmpRight.crossVectors(tan, this._tmpUp).normalize();
       const sideSign = Math.random() > 0.5 ? 1 : -1;
       this.broadcastFlybyPos
         .copy(pt)
@@ -2693,11 +2673,11 @@ export class PodraceController {
           const slot = this.tracerPool.find((b) => !b.active);
           if (slot) {
             sn.muzzle.getWorldPosition(this._tmpMuzzlePos);
-            // Aim slightly ahead of moving pod with scatter
+            this._tmpAimScatter.set((Math.random() - 0.5) * 4.2, -0.3, (Math.random() - 0.5) * 4.2);
             this._tmpAimDir
               .copy(nearPod.pos)
               .addScaledVector(nearPod.tangent, 3.5 + Math.random() * 5.0)
-              .add(new THREE.Vector3((Math.random() - 0.5) * 4.2, -0.3, (Math.random() - 0.5) * 4.2))
+              .add(this._tmpAimScatter)
               .sub(this._tmpMuzzlePos)
               .normalize();
             slot.active = true;
