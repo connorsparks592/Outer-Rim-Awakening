@@ -87,6 +87,39 @@ export const ITEMS: Record<string, ItemDef> = {
     tradeable: true,
     keepMinQty: 0,
   },
+  carkoon_strongbox: {
+    id: 'carkoon_strongbox',
+    name: "Hutt's Carkoon Strongbox",
+    category: 'quest',
+    description: 'Acid-scarred Hutt ledger strongbox pried from Vekkar the Skiffmaster at the Great Pit of Carkoon.',
+    value: 0,
+    tradeable: false,
+  },
+  hutt_signet: {
+    id: 'hutt_signet',
+    name: 'Hutt Cartel Safe-Conduct Signet',
+    category: 'gear',
+    description: 'Stamped bronze Hutt crest awarded by Gorgath. Grants +15 Max HP and Cartel recognition.',
+    value: 300,
+    tradeable: false,
+  },
+  rancor_tooth: {
+    id: 'rancor_tooth',
+    name: 'Bull Rancor Fang Trophy',
+    category: 'gear',
+    description: 'Serrated ivory fang snapped from Jabba\'s Rancor below the Throne Room. Worth a fortune to Outer Rim collectors.',
+    value: 650,
+    tradeable: true,
+    keepMinQty: 0,
+  },
+  palace_master_key: {
+    id: 'palace_master_key',
+    name: 'B\'omarr Monastery Passcode',
+    category: 'gear',
+    description: 'Antique brass cipher granted by Jabba the Hutt. Increases Blaster Capacitor max energy by +20.',
+    value: 450,
+    tradeable: false,
+  },
 };
 
 export function isItemTradeable(itemId: string): boolean {

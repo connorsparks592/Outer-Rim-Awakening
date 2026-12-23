@@ -111,15 +111,77 @@ export function getCombatDesertHeight(x: number, z: number): number {
 }
 
 export function getCombatJundlandHeight(x: number, z: number): number {
+  const distFromBoundsX = Math.max(0, Math.abs(x) - 152);
+  const distFromBoundsZ = Math.max(0, Math.max(-z - 155, z - 84));
+  const outerWall = Math.pow(distFromBoundsX * 0.45, 1.6) + Math.pow(distFromBoundsZ * 0.45, 1.6);
+
+  const dCourt = Math.hypot(x - -135.5, z - 61.5);
+  const courtBlend = 1.0 - threeSmoothstep(dCourt, 12.5, 22.0);
+  const rDx = -15.0;
+  const rDz = 17.0;
+  const rLenSq = rDx * rDx + rDz * rDz;
+  const rampT = Math.min(1, Math.max(0, ((x - -116) * rDx + (z - 36) * rDz) / rLenSq));
+  const rNearX = -116 + rampT * rDx;
+  const rNearZ = 36 + rampT * rDz;
+  const rampDist = Math.hypot(x - rNearX, z - rNearZ);
+  const rampMask = 1.0 - threeSmoothstep(rampDist, 4.8, 9.8);
+  const rampElev = 2.0 + rampT * 7.2;
+
+  const dCitadel = Math.hypot(x - -150, z - 86);
+  const citadelMesa = dCitadel < 22 ? threeSmoothstep(dCitadel, 22, 12) * 14.0 : 0;
+
+  if (courtBlend > 0.96) {
+    return 9.2 + citadelMesa + outerWall;
+  }
+
   const trailCenterX = Math.sin(z * 0.055) * 4.2;
   const distFromTrail = Math.abs(x - trailCenterX);
-  const canyonWall = Math.pow(Math.max(0, distFromTrail - 13.5), 1.48) * 0.55;
-  const southFlat = threeSmoothstep(z, 44, 30);
-  const northFlat = threeSmoothstep(z, -66, -50);
-  const trailBlend = southFlat * northFlat;
-  const ripple = (Math.sin(x * 0.16 + z * 0.12) * 0.35 + Math.cos(x * 0.09 - z * 0.14) * 0.4) * trailBlend;
-  const floorHeight = Math.max(0, ripple + Math.max(0, distFromTrail - 5.5) * 0.09);
-  return floorHeight + canyonWall;
+
+  const westPass1 = Math.exp(-Math.pow((z - 16) / 12, 2) - Math.pow((x - -14) / 14, 2));
+  const westPass2 = Math.exp(-Math.pow((z - -24) / 14, 2) - Math.pow((x - -15) / 15, 2));
+  const westPassCut = Math.max(westPass1, westPass2);
+
+  const eastPass1 = Math.exp(-Math.pow((z - 24) / 12, 2) - Math.pow((x - 14) / 14, 2));
+  const eastPass2 = Math.exp(-Math.pow((z - -14) / 12, 2) - Math.pow((x - 14) / 14, 2));
+  const eastPass3 = Math.exp(-Math.pow((z - -48) / 14, 2) - Math.pow((x - 15) / 15, 2));
+  const eastPassCut = Math.max(eastPass1, eastPass2, eastPass3);
+
+  const ridgeDist = Math.max(0, distFromTrail - 12.5);
+  const canyonRidge =
+    Math.pow(Math.min(10.0, ridgeDist), 1.25) * 0.62 * (1.0 - (x < 0 ? westPassCut : eastPassCut) * 0.88);
+
+  let westDunes = 0;
+  if (x < -14) {
+    const westBlend = threeSmoothstep(-x, 14, 34);
+    const rollingDunes = Math.sin(x * 0.038 + z * 0.028) * 2.5 + Math.cos(x * 0.024 - z * 0.032) * 2.2 + 2.0;
+    const dFarm = Math.hypot(x - -68, z - -12);
+    const farmDepression = dFarm < 18 ? (1.0 - threeSmoothstep(dFarm, 6, 18)) * 3.2 : 0;
+    const dJawa = Math.hypot(x - -110, z - 18);
+    const jawaFlat = threeSmoothstep(dJawa, 10, 24);
+    const dCarkoon = Math.hypot(x - -138, z - -75);
+    const carkoonFunnel = dCarkoon < 20 ? (1.0 - threeSmoothstep(dCarkoon, 3, 20)) * 4.6 : 0;
+    westDunes = (rollingDunes * jawaFlat - farmDepression - carkoonFunnel) * westBlend;
+  }
+
+  let eastHighlands = 0;
+  if (x > 14) {
+    const eastBlend = threeSmoothstep(x, 14, 32);
+    const plateau = Math.sin(x * 0.045 - z * 0.035) * 2.2 + Math.cos(x * 0.03 + z * 0.025) * 1.8 + 3.8;
+    const dKrayt = Math.hypot(x - 68, z - -25);
+    const kraytGulch = dKrayt < 22 ? (1.0 - threeSmoothstep(dKrayt, 5, 22)) * 2.6 : 0;
+    const dPod = Math.hypot(x - 88, z - -55);
+    const podCrater = dPod < 15 ? (1.0 - threeSmoothstep(dPod, 4, 15)) * 1.8 : 0;
+    eastHighlands = (plateau - kraytGulch - podCrater) * eastBlend;
+  }
+
+  const trailBlend = 1.0 - threeSmoothstep(distFromTrail, 4, 16);
+  const ripple = (Math.sin(x * 0.16 + z * 0.12) * 0.28 + Math.cos(x * 0.09 - z * 0.14) * 0.32) * trailBlend;
+
+  const baseTerrain = Math.max(0, ripple + canyonRidge + westDunes + eastHighlands);
+  const rampAndCourt = Math.max(baseTerrain, baseTerrain * (1 - rampMask) + rampElev * rampMask);
+  const finalMesa = rampAndCourt * (1 - courtBlend) + 9.2 * courtBlend;
+
+  return Math.max(0, finalMesa + citadelMesa + outerWall);
 }
 
 export function getCombatGroundHeight(zone: CombatZoneId, x: number, z: number): number {
@@ -340,6 +402,153 @@ export const ENEMY_DEFS: EnemyDef[] = [
     dropItemId: 'bacta_vial',
     dropItemQty: 1,
   },
+  {
+    id: 'tusken_sniper_1',
+    name: 'Tusken Ridge Marksman',
+    zone: 'jundland',
+    kind: 'raider',
+    homeX: 74.0,
+    homeZ: -16.0,
+    maxHp: 62,
+    respawnSec: 45,
+    patrolRadius: 2.5,
+    aggroRange: 30,
+    preferredRange: 14.0,
+    moveSpeed: 2.9,
+    fireCooldownSec: 1.65,
+    damage: 12,
+    directCredits: 28,
+    dropRarity: 'standard',
+    dropCredits: 20,
+    dropItemId: 'bacta_vial',
+    dropItemQty: 1,
+  },
+  {
+    id: 'tusken_chieftain',
+    name: 'Tusken Clan Chieftain',
+    zone: 'jundland',
+    kind: 'raider',
+    homeX: 94.5,
+    homeZ: 23.5,
+    maxHp: 85,
+    respawnSec: 50,
+    patrolRadius: 3.0,
+    aggroRange: 26,
+    preferredRange: 10.5,
+    moveSpeed: 3.3,
+    fireCooldownSec: 1.45,
+    damage: 14,
+    directCredits: 45,
+    dropRarity: 'rare',
+    dropCredits: 40,
+    dropItemId: 'raider_scrap',
+    dropItemQty: 2,
+  },
+  {
+    id: 'salvage_droid_pod',
+    name: 'Scavenger Combat Droid',
+    zone: 'jundland',
+    kind: 'droid',
+    homeX: 86.5,
+    homeZ: -53.0,
+    maxHp: 68,
+    respawnSec: 45,
+    patrolRadius: 3.0,
+    aggroRange: 26,
+    preferredRange: 11.0,
+    moveSpeed: 3.15,
+    fireCooldownSec: 1.55,
+    damage: 12,
+    directCredits: 36,
+    dropRarity: 'rare',
+    dropCredits: 30,
+    dropItemId: 'raider_scrap',
+    dropItemQty: 2,
+  },
+  {
+    id: 'dune_marauder_west',
+    name: 'Dune Sea Outlaw',
+    zone: 'jundland',
+    kind: 'raider',
+    homeX: -92.0,
+    homeZ: 12.0,
+    maxHp: 58,
+    respawnSec: 42,
+    patrolRadius: 3.2,
+    aggroRange: 26,
+    preferredRange: 10.0,
+    moveSpeed: 3.1,
+    fireCooldownSec: 1.7,
+    damage: 11,
+    directCredits: 26,
+    dropRarity: 'standard',
+    dropCredits: 18,
+    dropItemId: 'bacta_vial',
+    dropItemQty: 1,
+  },
+  {
+    id: 'carkoon_skiffmaster',
+    name: 'Vekkar the Skiffmaster',
+    zone: 'jundland',
+    kind: 'captain',
+    homeX: -126.5,
+    homeZ: -73.0,
+    maxHp: 115,
+    respawnSec: 55,
+    patrolRadius: 2.8,
+    aggroRange: 28,
+    preferredRange: 10.5,
+    moveSpeed: 3.45,
+    fireCooldownSec: 1.25,
+    damage: 15,
+    directCredits: 85,
+    dropRarity: 'rare',
+    dropCredits: 75,
+    dropItemId: 'raider_scrap',
+    dropItemQty: 2,
+  },
+  {
+    id: 'carkoon_hijacker_1',
+    name: 'Carkoon Skiff Gunner',
+    zone: 'jundland',
+    kind: 'raider',
+    homeX: -122.0,
+    homeZ: -68.0,
+    maxHp: 64,
+    respawnSec: 45,
+    patrolRadius: 2.6,
+    aggroRange: 26,
+    preferredRange: 10.5,
+    moveSpeed: 3.1,
+    fireCooldownSec: 1.65,
+    damage: 12,
+    directCredits: 28,
+    dropRarity: 'standard',
+    dropCredits: 20,
+    dropItemId: 'bacta_vial',
+    dropItemQty: 1,
+  },
+  {
+    id: 'carkoon_hijacker_2',
+    name: 'Carkoon Deck Bruiser',
+    zone: 'jundland',
+    kind: 'raider',
+    homeX: -129.0,
+    homeZ: -65.0,
+    maxHp: 68,
+    respawnSec: 45,
+    patrolRadius: 2.6,
+    aggroRange: 26,
+    preferredRange: 10.0,
+    moveSpeed: 3.15,
+    fireCooldownSec: 1.6,
+    damage: 12,
+    directCredits: 30,
+    dropRarity: 'standard',
+    dropCredits: 24,
+    dropItemId: 'raider_scrap',
+    dropItemQty: 1,
+  },
 ];
 
 export const CRATE_DEFS: CrateDef[] = [
@@ -350,6 +559,11 @@ export const CRATE_DEFS: CrateDef[] = [
   { id: 'wastes_crate_1', zone: 'jundland', x: 2.2, z: -9.5, reward: 'credits' },
   { id: 'wastes_crate_2', zone: 'jundland', x: 2.9, z: -13.5, reward: 'bacta' },
   { id: 'wastes_crate_3', zone: 'jundland', x: -8.2, z: -38.0, reward: 'credits' },
+  { id: 'wastes_crate_pod_1', zone: 'jundland', x: 89.5, z: -53.5, reward: 'credits' },
+  { id: 'wastes_crate_pod_2', zone: 'jundland', x: 86.0, z: -56.5, reward: 'bacta' },
+  { id: 'wastes_crate_tusken', zone: 'jundland', x: 95.5, z: 25.5, reward: 'credits' },
+  { id: 'wastes_crate_moisture', zone: 'jundland', x: -65.0, z: -14.0, reward: 'bacta' },
+  { id: 'wastes_crate_jabba', zone: 'jundland', x: -128.5, z: 65.5, reward: 'credits' },
 ];
 
 export const KRAYT_TELEGRAPH_DURATION_SEC = 1.8;
@@ -807,6 +1021,20 @@ export class CombatSimulation {
           changed = true;
         }
         return;
+      }
+
+      // Distance throttle for massive Jundland Wastes: skip distant idle enemies (>95m from all zone players)
+      if (e.def.zone === 'jundland') {
+        let nearAnyPlayer = false;
+        for (const p of players) {
+          if (p.zone === 'jundland' && Math.hypot(p.x - e.x, p.z - e.z) <= 95) {
+            nearAnyPlayer = true;
+            break;
+          }
+        }
+        if (!nearAnyPlayer && Math.hypot(e.def.homeX - e.x, e.def.homeZ - e.z) <= 1.5 && !e.aggroTargetId) {
+          return;
+        }
       }
 
       const target = this.pickTargetForEnemy(e, players);

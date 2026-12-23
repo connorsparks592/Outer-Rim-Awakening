@@ -1,21 +1,31 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
 } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  limit,
+  orderBy,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -71,7 +81,16 @@ export interface CloudSavePayload {
   defeatedEnemies: string[];
   lootedCrates: string[];
   factionStanding?: { guild: number; syndicate: number; spacers: number; contractsCompleted?: number };
+  carkoonBountyStage?: number;
   savedAt: string;
+}
+
+export interface TimeTrialLeaderboardEntry {
+  ownerId: string;
+  callsign: string;
+  vehicleKind: 'landspeeder' | 'swoop';
+  timeMs: number;
+  jawaTuned: boolean;
 }
 
 export interface CloudAccountSummary {
@@ -81,7 +100,7 @@ export interface CloudAccountSummary {
   photoURL: string | null;
 }
 
-const VALID_ZONES = new Set<SyncZoneId>(['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino']);
+const VALID_ZONES = new Set<SyncZoneId>(['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino', 'jabbas_palace']);
 const CALLSIGN_REGEX = /^[a-zA-Z0-9 _'-]+$/;
 
 let appInstance: FirebaseApp | null = null;
@@ -94,8 +113,78 @@ function ensureFirebase(): { app: FirebaseApp; auth: Auth; db: Firestore } {
     appInstance = initializeApp(firebaseConfig);
     dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
     authInstance = getAuth(appInstance);
+    void setPersistence(authInstance, browserLocalPersistence).catch(() => {
+      // Ignore storage-restricted environments (private browsing / sandboxed iframes).
+    });
   }
   return { app: appInstance, auth: authInstance!, db: dbInstance! };
+}
+
+export function isCapacitorNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  };
+  if (typeof win.Capacitor?.isNativePlatform === 'function' && win.Capacitor.isNativePlatform()) {
+    return true;
+  }
+  const proto = window.location.protocol;
+  if (proto === 'capacitor:' || proto === 'file:') {
+    return true;
+  }
+  return false;
+}
+
+export function isEmbeddedWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (isCapacitorNativeApp()) return true;
+  const ua = navigator.userAgent || '';
+  return /; wv\)/i.test(ua);
+}
+
+function isInsideIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function formatFirebaseAuthError(error: unknown): string {
+  const errObj = error as { code?: unknown; message?: unknown } | null;
+  const code = typeof errObj?.code === 'string' ? errObj.code : '';
+  const rawMessage =
+    error instanceof Error
+      ? error.message
+      : typeof errObj?.message === 'string'
+      ? errObj.message
+      : String(error || 'Sign-in failed.');
+  const host = typeof window !== 'undefined' ? window.location.hostname || window.location.origin : '';
+
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${host}" is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Google sign-in was cancelled.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked by the browser. Allow popups or try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error contacting Google Sign-In. Check your connection and try again.';
+  }
+  if (
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    code === 'auth/web-storage-unsupported' ||
+    rawMessage.toLowerCase().includes('disallowed_useragent')
+  ) {
+    return 'Google blocks web sign-in inside embedded Android WebViews. Open the web version in Chrome/Safari to sign in.';
+  }
+  if (rawMessage.includes('Google blocks web sign-in')) {
+    return rawMessage;
+  }
+  return code ? `${rawMessage} (${code})` : rawMessage;
 }
 
 export function getFirebaseAuth(): Auth {
@@ -154,12 +243,50 @@ export function subscribeAuthState(
   return onAuthStateChanged(auth, onChange);
 }
 
-export async function signInWithGoogleAccount(): Promise<User> {
+let redirectChecked = false;
+
+export async function consumeRedirectAuthResult(): Promise<{
+  user: User | null;
+  error: string | null;
+}> {
+  if (redirectChecked || isEmbeddedWebView()) {
+    return { user: null, error: null };
+  }
+  redirectChecked = true;
+  const { auth } = ensureFirebase();
+  try {
+    const result = await getRedirectResult(auth);
+    return { user: result?.user ?? null, error: null };
+  } catch (error) {
+    return { user: null, error: formatFirebaseAuthError(error) };
+  }
+}
+
+export async function signInWithGoogleAccount(): Promise<User | null> {
+  if (isEmbeddedWebView()) {
+    throw new Error(
+      'Google blocks web sign-in inside the Android APK WebView (403 disallowed_useragent). Open the web build in Chrome to sign in, or configure native Google Sign-In for Android.'
+    );
+  }
   const { auth } = ensureFirebase();
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    return cred.user;
+  } catch (error) {
+    const code = typeof (error as { code?: unknown })?.code === 'string'
+      ? (error as { code: string }).code
+      : '';
+    if (
+      !isInsideIframe() &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw new Error(formatFirebaseAuthError(error));
+  }
 }
 
 export async function signOutCloudAccount(): Promise<void> {
@@ -256,6 +383,7 @@ function sanitizeSaveForCloud(raw: CloudSavePayload, uid: string) {
     defeatedEnemies: safeEnemies,
     lootedCrates: safeCrates,
     factionStanding,
+    carkoonBountyStage: Math.round(clampNum(raw.carkoonBountyStage, 0, 0, 5)),
     clientSavedAt: String(raw.savedAt || new Date().toLocaleTimeString()).slice(0, 40),
   };
 }
@@ -339,6 +467,7 @@ export async function loadCloudCharacterProfile(
               contractsCompleted: Number(d.factionStanding.contractsCompleted) || 0,
             }
           : { guild: 0, syndicate: 0, spacers: 0, contractsCompleted: 0 },
+      carkoonBountyStage: typeof d.carkoonBountyStage === 'number' ? d.carkoonBountyStage : 0,
       savedAt: typeof d.clientSavedAt === 'string' ? d.clientSavedAt : 'Cloud Save',
     };
   } catch (error) {
@@ -382,4 +511,89 @@ export async function saveCloudCharacterProfile(
 
 function existsFallbackOp(exists?: boolean): OperationType {
   return exists === false ? OperationType.CREATE : OperationType.UPDATE;
+}
+
+function getTimeTrialCollection(kind: 'landspeeder' | 'swoop'): 'timeTrialLandspeeder' | 'timeTrialSwoop' {
+  return kind === 'swoop' ? 'timeTrialSwoop' : 'timeTrialLandspeeder';
+}
+
+export async function fetchTimeTrialLeaderboard(
+  vehicleKind: 'landspeeder' | 'swoop',
+  maxEntries = 15
+): Promise<TimeTrialLeaderboardEntry[]> {
+  const { db } = ensureFirebase();
+  const colName = getTimeTrialCollection(vehicleKind);
+  const capped = Math.max(1, Math.min(25, Math.round(maxEntries)));
+  try {
+    const q = query(
+      collection(db, colName),
+      where('timeMs', '>=', 15000),
+      where('timeMs', '<=', 600000),
+      orderBy('timeMs', 'asc'),
+      limit(capped)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((docSnap) => {
+      const d = docSnap.data();
+      return {
+        ownerId: String(d.ownerId || docSnap.id),
+        callsign: sanitizeCallsignForRules(d.callsign),
+        vehicleKind: d.vehicleKind === 'swoop' ? 'swoop' : 'landspeeder',
+        timeMs: Math.round(clampNum(d.timeMs, 600000, 15000, 600000)),
+        jawaTuned: Boolean(d.jawaTuned),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colName);
+  }
+}
+
+export async function submitTimeTrialRun(params: {
+  uid: string;
+  callsign: string;
+  vehicleKind: 'landspeeder' | 'swoop';
+  timeMs: number;
+  jawaTuned: boolean;
+}): Promise<{ saved: boolean; isNewBest: boolean; previousBestMs: number | null }> {
+  const { auth, db } = ensureFirebase();
+  const user = auth.currentUser;
+  if (!user || user.uid !== params.uid || !user.emailVerified) {
+    return { saved: false, isNewBest: false, previousBestMs: null };
+  }
+  const safeMs = Math.round(clampNum(params.timeMs, 600000, 15000, 600000));
+  const colName = getTimeTrialCollection(params.vehicleKind);
+  const path = `${colName}/${params.uid}`;
+  const ref = doc(db, colName, params.uid);
+  const safeCallsign = sanitizeCallsignForRules(params.callsign);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: params.uid,
+        callsign: safeCallsign,
+        vehicleKind: params.vehicleKind,
+        timeMs: safeMs,
+        jawaTuned: Boolean(params.jawaTuned),
+        isPublic: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { saved: true, isNewBest: true, previousBestMs: null };
+    }
+    const existingMs = Number(snap.data()?.timeMs);
+    const prevBest = Number.isFinite(existingMs) ? existingMs : null;
+    if (prevBest !== null && safeMs >= prevBest) {
+      return { saved: false, isNewBest: false, previousBestMs: prevBest };
+    }
+    await updateDoc(ref, {
+      callsign: safeCallsign,
+      timeMs: safeMs,
+      jawaTuned: Boolean(params.jawaTuned),
+      updatedAt: serverTimestamp(),
+    });
+    return { saved: true, isNewBest: true, previousBestMs: prevBest };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }

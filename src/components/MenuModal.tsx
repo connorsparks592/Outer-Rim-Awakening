@@ -68,6 +68,7 @@ export interface MenuModalProps {
   cloudSyncStatus?: 'idle' | 'loading' | 'saving' | 'synced' | 'offline' | 'error';
   cloudLastSavedAt?: string | null;
   cloudAuthBusy?: boolean;
+  cloudAuthError?: string | null;
   onSignInCloud?: () => void;
   onSignOutCloud?: () => void;
 }
@@ -119,6 +120,7 @@ export function MenuModal({
   cloudSyncStatus = 'offline',
   cloudLastSavedAt = null,
   cloudAuthBusy = false,
+  cloudAuthError = null,
   onSignInCloud,
   onSignOutCloud,
 }: MenuModalProps) {
@@ -392,6 +394,14 @@ export function MenuModal({
                   </button>
                 )}
               </div>
+              {cloudAuthError && !cloudUser && (
+                <div
+                  role="alert"
+                  className="w-full mt-1 px-2.5 py-1.5 bg-red-950/75 border border-red-500/70 text-[11px] font-hud-mono text-red-100 leading-snug break-words"
+                >
+                  {cloudAuthError}
+                </div>
+              )}
             </div>
 
             <div className="border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">

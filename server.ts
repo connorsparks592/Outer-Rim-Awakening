@@ -117,9 +117,22 @@ async function startServer() {
         roomCode: upd.roomCode,
         snapshot: upd.snapshot,
       });
+      if (upd.droidPitSnapshot) {
+        broadcastToRoom(upd.roomCode, {
+          type: 'droidPit:sync',
+          roomCode: upd.roomCode,
+          snapshot: upd.droidPitSnapshot,
+        });
+      }
       for (const settlement of upd.settlements) {
         deliverToPlayer(settlement.playerId, {
           type: 'race:betSettled',
+          settlement,
+        });
+      }
+      for (const settlement of (upd.droidPitSettlements ?? [])) {
+        deliverToPlayer(settlement.playerId, {
+          type: 'droidPit:betSettled',
           settlement,
         });
       }

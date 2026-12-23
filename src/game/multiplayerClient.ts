@@ -25,6 +25,11 @@ import type {
   ServerRaceSnapshotDTO,
 } from './serverRaceSim';
 import type {
+  ServerDroidPitActiveBet,
+  ServerDroidPitSettlement,
+  ServerDroidPitSnapshotDTO,
+} from './serverDroidPitSim';
+import type {
   ChatChannel,
   ChatMessagePayload,
   EmoteEventPayload,
@@ -58,6 +63,7 @@ export interface MultiplayerCallbacks {
     players: RemotePlayerState[];
     dayTime?: number;
     raceSnapshot?: ServerRaceSnapshotDTO;
+    droidPitSnapshot?: ServerDroidPitSnapshotDTO;
     sabaccOccupancy?: Record<string, number>;
     recentChat?: ChatMessagePayload[];
     combatSnapshot?: CombatSnapshotDTO;
@@ -71,6 +77,10 @@ export interface MultiplayerCallbacks {
   onRaceBetResult?: (res: { ok: boolean; bet?: Omit<ServerActiveBet, 'playerId'>; message?: string }) => void;
   onRaceCancelResult?: (res: { ok: boolean; refundAmount?: number; message?: string }) => void;
   onRaceBetSettled?: (settlement: ServerBetSettlement) => void;
+  onDroidPitSync?: (snapshot: ServerDroidPitSnapshotDTO) => void;
+  onDroidPitBetResult?: (res: { ok: boolean; bet?: Omit<ServerDroidPitActiveBet, 'playerId'>; message?: string }) => void;
+  onDroidPitCancelResult?: (res: { ok: boolean; refundAmount?: number; message?: string }) => void;
+  onDroidPitBetSettled?: (settlement: ServerDroidPitSettlement) => void;
   onSabaccSync?: (table: SabaccTableDTO) => void;
   onSabaccOccupancy?: (counts: Record<string, number>) => void;
   onSabaccEvent?: (event: SabaccTableEvent) => void;
@@ -122,6 +132,8 @@ export interface LocalSyncSnapshot {
   companion?: CompanionDroidConfig | null;
   credits?: number;
   questStage?: number;
+  vehicleMounted?: boolean;
+  vehicleKind?: 'landspeeder' | 'swoop' | null;
 }
 
 type BcEnvelope =
@@ -808,7 +820,8 @@ export class MultiplayerClient {
 
     const now = performance.now();
     const companionKey = snap.companion ? `${snap.companion.type}:${snap.companion.colorId}` : 'none';
-    const importantKey = `${snap.zone}|${snap.classId}|${snap.name}|${snap.gunDrawn ? 1 : 0}|${snap.downed ? 1 : 0}|${Math.round(snap.hp)}/${Math.round(snap.maxHp)}|${Math.round(snap.credits ?? 0)}|${snap.questStage ?? 0}|${companionKey}`;
+    const vehicleKey = snap.vehicleMounted ? `veh:${snap.vehicleKind ?? 'landspeeder'}` : 'foot';
+    const importantKey = `${snap.zone}|${snap.classId}|${snap.name}|${snap.gunDrawn ? 1 : 0}|${snap.downed ? 1 : 0}|${Math.round(snap.hp)}/${Math.round(snap.maxHp)}|${Math.round(snap.credits ?? 0)}|${snap.questStage ?? 0}|${companionKey}|${vehicleKey}`;
     const poseKey = `${snap.x.toFixed(2)},${snap.y.toFixed(2)},${snap.z.toFixed(2)},${snap.yaw.toFixed(2)},${snap.moving ? 1 : 0},${snap.sprinting ? 1 : 0}`;
     const importantChanged = importantKey !== this.lastSentKey.split('#')[0];
 
@@ -838,6 +851,8 @@ export class MultiplayerClient {
         companion: snap.companion ?? null,
         credits: typeof snap.credits === 'number' ? Math.round(snap.credits) : undefined,
         questStage: typeof snap.questStage === 'number' ? snap.questStage : undefined,
+        vehicleMounted: snap.vehicleMounted,
+        vehicleKind: snap.vehicleKind,
       },
     });
   }

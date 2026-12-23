@@ -26,7 +26,7 @@
         },
         "zone": {
           "type": "string",
-          "enum": ["cantina", "spaceport", "jundland", "mos_espa", "casino"],
+          "enum": ["cantina", "spaceport", "jundland", "mos_espa", "casino", "jabbas_palace"],
           "description": "Last saved planetary zone."
         },
         "playerPos": {
@@ -101,6 +101,10 @@
           "type": "object",
           "description": "Faction reputation scores across Guild, Syndicate, and Spacers."
         },
+        "carkoonBountyStage": {
+          "type": "number",
+          "description": "Great Pit of Carkoon Hutt bounty progression stage (0..3)."
+        },
         "clientSavedAt": {
           "type": "string",
           "maxLength": 40,
@@ -171,6 +175,59 @@
         }
       },
       "required": ["ownerId", "createdAt", "updatedAt"]
+    },
+    "TimeTrialRun": {
+      "title": "TimeTrialRun",
+      "description": "Public personal-best Jundland Canyon speeder time trial leaderboard record (zero PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callsign": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _'\\-]+$"
+        },
+        "vehicleKind": {
+          "type": "string",
+          "enum": ["landspeeder", "swoop"]
+        },
+        "timeMs": {
+          "type": "number",
+          "description": "Best elapsed run time in milliseconds (15000..600000)."
+        },
+        "jawaTuned": {
+          "type": "boolean",
+          "description": "Whether Jawa engine or boost tuning was active."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Must be true so leaderboard queries remain explicitly scoped."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "callsign",
+        "vehicleKind",
+        "timeMs",
+        "jawaTuned",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -181,6 +238,14 @@
     "/users/{userId}/private/account": {
       "schema": { "$ref": "#/entities/UserAccountPrivate" },
       "description": "Private PII document isolated from the main character save."
+    },
+    "/timeTrialLandspeeder/{userId}": {
+      "schema": { "$ref": "#/entities/TimeTrialRun" },
+      "description": "Shared Jundland Canyon X-34 Landspeeder time trial personal-best records keyed by owner userId."
+    },
+    "/timeTrialSwoop/{userId}": {
+      "schema": { "$ref": "#/entities/TimeTrialRun" },
+      "description": "Shared Jundland Canyon Zephyr-G Swoop Bike time trial personal-best records keyed by owner userId."
     }
   }
 }

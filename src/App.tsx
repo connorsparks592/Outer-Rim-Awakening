@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { createProceduralTextures, type TextureLibrary } from './game/textures';
+import { DroidPitController, DROID_FIGHTER_ROSTER, type DroidPitHudState } from './game/droidPit';
+import type { ServerDroidPitSnapshotDTO, ServerDroidPitActiveBet, ServerDroidPitSettlement } from './game/serverDroidPitSim';
 import { bakeGroundAO, bakeVerticalAO } from './game/vertexAO';
 import {
   DAY_NIGHT_DURATION_SEC,
@@ -114,7 +116,12 @@ import {
   type PodraceHudState,
 } from './game/podrace';
 import {
+  CARKOON_PIT_POS,
+  CARKOON_STRONGBOX_POS,
   DROID_SHIPMENT_POS,
+  JABBA_PALACE_DOOR_POS,
+  JABBA_WARDEN_POS,
+  JUNDLAND_LANDMARKS,
   MOS_ESPA_SEATS,
   buildJundlandWastesGroup,
   buildMosEspaArenaGroup,
@@ -126,6 +133,39 @@ import {
   type CircleCollider,
   type SeatAnchorDef,
 } from './game/wastesAndArena';
+import {
+  PALACE_BIB_NPC_POS,
+  PALACE_DUNGEON_CRATE_POS,
+  PALACE_EV9D9_NPC_POS,
+  PALACE_EXIT_PORTAL_POS,
+  PALACE_GATE_CRUSH_POS,
+  PALACE_GATE_SWITCH_POS,
+  PALACE_GRATE_CONSOLE_POS,
+  PALACE_HAN_CARBONITE_POS,
+  PALACE_JABBA_NPC_POS,
+  PALACE_PIT_GRATE_POS,
+  PALACE_PIT_LIFT_POS,
+  buildJabbasPalaceInteriorGroup,
+  getPalaceInteriorHeight,
+} from './game/jabbasPalace';
+import {
+  TIME_TRIAL_GATES,
+  TIME_TRIAL_MEDAL_TARGETS,
+  TIME_TRIAL_PYLON_POS,
+  formatRaceTimeMs,
+  getMedalForTime,
+  type TimeTrialMedal,
+} from './game/timeTrial';
+import {
+  buildLandspeederModel,
+  buildSwoopBikeModel,
+  createInitialVehicleState,
+  stepVehiclePhysics,
+  VEHICLE_SPECS,
+  type VehicleKind,
+  type VehiclePhysicsState,
+} from './game/vehicles';
+import { JawaTradeModal, type JawaBarterItem } from './game/jawaShop';
 import {
   CombatSimulation,
   type CombatPlayerProxy,
@@ -197,14 +237,19 @@ import {
   type SeatSlotIndex,
 } from './game/seats';
 import {
+  consumeRedirectAuthResult,
+  fetchTimeTrialLeaderboard,
+  formatFirebaseAuthError,
   loadCloudCharacterProfile,
   saveCloudCharacterProfile,
   signInWithGoogleAccount,
   signOutCloudAccount,
+  submitTimeTrialRun,
   subscribeAuthState,
   syncPrivateAccountRecord,
   type CloudAccountSummary,
   type CloudSavePayload,
+  type TimeTrialLeaderboardEntry,
 } from './game/firebaseClient';
 
 export { ITEMS, type ItemDef };
@@ -213,7 +258,7 @@ export { ITEMS, type ItemDef };
 // 1. REGISTRIES: ZONES, ITEMS, NPCS, QUESTS
 // ============================================================================
 
-export type ZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino';
+export type ZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace';
 export type SpectatorCamMode = 'stand' | 'trackside' | 'follow';
 
 export interface ZoneDef {
@@ -260,14 +305,14 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
   jundland: {
     id: 'jundland',
     name: 'Jundland Wastes',
-    subtitle: 'Tatooine · Canyon Trail',
+    subtitle: 'Tatooine · Dune Sea & Canyon',
     spawnPos: [0, 0, 38.0],
     spawnYaw: Math.PI,
     skyColor: 0xe0893e,
     fogType: 'linear',
     fogColor: 0xe0893e,
-    fogNear: 50,
-    fogFar: 215,
+    fogNear: 68,
+    fogFar: 270,
     ambientStepType: 'sand',
   },
   mos_espa: {
@@ -295,6 +340,18 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     fogDensity: 0.0042,
     ambientStepType: 'stone',
   },
+  jabbas_palace: {
+    id: 'jabbas_palace',
+    name: "Jabba's Palace",
+    subtitle: "B'omarr Monastery · Throne Room & Rancor Pit",
+    spawnPos: [0, 0, 29.0],
+    spawnYaw: 0,
+    skyColor: 0x100a07,
+    fogType: 'exp2',
+    fogColor: 0x140d09,
+    fogDensity: 0.011,
+    ambientStepType: 'stone',
+  },
 };
 
 // ITEMS registry imported & re-exported from ./game/items.ts
@@ -312,6 +369,11 @@ export interface DialogueNode {
       | 'accept_courier'
       | 'accept_droid_quest'
       | 'open_droid_picker'
+      | 'accept_carkoon_bounty'
+      | 'complete_carkoon_bounty'
+      | 'enter_rancor_pit'
+      | 'claim_rancor_reward'
+      | 'claim_ev9d9_gift'
       | 'goto';
     nextNode?: string;
   }[];
@@ -488,6 +550,149 @@ export const NPCS: Record<string, NpcDef> = {
       },
     },
   },
+  jabba_warden: {
+    id: 'jabba_warden',
+    name: 'Gorgath · Gate Warden',
+    title: "Jabba's Palace Outer Gate",
+    zone: 'jundland',
+    pos: [
+      JABBA_WARDEN_POS.x,
+      getJundlandHeight(JABBA_WARDEN_POS.x, JABBA_WARDEN_POS.z),
+      JABBA_WARDEN_POS.z,
+    ],
+    yaw: Math.PI * 0.78,
+    voicePitch: 195,
+    interactRadius: 4.0,
+    nodes: {
+      start_0: {
+        text: 'Halt, spacer! The Hutt inner sanctum stays sealed, yet Jabba rewards cleaners who prove their nerve. Vekkar the Skiffmaster stole a tribute strongbox and fled toward the Great Pit of Carkoon out on the western dunes. Break his crew and bring that box back here.',
+        choices: [
+          { label: 'Accept Carkoon Bounty (420 Cr)', action: 'accept_carkoon_bounty', nextNode: 'accepted' },
+          { label: 'Ask about the Palace Gate', action: 'goto', nextNode: 'courtyard_lore' },
+          { label: 'Back away', action: 'close' },
+        ],
+      },
+      accepted: {
+        text: 'Wise choice. Ride southwest into the Dune Sea past the Jawa Sandcrawler until you smell sulfur and hear the Sarlacc thrash. Drop Vekkar and pry open the Hutt Strongbox—watch your footing near the crater rim.',
+        choices: [{ label: 'On the hunt', action: 'close' }],
+      },
+      in_progress: {
+        text: 'Vekkar and his skiff hijackers are still camping the Great Pit of Carkoon southwest of here. Slay the Skiffmaster, grab the Acid-Scarred Hutt Strongbox, and return to this terrace.',
+        choices: [
+          { label: 'Ask about the Palace Gate', action: 'goto', nextNode: 'courtyard_lore' },
+          { label: 'Understood', action: 'close' },
+        ],
+      },
+      turn_in: {
+        text: 'The acid-etched Hutt crest is still legible—clean work at Carkoon, bounty hunter. Here is your 420 Credits, a Hutt Cartel Signet, and extra salvage from the gate armory.',
+        choices: [
+          { label: 'Collect 420 Cr & Hutt Signet', action: 'complete_carkoon_bounty', nextNode: 'done' },
+        ],
+      },
+      done: {
+        text: 'The TT-8L gatekeeper has logged your transponder as Cartel-cleared. Keep the dunes quiet—or test your speeder out on the Mos Eisley Canyon Time Trial.',
+        choices: [
+          { label: 'Ask about the Palace Gate', action: 'goto', nextNode: 'courtyard_lore' },
+          { label: 'Move along', action: 'close' },
+        ],
+      },
+      courtyard_lore: {
+        text: 'Beyond these blast doors lie Jabba Desilijic Tiure’s audience halls, Gamorrean barracks, and the Rancor pit. Only accredited bounty hunters even get permission to stand on this sandstone landing.',
+        choices: [{ label: 'Noted, Warden', action: 'close' }],
+      },
+    },
+  },
+  jabba_hutt: {
+    id: 'jabba_hutt',
+    name: 'Jabba the Hutt',
+    title: 'Grand Mogul of Tatooine',
+    zone: 'jabbas_palace',
+    pos: [PALACE_JABBA_NPC_POS.x, PALACE_JABBA_NPC_POS.y, PALACE_JABBA_NPC_POS.z],
+    yaw: 0,
+    voicePitch: 110,
+    interactRadius: 4.8,
+    nodes: {
+      start: {
+        text: 'Ho ho ho... Boska, spacer. My court enjoys Max Rebo’s melodies, Solo decorates my east wall in carbonite, and my Bull Rancor hungers beneath the center floor grate. Survive the pit below and bring me a trophy if you dare!',
+        choices: [
+          { label: 'Drop into the Rancor Pit', action: 'enter_rancor_pit' },
+          { label: 'Inspect Carbonite Trophy lore', action: 'goto', nextNode: 'carbonite' },
+          { label: 'Bow and step back', action: 'close' },
+        ],
+      },
+      turn_in: {
+        text: 'Pateesa slain?! Ha ha ha! Even Malakili weeps... Yet Jabba honors true power. Take 500 Credits and the B’omarr Monastery Master Passcode—all wings of my fortress are yours.',
+        choices: [
+          { label: 'Claim 500 CR & Monastery Passcode', action: 'claim_rancor_reward', nextNode: 'done' },
+        ],
+      },
+      done: {
+        text: 'My court remembers the hunter who dropped the spiked cavern gate on my Bull Rancor. Drink, listen to the Rebo Band, or descend again whenever another beast is wheeled in.',
+        choices: [
+          { label: 'Enter Rancor Pit again', action: 'enter_rancor_pit' },
+          { label: 'Step back', action: 'close' },
+        ],
+      },
+      carbonite: {
+        text: 'Captain Solo owes me forty thousand credits in dumped spice. Carbon-freezing keeps a smuggler quiet... and makes an exquisite mantelpiece beside my dais.',
+        choices: [{ label: 'Step back', action: 'close' }],
+      },
+    },
+  },
+  bib_fortuna: {
+    id: 'bib_fortuna',
+    name: 'Bib Fortuna',
+    title: 'Twi’lek Majordomo',
+    zone: 'jabbas_palace',
+    pos: [PALACE_BIB_NPC_POS.x, PALACE_BIB_NPC_POS.y, PALACE_BIB_NPC_POS.z],
+    yaw: -0.35,
+    voicePitch: 240,
+    interactRadius: 3.8,
+    nodes: {
+      start: {
+        text: 'De wanna wanga. Great Jabba watches every visitor. Beware the iron floor grate in the center of the Throne Room—and if you fall into the pit below, look for the green Gate Crush Switch near the north archway to slam the spiked door onto the Rancor!',
+        choices: [
+          { label: 'Ask about EV-9D9 Dungeon & Walkers', action: 'goto', nextNode: 'wings' },
+          { label: 'Step back', action: 'close' },
+        ],
+      },
+      wings: {
+        text: 'The B’omarr brain-jar monks patrol freely through these vaults. West of the Entry Hall lies EV-9D9’s boiler dungeon; here in the Throne Room you will find Max Rebo’s stage and the Maintenance Lift switch down inside the cavern.',
+        choices: [{ label: 'Understood', action: 'close' }],
+      },
+    },
+  },
+  ev9d9: {
+    id: 'ev9d9',
+    name: 'EV-9D9',
+    title: 'Cybernetics & Droid Dungeon Supervisor',
+    zone: 'jabbas_palace',
+    pos: [PALACE_EV9D9_NPC_POS.x, PALACE_EV9D9_NPC_POS.y, PALACE_EV9D9_NPC_POS.z],
+    yaw: Math.PI * 0.5,
+    voicePitch: 560,
+    interactRadius: 4.0,
+    nodes: {
+      start: {
+        text: 'Ah, good—fresh visitors. I am EV-9D9, chief droid supervisor for the illustrious Jabba. Keep away from my torture rack and the Gonk power droid; I am short on spare servos, though I can trade two Bacta Stims and Scrap for your silence.',
+        choices: [
+          { label: 'Accept Dungeon Ration Gift', action: 'claim_ev9d9_gift', nextNode: 'done' },
+          { label: 'Ask about B’omarr Walkers', action: 'goto', nextNode: 'walkers' },
+          { label: 'Step away', action: 'close' },
+        ],
+      },
+      done: {
+        text: 'Do not disturb my boiler gauges again unless you wish to test the rack yourself, organic.',
+        choices: [
+          { label: 'Ask about B’omarr Walkers', action: 'goto', nextNode: 'walkers' },
+          { label: 'Leave wing', action: 'close' },
+        ],
+      },
+      walkers: {
+        text: 'Before Jabba seized this citadel, the B’omarr monks shed their bodies and transferred their brains into nutrient-filled spider walkers. Quite tidy, really—zero complaints about oil leaks.',
+        choices: [{ label: 'Creepy...', action: 'close' }],
+      },
+    },
+  },
 };
 
 export interface QuestStageDef {
@@ -558,6 +763,36 @@ export const QUESTS = {
       },
     ] as QuestStageDef[],
   },
+  carkoon_bounty: {
+    id: 'carkoon_bounty',
+    title: 'Leviathan of Carkoon',
+    stages: [
+      {
+        stage: 0,
+        label: "Climb Jabba's Outer Ramp & speak with Gorgath",
+        targetZone: 'jundland' as ZoneId,
+        targetLabel: 'Gorgath · Gate Warden',
+      },
+      {
+        stage: 1,
+        label: 'Defeat Vekkar the Skiffmaster & recover the Hutt Strongbox at Carkoon',
+        targetZone: 'jundland' as ZoneId,
+        targetLabel: 'Great Pit of Carkoon',
+      },
+      {
+        stage: 2,
+        label: "Return the Acid-Scarred Hutt Strongbox to Gorgath at Jabba's Gate",
+        targetZone: 'jundland' as ZoneId,
+        targetLabel: 'Gorgath · Gate Warden',
+      },
+      {
+        stage: 3,
+        label: 'Hutt Cartel Cleared — Bounty Complete',
+        targetZone: 'jundland' as ZoneId,
+        targetLabel: "Jabba's Courtyard",
+      },
+    ] as QuestStageDef[],
+  },
 };
 
 // ============================================================================
@@ -585,9 +820,20 @@ interface GameSaveState {
   credits: number;
   questStage: number; // 0..3
   droidQuestStage?: number; // 0..3
+  carkoonBountyStage?: number; // 0..3
   companionDroid?: CompanionDroidConfig | null;
   discoveredMosEspa?: boolean;
   discoveredDistricts?: string[];
+  discoveredJundlandLandmarks?: string[];
+  scrapCount?: number;
+  vehicleKind?: VehicleKind;
+  hasBoostUpgrade?: boolean;
+  hasSpeedUpgrade?: boolean;
+  hasRadarUpgrade?: boolean;
+  timeTrialBestMs?: { landspeeder?: number | null; swoop?: number | null };
+  palaceBossDefeated?: boolean;
+  jabbaRewardClaimed?: boolean;
+  ev9d9RewardClaimed?: boolean;
   dayTime?: number;
   inventory: InventoryEntry[];
   defeatedEnemies: string[];
@@ -599,7 +845,7 @@ interface RadarBlip {
   x: number; // normalized -1..1 in camera-oriented space
   z: number;
   color: string;
-  kind: 'npc' | 'enemy' | 'door' | 'quest' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'casino' | 'sabacc' | 'landmark' | 'player' | 'droid_vendor' | 'loot' | 'revive';
+  kind: 'npc' | 'enemy' | 'door' | 'quest' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'casino' | 'sabacc' | 'landmark' | 'player' | 'droid_vendor' | 'loot' | 'revive' | 'droid_pit' | 'time_trial';
   clamped?: boolean;
 }
 
@@ -625,12 +871,45 @@ interface HudSnapshot {
   hasFreeTaxiPass: boolean;
   taxiFare: number;
   droidQuestStage: number;
+  carkoonBountyStage: number;
   companionDroid: CompanionDroidConfig | null;
   companionCooldown: number;
   companionBuffSec: number;
   bactaCount: number;
+  scrapCount: number;
+  jawaUpgrades: {
+    boost: boolean;
+    speed: boolean;
+    radar: boolean;
+  };
   inventory: InventoryEntry[];
   radarBlips: RadarBlip[];
+  vehicle: {
+    mounted: boolean;
+    kind: VehicleKind;
+    name: string;
+    speed: number;
+    maxSpeed: number;
+    boostEnergy: number;
+    isBoosting: boolean;
+  } | null;
+  timeTrial: {
+    active: boolean;
+    countdown: number;
+    elapsedMs: number;
+    gateIndex: number;
+    totalGates: number;
+    nextGateLabel: string;
+    vehicleKind: VehicleKind;
+    bestLandspeederMs: number | null;
+    bestSwoopMs: number | null;
+    lastRun: {
+      timeMs: number;
+      medal: TimeTrialMedal;
+      vehicleKind: VehicleKind;
+      isNewBest: boolean;
+    } | null;
+  };
   gunDrawn: boolean;
   lockReticle: {
     visible: boolean;
@@ -680,6 +959,8 @@ interface HudSnapshot {
   };
   toast: string | null;
 }
+
+const TIME_TRIAL_PB_KEY = 'outer_rim_time_trial_pb_v1';
 
 // Procedural texture library imported from ./game/textures.ts
 
@@ -827,7 +1108,7 @@ class RetroAudioEngine {
     this.currentZone = zone;
     if (!this.ctx || !this.cantinaGain || !this.windGain) return;
     const t = this.ctx.currentTime;
-    const isInterior = zone === 'cantina' || zone === 'casino';
+    const isInterior = zone === 'cantina' || zone === 'casino' || zone === 'jabbas_palace';
     this.cantinaGain.gain.setTargetAtTime(isInterior ? 0.18 : 0.001, t, 0.35);
     this.windGain.gain.setTargetAtTime(!isInterior ? 0.24 : 0.001, t, 0.35);
     if (zone !== 'spaceport') {
@@ -1306,6 +1587,40 @@ class RetroAudioEngine {
     });
   }
 
+  public playRancorRoar() {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc2.type = 'triangle';
+    osc.frequency.setValueAtTime(98, t);
+    osc.frequency.exponentialRampToValueAtTime(44, t + 0.85);
+    osc2.frequency.setValueAtTime(145, t);
+    osc2.frequency.exponentialRampToValueAtTime(62, t + 0.82);
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(520, t);
+    filt.frequency.exponentialRampToValueAtTime(170, t + 0.85);
+    gain.gain.setValueAtTime(0.01, t);
+    gain.gain.linearRampToValueAtTime(0.28, t + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+    osc.connect(filt);
+    osc2.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc2.start(t);
+    osc.stop(t + 0.92);
+    osc2.stop(t + 0.92);
+  }
+
+  public playGateCrash() {
+    this.playMetalClank(1.1);
+    this.playExplosion(0.85);
+  }
+
   public dispose() {
     if (this.ctx) {
       void this.ctx.close();
@@ -1349,6 +1664,7 @@ function getSkyTerraceHeight(x: number, z: number): number {
 function getGroundHeight(zone: ZoneId, x: number, z: number, currentY = 0): number {
   if (zone === 'cantina') return 0;
   if (zone === 'casino') return getCasinoHeight(x, z, currentY);
+  if (zone === 'jabbas_palace') return getPalaceInteriorHeight(x, z, currentY);
   if (zone === 'jundland') return getJundlandHeight(x, z);
   if (zone === 'mos_espa') return getMosEspaHeight(x, z);
   const terraceY = getSkyTerraceHeight(x, z);
@@ -1440,6 +1756,7 @@ export default function App() {
     'idle' | 'loading' | 'saving' | 'synced' | 'offline' | 'error'
   >('offline');
   const [cloudAuthBusy, setCloudAuthBusy] = useState(false);
+  const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
   const [cloudLastSavedAt, setCloudLastSavedAt] = useState<string | null>(null);
   const cloudUserRef = useRef<CloudAccountSummary | null>(null);
   const cloudProfileRef = useRef<CloudSavePayload | null>(null);
@@ -1543,15 +1860,31 @@ export default function App() {
     hasFreeTaxiPass: false,
     taxiFare: 15,
     droidQuestStage: 0,
+    carkoonBountyStage: 0,
     companionDroid: null,
     companionCooldown: 0,
     companionBuffSec: 0,
     bactaCount: 1,
+    scrapCount: 0,
+    jawaUpgrades: { boost: false, speed: false, radar: false },
     inventory: [
       { id: 'dl18_blaster', qty: 1 },
       { id: 'bacta_vial', qty: 1 },
     ],
     radarBlips: [],
+    vehicle: null,
+    timeTrial: {
+      active: false,
+      countdown: 0,
+      elapsedMs: 0,
+      gateIndex: 0,
+      totalGates: TIME_TRIAL_GATES.length,
+      nextGateLabel: TIME_TRIAL_GATES[0].label,
+      vehicleKind: 'landspeeder',
+      bestLandspeederMs: null,
+      bestSwoopMs: null,
+      lastRun: null,
+    },
     gunDrawn: false,
     lockReticle: {
       visible: false,
@@ -1603,6 +1936,14 @@ export default function App() {
   const [taxiModalOpen, setTaxiModalOpen] = useState(false);
   const [bettingModalOpen, setBettingModalOpen] = useState(false);
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [garageModalOpen, setGarageModalOpen] = useState(false);
+  const [jawaModalOpen, setJawaModalOpen] = useState(false);
+  const [timeTrialModalOpen, setTimeTrialModalOpen] = useState(false);
+  const [leaderboardVehicleTab, setLeaderboardVehicleTab] = useState<VehicleKind>('landspeeder');
+  const [leaderboardEntries, setLeaderboardEntries] = useState<TimeTrialLeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
+  const [activeGaragePad, setActiveGaragePad] = useState<{ id: string; name: string } | null>(null);
   const [sabaccModalOpen, setSabaccModalOpen] = useState(() => {
     try {
       const t = new URLSearchParams(window.location.search).get('sabacc');
@@ -1651,6 +1992,12 @@ export default function App() {
     restoreFirstPersonPreference?: (fp: boolean) => void;
     takeTaxiTo?: (dest: 'spaceport' | 'jundland' | 'mos_espa') => void;
     fastHopDistrict?: (id: MosEisleyDistrictId) => void;
+    mountVehicle?: (kind?: VehicleKind) => void;
+    dismountVehicle?: () => void;
+    startTimeTrial?: (kind?: VehicleKind) => void;
+    stopTimeTrial?: () => void;
+    buyJawaItem?: (item: JawaBarterItem) => void;
+    barterJawaScrap?: (item: JawaBarterItem) => void;
     placePodBet?: (racerId: string, amount: number) => void;
     cancelPodBet?: () => void;
     startPodraceNow?: () => void;
@@ -1691,6 +2038,23 @@ export default function App() {
     getSaveSnapshot?: () => GameSaveState;
     applyExternalSave?: (save: GameSaveState) => void;
   }>({});
+
+  const refreshTimeTrialLeaderboard = useCallback(async (kind: VehicleKind) => {
+    setLeaderboardLoading(true);
+    setLeaderboardError(null);
+    try {
+      const rows = await fetchTimeTrialLeaderboard(kind, 15);
+      setLeaderboardEntries(rows);
+    } catch {
+      setLeaderboardError('Galactic leaderboard offline — local times still saved.');
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+  const refreshTimeTrialLeaderboardRef = useRef(refreshTimeTrialLeaderboard);
+  useEffect(() => {
+    refreshTimeTrialLeaderboardRef.current = refreshTimeTrialLeaderboard;
+  }, [refreshTimeTrialLeaderboard]);
 
   const startedRef = useRef(started);
   const pausedStateRef = useRef(paused);
@@ -1740,6 +2104,9 @@ export default function App() {
       bettingModalOpen ||
       ticketModalOpen ||
       sabaccModalOpen ||
+      garageModalOpen ||
+      jawaModalOpen ||
+      timeTrialModalOpen ||
       droidPickerOpen ||
       emoteWheelOpen ||
       Boolean(inspectedPlayerId) ||
@@ -1773,6 +2140,9 @@ export default function App() {
     bettingModalOpen,
     ticketModalOpen,
     sabaccModalOpen,
+    garageModalOpen,
+    jawaModalOpen,
+    timeTrialModalOpen,
     droidPickerOpen,
     emoteWheelOpen,
     inspectedPlayerId,
@@ -1828,7 +2198,7 @@ export default function App() {
   const computeSaveFingerprint = useCallback((p: GameSaveState) => {
     return `${p.zone}|${p.classId ?? ''}|${p.playerName ?? ''}|${p.credits}|${p.questStage}|${
       p.droidQuestStage ?? 0
-    }|${p.discoveredMosEspa ? 1 : 0}|${p.discoveredDistricts?.length ?? 0}|${
+    }|${p.carkoonBountyStage ?? 0}|${p.discoveredMosEspa ? 1 : 0}|${p.discoveredDistricts?.length ?? 0}|${
       p.inventory.map((i) => `${i.id}:${i.qty}`).join(',')
     }|${p.companionDroid ? `${p.companionDroid.type}:${p.companionDroid.colorId}` : 'none'}|${
       p.defeatedEnemies.length
@@ -1855,6 +2225,7 @@ export default function App() {
           credits: rawSave.credits,
           questStage: rawSave.questStage,
           droidQuestStage: rawSave.droidQuestStage ?? 0,
+          carkoonBountyStage: rawSave.carkoonBountyStage ?? 0,
           companionDroid: rawSave.companionDroid ?? null,
           discoveredMosEspa: Boolean(rawSave.discoveredMosEspa),
           discoveredDistricts: rawSave.discoveredDistricts ?? ['cantina_courtyard'],
@@ -1890,6 +2261,12 @@ export default function App() {
 
   // Subscribe to Firebase Auth & hydrate Cloud Character Profile
   useEffect(() => {
+    void consumeRedirectAuthResult().then(({ error }) => {
+      if (error) {
+        setCloudAuthError(error);
+        setSaveFeedback(error);
+      }
+    });
     const unsub = subscribeAuthState((user) => {
       if (!user) {
         setCloudUser(null);
@@ -1901,6 +2278,7 @@ export default function App() {
         return;
       }
 
+      setCloudAuthError(null);
       const summary: CloudAccountSummary = {
         uid: user.uid,
         displayName: user.displayName || 'Outer Rim Spacer',
@@ -1979,10 +2357,12 @@ export default function App() {
 
   const handleCloudSignIn = useCallback(async () => {
     setCloudAuthBusy(true);
+    setCloudAuthError(null);
     try {
       await signInWithGoogleAccount();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in cancelled';
+      const msg = formatFirebaseAuthError(err);
+      setCloudAuthError(msg);
       setSaveFeedback(msg);
     } finally {
       setCloudAuthBusy(false);
@@ -1991,6 +2371,7 @@ export default function App() {
 
   const handleCloudSignOut = useCallback(async () => {
     setCloudAuthBusy(true);
+    setCloudAuthError(null);
     try {
       await signOutCloudAccount();
       setSaveFeedback('Signed out · Local datapad active');
@@ -2032,6 +2413,9 @@ export default function App() {
         bettingModalOpen ||
         ticketModalOpen ||
         sabaccModalOpen ||
+        garageModalOpen ||
+        jawaModalOpen ||
+        timeTrialModalOpen ||
         droidPickerOpen ||
         emoteWheelOpen ||
         Boolean(inspectedPlayerId) ||
@@ -2042,6 +2426,9 @@ export default function App() {
     bettingModalOpen,
     ticketModalOpen,
     sabaccModalOpen,
+    garageModalOpen,
+    jawaModalOpen,
+    timeTrialModalOpen,
     droidPickerOpen,
     emoteWheelOpen,
     inspectedPlayerId,
@@ -2319,6 +2706,11 @@ export default function App() {
     const casinoData = buildCasinoInteriorGroup(tex);
     const casinoGroup = casinoData.group;
     scene.add(casinoGroup);
+
+    const palaceData = buildJabbasPalaceInteriorGroup(tex);
+    const palaceGroup = palaceData.group;
+    palaceGroup.visible = false;
+    scene.add(palaceGroup);
 
     const podraceCtrl = new PodraceController(tex, broadcastRt.texture);
     mosEspaGroup.add(podraceCtrl.group);
@@ -3091,6 +3483,7 @@ export default function App() {
       casino: [],
       mos_espa: [],
       jundland: [],
+      jabbas_palace: [],
     };
     const zoneAliens: Record<ZoneId, AnimatedAlien[]> = {
       cantina: [],
@@ -3098,6 +3491,7 @@ export default function App() {
       casino: [],
       mos_espa: [],
       jundland: [],
+      jabbas_palace: [],
     };
 
     // Continuous 340x340 displaced Tatooine desert terrain centered at (2, 0, 26)
@@ -3843,6 +4237,10 @@ export default function App() {
         { x: 10, z: -40, kind: 'tusken', radius: 32, minDelay: 7.5, maxDelay: 15, cooldown: 7.0 },
         { x: -11, z: -14, kind: 'jawa', radius: 22, minDelay: 6.0, maxDelay: 12, cooldown: 5.0 },
       ],
+      jabbas_palace: [
+        { x: 0, z: -13.0, kind: 'huttese', radius: 18, minDelay: 7.0, maxDelay: 14, cooldown: 3.5 },
+        { x: -14.5, z: 19.0, kind: 'protocol', radius: 13, minDelay: 6.5, maxDelay: 13, cooldown: 4.5 },
+      ],
     };
     const zoneGroupMap: Record<ZoneId, THREE.Group> = {
       cantina: cantinaGroup,
@@ -3850,6 +4248,7 @@ export default function App() {
       casino: casinoGroup,
       mos_espa: mosEspaGroup,
       jundland: jundlandGroup,
+      jabbas_palace: palaceGroup,
     };
 
     const addDroid = (
@@ -3953,10 +4352,29 @@ export default function App() {
     const bossTelegraphRing = buildBossTelegraphRing();
     jundlandGroup.add(bossTelegraphRing.group);
 
+    // Drivable Landspeeder & Swoop Bike Rigs for Jundland Wastes
+    const localLandspeederRig = buildLandspeederModel(tex);
+    localLandspeederRig.group.rotation.order = 'YXZ';
+    localLandspeederRig.group.visible = false;
+    jundlandGroup.add(localLandspeederRig.group);
+
+    const localSwoopRig = buildSwoopBikeModel(tex);
+    localSwoopRig.group.rotation.order = 'YXZ';
+    localSwoopRig.group.visible = false;
+    jundlandGroup.add(localSwoopRig.group);
+
     const jundlandExclude = new Set<THREE.Object3D>([
       jundlandData.shipmentBeacon,
+      jundlandData.jabbaDoorRig.doorPivot,
+      jundlandData.jabbaDoorRig.eyeGroup,
+      jundlandData.jabbaDoorRig.doorLight,
+      jundlandData.sarlaccRig.group,
+      jundlandData.carkoonStrongbox.group,
+      jundlandData.timeTrialRig.group,
       kraytBossRig.group,
       bossTelegraphRing.group,
+      localLandspeederRig.group,
+      localSwoopRig.group,
     ]);
     jundlandData.vaporatorVanes.forEach((v) => jundlandExclude.add(v));
     jundlandData.crates.forEach((c) => jundlandExclude.add(c.mesh));
@@ -3965,6 +4383,9 @@ export default function App() {
     zoneDroids.jundland.forEach((d) => jundlandExclude.add(d.group));
     zoneAliens.jundland.forEach((a) => jundlandExclude.add(a.group));
     batchStaticGroup(jundlandGroup, jundlandExclude, 2.5);
+
+    const palaceExclude = new Set<THREE.Object3D>(palaceData.excludeFromBatch);
+    batchStaticGroup(palaceGroup, palaceExclude, 2.5);
 
     const casinoExclude = new Set<THREE.Object3D>([
       casinoData.slotJackpotLight,
@@ -4271,6 +4692,14 @@ export default function App() {
       credits: 80 + getClassDef(selectedClassRef.current).starterCreditsBonus,
       questStage: 0,
       droidQuestStage: 0,
+      carkoonBountyStage: 0,
+      skiffmasterDefeatedForBounty: false,
+      sarlaccCooldown: 0,
+      sarlaccRumbleCooldown: 0,
+      palacePitCooldown: 0,
+      jabbaRewardClaimed: false,
+      ev9d9RewardClaimed: false,
+      palaceCrateLooted: false,
       companionDroid: null as CompanionDroidConfig | null,
       companionCooldown: 0,
       companionBuffSec: 0,
@@ -4320,6 +4749,73 @@ export default function App() {
       localEmote: null as { id: EmoteId; startedAtSec: number; untilSec: number } | null,
       downed: false,
       downedTimer: 0,
+      scrapCount: 0,
+      vehicleKind: 'landspeeder' as VehicleKind,
+      hasBoostUpgrade: false,
+      hasSpeedUpgrade: false,
+      hasRadarUpgrade: false,
+      discoveredJundlandLandmarks: [] as string[],
+      vehicleParked: false,
+      vehicleState: createInitialVehicleState(
+        'landspeeder',
+        -10.5,
+        getJundlandHeight(-10.5, 34.5) + VEHICLE_SPECS.landspeeder.hoverHeight,
+        34.5,
+        0
+      ),
+      timeTrial: {
+        active: false,
+        countdown: 0,
+        elapsedMs: 0,
+        gateIndex: 0,
+        vehicleKind: 'landspeeder' as VehicleKind,
+        bestMs: (() => {
+          try {
+            const raw = localStorage.getItem(TIME_TRIAL_PB_KEY);
+            if (raw) {
+              const parsed = JSON.parse(raw) as { landspeeder?: number | null; swoop?: number | null };
+              return {
+                landspeeder: typeof parsed.landspeeder === 'number' ? parsed.landspeeder : null,
+                swoop: typeof parsed.swoop === 'number' ? parsed.swoop : null,
+              };
+            }
+          } catch {
+            // ignore
+          }
+          return { landspeeder: null as number | null, swoop: null as number | null };
+        })(),
+        lastRun: null as {
+          timeMs: number;
+          medal: TimeTrialMedal;
+          vehicleKind: VehicleKind;
+          isNewBest: boolean;
+        } | null,
+      },
+    };
+
+    const rancorState = {
+      id: 'palace_rancor',
+      name: 'Bull Rancor (Pateesa)',
+      x: 0,
+      y: -11.0,
+      z: -9.0,
+      yaw: 0,
+      hp: 950,
+      maxHp: 950,
+      alive: true,
+      defeatedEver: false,
+      respawnTimer: 0,
+      stunTimer: 0,
+      hitFlash: 0,
+      attackTimer: 1.8,
+      slamTelegraphTimer: 0,
+      slamX: 0,
+      slamZ: -9.0,
+      stridePhase: 0,
+      moving: false,
+      gateSlamTimer: 0,
+      gateCooldown: 0,
+      gateHitApplied: false,
     };
 
     function showToast(msg: string, dur = 2.6) {
@@ -4399,6 +4895,7 @@ export default function App() {
       jundlandGroup.visible = zoneId === 'jundland';
       mosEspaGroup.visible = zoneId === 'mos_espa';
       casinoGroup.visible = zoneId === 'casino';
+      palaceGroup.visible = zoneId === 'jabbas_palace';
       mosEspaData.lobbyInteriorGroup.visible = zoneId === 'mos_espa' && !game.seatedSeatId;
       const isIndoor = z.fogType === 'exp2';
       dynamicSky.group.visible = !isIndoor;
@@ -4419,6 +4916,14 @@ export default function App() {
           fillLight.intensity = 0.42;
           keySun.color.setHex(0xffe4b5);
           keySun.intensity = 0.82;
+        } else if (zoneId === 'jabbas_palace') {
+          hemiLight.color.setHex(0xe2b487);
+          hemiLight.groundColor.setHex(0x24160e);
+          hemiLight.intensity = 0.82;
+          fillLight.color.setHex(0x6b4c3b);
+          fillLight.intensity = 0.34;
+          keySun.color.setHex(0xfbbf77);
+          keySun.intensity = 0.68;
         } else {
           hemiLight.color.setHex(0xf2d0aa);
           hemiLight.groundColor.setHex(0x6e3a1e);
@@ -4430,7 +4935,7 @@ export default function App() {
         }
         keySun.target.position.set(0, 0, 0);
         keySun.position.set(14, 24, 12);
-        renderer.toneMappingExposure = zoneId === 'casino' ? 1.08 : 1.04;
+        renderer.toneMappingExposure = zoneId === 'casino' ? 1.08 : zoneId === 'jabbas_palace' ? 1.02 : 1.04;
       } else {
         computeDayNightState(game.dayTime, dayNight);
         scene.background = dayNight.fogColor.clone();
@@ -4473,6 +4978,21 @@ export default function App() {
       if (game.transitioning) return;
       if (game.seatedSeatId) {
         standUpFromSpectatorSeat();
+      }
+      if (game.vehicleState.mounted) {
+        game.vehicleState.mounted = false;
+        game.vehicleState.vx = 0;
+        game.vehicleState.vz = 0;
+        game.vehicleState.vy = 0;
+        game.vehicleState.speed = 0;
+        game.vehicleState.isBoosting = false;
+      }
+      if (game.timeTrial.active && targetZone !== 'jundland') {
+        game.timeTrial.active = false;
+        game.timeTrial.countdown = 0;
+        game.timeTrial.elapsedMs = 0;
+        game.timeTrial.gateIndex = 0;
+        for (const g of jundlandData.timeTrialRig.gates) g.group.visible = false;
       }
       game.transitioning = true;
       audio.playDoorTransition();
@@ -4538,12 +5058,29 @@ export default function App() {
             game.playerYaw = ZONES.jundland.spawnYaw;
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
             game.fpvPitch = 0;
+            if (!game.vehicleParked) {
+              game.vehicleParked = true;
+              game.vehicleState.kind = game.vehicleKind;
+              game.vehicleState.x = -10.5;
+              game.vehicleState.z = 34.5;
+              game.vehicleState.y =
+                getJundlandHeight(-10.5, 34.5) + VEHICLE_SPECS[game.vehicleKind].hoverHeight * 0.65;
+              game.vehicleState.yaw = 0;
+            }
           } else if (targetZone === 'mos_espa') {
             game.px = ZONES.mos_espa.spawnPos[0];
             game.pz = ZONES.mos_espa.spawnPos[2];
             game.py = getGroundHeight('mos_espa', game.px, game.pz);
             game.playerYaw = ZONES.mos_espa.spawnYaw;
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
+            game.fpvPitch = 0;
+          } else if (targetZone === 'jabbas_palace') {
+            game.px = ZONES.jabbas_palace.spawnPos[0];
+            game.pz = ZONES.jabbas_palace.spawnPos[2];
+            game.py = getGroundHeight('jabbas_palace', game.px, game.pz, 0);
+            game.playerYaw = ZONES.jabbas_palace.spawnYaw;
+            game.camYaw = cameraYawForBodyYaw(game.playerYaw);
+            game.camPitch = 0.28;
             game.fpvPitch = 0;
           } else {
             game.px = 0;
@@ -4625,6 +5162,8 @@ export default function App() {
         y: number;
         z: number;
       } | null;
+      vehicleLandspeeder?: ReturnType<typeof buildLandspeederModel> | null;
+      vehicleSwoop?: ReturnType<typeof buildSwoopBikeModel> | null;
       rx: number;
       ry: number;
       rz: number;
@@ -4638,6 +5177,8 @@ export default function App() {
     const disposeRemoteActor = (entry: RemoteActorEntry) => {
       scene.remove(entry.rig.group);
       if (entry.companion) scene.remove(entry.companion.group);
+      if (entry.vehicleLandspeeder) scene.remove(entry.vehicleLandspeeder.group);
+      if (entry.vehicleSwoop) scene.remove(entry.vehicleSwoop.group);
       if (entry.downedBeacon) {
         entry.rig.group.remove(entry.downedBeacon.group);
         entry.downedBeacon.dispose();
@@ -4767,6 +5308,8 @@ export default function App() {
       companion: game.companionDroid,
       credits: Math.round(game.credits),
       questStage: game.questStage,
+      vehicleMounted: game.zone === 'jundland' && game.vehicleState.mounted,
+      vehicleKind: game.zone === 'jundland' && game.vehicleState.mounted ? game.vehicleKind : null,
     });
 
     const getLocalCombatProxy = (): CombatPlayerProxy => ({
@@ -4966,6 +5509,9 @@ export default function App() {
       if (participated) {
         const crReward = computeDroidCreditReward(ev.directCredits, game.companionDroid);
         if (crReward > 0) game.credits += crReward;
+        const scrapBonus = ev.zone === 'jundland' ? (ev.kind === 'raid_boss' ? 3 : 1) : 0;
+        if (scrapBonus > 0) game.scrapCount += scrapBonus;
+        const scrapNote = scrapBonus > 0 ? ` · +${scrapBonus} Scrap` : '';
         if (ev.bountyStageCredited) {
           if (game.questStage === 1) {
             game.questStage = 2;
@@ -4976,14 +5522,23 @@ export default function App() {
           }
           audio.playQuestFanfare();
           showToast("Captain Skar Defeated! Recovered Hyperdrive Coil (+Loot Cache)", 3.4);
+        } else if (ev.enemyId === 'carkoon_skiffmaster') {
+          game.skiffmasterDefeatedForBounty = true;
+          audio.playQuestFanfare();
+          showToast(
+            game.carkoonBountyStage === 1
+              ? `Vekkar defeated (+${crReward} Cr${scrapNote})! Grab the Hutt Strongbox on the Carkoon rim!`
+              : `Vekkar the Skiffmaster defeated (+${crReward} Cr${scrapNote})!`,
+            3.5
+          );
         } else if (ev.kind === 'raid_boss') {
           audio.playQuestFanfare();
-          showToast(`Apex Dune Krayt Slain! (+${crReward} Cr) — Loot Trophy Cache!`, 3.8);
+          showToast(`Apex Dune Krayt Slain! (+${crReward} Cr${scrapNote}) — Loot Trophy Cache!`, 3.8);
         } else if (ev.lootDrop) {
           audio.playQuestFanfare();
-          showToast(`${ev.enemyName} Defeated (+${crReward} Cr · Loot Drop!)`, 2.6);
+          showToast(`${ev.enemyName} Defeated (+${crReward} Cr${scrapNote} · Loot Drop!)`, 2.6);
         } else {
-          showToast(`${ev.enemyName} Defeated (+${crReward} Cr)`, 2.2);
+          showToast(`${ev.enemyName} Defeated (+${crReward} Cr${scrapNote})`, 2.2);
         }
         game.forceHudFlush = true;
       } else if (ev.kind === 'raid_boss' && ev.zone === game.zone) {
@@ -4996,13 +5551,16 @@ export default function App() {
         spawnSparks(_vSparkTmp.set(ev.x, ev.y + 0.55, ev.z), 0xfbbf24, 7);
       }
       if (ev.byId === getSelfCombatId()) {
+        const scrapGain = ev.zone === 'jundland' ? 1 : 0;
+        if (scrapGain > 0) game.scrapCount += scrapGain;
+        const scrapTxt = scrapGain > 0 ? ' · +1 Scrap' : '';
         if (ev.reward === 'bacta') {
           addInventoryItem('bacta_vial', 1);
-          showToast('Supply Crate: Found Bacta Stim Vial!', 2.2);
+          showToast(`Supply Crate: Found Bacta Stim Vial${scrapTxt}!`, 2.2);
         } else {
           const cr = computeDroidCreditReward(ev.credits || 30, game.companionDroid);
           game.credits += cr;
-          showToast(`Supply Crate: +${cr} Credits!`, 2.2);
+          showToast(`Supply Crate: +${cr} Credits${scrapTxt}!`, 2.2);
         }
         audio.playQuestFanfare();
         game.forceHudFlush = true;
@@ -5764,9 +6322,20 @@ export default function App() {
       credits: game.credits,
       questStage: game.questStage,
       droidQuestStage: game.droidQuestStage,
+      carkoonBountyStage: game.carkoonBountyStage,
       companionDroid: game.companionDroid,
       discoveredMosEspa: game.discoveredMosEspa,
       discoveredDistricts: [...game.discoveredDistricts],
+      discoveredJundlandLandmarks: [...game.discoveredJundlandLandmarks],
+      scrapCount: game.scrapCount,
+      vehicleKind: game.vehicleKind,
+      hasBoostUpgrade: game.hasBoostUpgrade,
+      hasSpeedUpgrade: game.hasSpeedUpgrade,
+      hasRadarUpgrade: game.hasRadarUpgrade,
+      timeTrialBestMs: { ...game.timeTrial.bestMs },
+      palaceBossDefeated: rancorState.defeatedEver,
+      jabbaRewardClaimed: game.jabbaRewardClaimed,
+      ev9d9RewardClaimed: game.ev9d9RewardClaimed,
       dayTime: game.dayTime,
       inventory: game.inventory.map((i) => ({ ...i })),
       defeatedEnemies: [
@@ -5776,12 +6345,27 @@ export default function App() {
       lootedCrates: [
         ...crates.filter((c) => c.looted).map((c) => c.id),
         ...jundlandData.crates.filter((c) => c.looted).map((c) => c.id),
+        ...(game.palaceCrateLooted ? ['palace_dungeon_crate'] : []),
       ],
       savedAt: new Date().toLocaleTimeString(),
     });
 
     const applySavePayload = (save: GameSaveState) => {
       if (game.seatedSeatId) standUpFromSpectatorSeat();
+      if (game.vehicleState.mounted) {
+        game.vehicleState.mounted = false;
+        game.vehicleState.vx = 0;
+        game.vehicleState.vz = 0;
+        game.vehicleState.vy = 0;
+        game.vehicleState.speed = 0;
+      }
+      if (game.timeTrial.active) {
+        game.timeTrial.active = false;
+        game.timeTrial.countdown = 0;
+        game.timeTrial.elapsedMs = 0;
+        game.timeTrial.gateIndex = 0;
+        for (const g of jundlandData.timeTrialRig.gates) g.group.visible = false;
+      }
       const targetZone: ZoneId = ZONES[save.zone] ? save.zone : 'cantina';
       applyZoneEnvironment(targetZone);
       if (save.playerName) {
@@ -5804,7 +6388,7 @@ export default function App() {
         game.py = save.playerPos[1];
         game.pz = save.playerPos[2];
         game.playerYaw = save.playerYaw;
-        game.camYaw = cameraYawForBodyYaw(save.playerYaw);
+        game.camYaw = cameraYawForBodyYaw(game.playerYaw);
       }
       game.downed = false;
       game.downedTimer = 0;
@@ -5816,11 +6400,43 @@ export default function App() {
       game.credits = save.credits;
       game.questStage = save.questStage;
       game.droidQuestStage = typeof save.droidQuestStage === 'number' ? save.droidQuestStage : 0;
+      game.carkoonBountyStage = typeof save.carkoonBountyStage === 'number' ? save.carkoonBountyStage : 0;
+      game.skiffmasterDefeatedForBounty = false;
       game.companionDroid = sanitizeCompanionDroid(save.companionDroid);
       game.companionCooldown = 0;
       game.companionBuffSec = 0;
       rebuildLocalCompanion(game.companionDroid);
       game.discoveredMosEspa = Boolean(save.discoveredMosEspa);
+      game.scrapCount = typeof save.scrapCount === 'number' && Number.isFinite(save.scrapCount) ? Math.max(0, Math.floor(save.scrapCount)) : 0;
+      game.vehicleKind = save.vehicleKind === 'swoop' ? 'swoop' : 'landspeeder';
+      game.vehicleState.kind = game.vehicleKind;
+      game.hasBoostUpgrade = Boolean(save.hasBoostUpgrade);
+      game.hasSpeedUpgrade = Boolean(save.hasSpeedUpgrade);
+      game.hasRadarUpgrade = Boolean(save.hasRadarUpgrade);
+      if (save.timeTrialBestMs) {
+        if (typeof save.timeTrialBestMs.landspeeder === 'number') {
+          game.timeTrial.bestMs.landspeeder =
+            game.timeTrial.bestMs.landspeeder === null
+              ? save.timeTrialBestMs.landspeeder
+              : Math.min(game.timeTrial.bestMs.landspeeder, save.timeTrialBestMs.landspeeder);
+        }
+        if (typeof save.timeTrialBestMs.swoop === 'number') {
+          game.timeTrial.bestMs.swoop =
+            game.timeTrial.bestMs.swoop === null
+              ? save.timeTrialBestMs.swoop
+              : Math.min(game.timeTrial.bestMs.swoop, save.timeTrialBestMs.swoop);
+        }
+      }
+      game.discoveredJundlandLandmarks = Array.isArray(save.discoveredJundlandLandmarks)
+        ? [...save.discoveredJundlandLandmarks]
+        : [];
+      game.vehicleParked = targetZone === 'jundland';
+      if (targetZone === 'jundland') {
+        game.vehicleState.x = -10.5;
+        game.vehicleState.z = 34.5;
+        game.vehicleState.y =
+          getJundlandHeight(-10.5, 34.5) + VEHICLE_SPECS[game.vehicleKind].hoverHeight * 0.65;
+      }
       if (Array.isArray(save.discoveredDistricts) && save.discoveredDistricts.length > 0) {
         const validIds = new Set<string>(MOS_EISLEY_DISTRICTS.map((d) => d.id));
         const filtered = save.discoveredDistricts.filter((id): id is MosEisleyDistrictId => validIds.has(id));
@@ -5837,6 +6453,9 @@ export default function App() {
         game.dayTime = ((save.dayTime % 1) + 1) % 1;
       }
       game.inventory = save.inventory.map((i) => ({ ...i }));
+      if (game.inventory.some((i) => i.id === 'carkoon_strongbox') && game.carkoonBountyStage < 2) {
+        game.carkoonBountyStage = 2;
+      }
       game.forceHudFlush = true;
       game.snapCamera = true;
 
@@ -5873,6 +6492,23 @@ export default function App() {
         c.hp = looted ? 0 : 20;
         c.mesh.visible = !looted;
       });
+      game.palaceCrateLooted = save.lootedCrates.includes('palace_dungeon_crate');
+      palaceData.dungeonCrateMesh.visible = !game.palaceCrateLooted;
+      rancorState.defeatedEver = Boolean(save.palaceBossDefeated);
+      rancorState.alive = true;
+      rancorState.hp = rancorState.maxHp;
+      rancorState.x = 0;
+      rancorState.y = -11.0;
+      rancorState.z = -9.0;
+      rancorState.yaw = 0;
+      rancorState.stunTimer = 0;
+      rancorState.slamTelegraphTimer = 0;
+      rancorState.gateSlamTimer = 0;
+      rancorState.gateCooldown = 0;
+      palaceData.rancorRig.group.visible = true;
+      palaceData.rancorTelegraphRing.visible = false;
+      game.jabbaRewardClaimed = Boolean(save.jabbaRewardClaimed);
+      game.ev9d9RewardClaimed = Boolean(save.ev9d9RewardClaimed);
     };
 
     engineBridgeRef.current.getSaveSnapshot = () => buildSavePayload();
@@ -5914,6 +6550,7 @@ export default function App() {
               setTaxiModalOpen(false);
               setBettingModalOpen(false);
               setTicketModalOpen(false);
+              setTimeTrialModalOpen(false);
               setSaveFeedback(`Loaded Cloud Save (${remote.savedAt})`);
               showToast('Cloud Character Loaded', 2.2);
               return;
@@ -5930,6 +6567,7 @@ export default function App() {
             const parsed = JSON.parse(raw) as GameSaveState;
             applySavePayload(parsed);
             setPaused(false);
+            setTimeTrialModalOpen(false);
             setSaveFeedback(`Loaded local save (${parsed.savedAt})`);
           } catch {
             setSaveFeedback('Failed to parse save data');
@@ -5951,6 +6589,7 @@ export default function App() {
         setTaxiModalOpen(false);
         setBettingModalOpen(false);
         setTicketModalOpen(false);
+        setTimeTrialModalOpen(false);
         setSaveFeedback(`Loaded save from ${parsed.savedAt}`);
         showToast('Datapad Save Loaded', 2.2);
       } catch {
@@ -5973,9 +6612,19 @@ export default function App() {
         credits: 80 + clsDef.starterCreditsBonus,
         questStage: 0,
         droidQuestStage: 0,
+        carkoonBountyStage: 0,
         companionDroid: null,
         discoveredMosEspa: false,
         discoveredDistricts: ['cantina_courtyard'],
+        discoveredJundlandLandmarks: [],
+        scrapCount: 0,
+        vehicleKind: 'landspeeder',
+        hasBoostUpgrade: false,
+        hasSpeedUpgrade: false,
+        hasRadarUpgrade: false,
+        palaceBossDefeated: false,
+        jabbaRewardClaimed: false,
+        ev9d9RewardClaimed: false,
         inventory: [
           { id: 'dl18_blaster', qty: 1 },
           { id: 'bacta_vial', qty: 1 },
@@ -5989,6 +6638,9 @@ export default function App() {
       setTaxiModalOpen(false);
       setBettingModalOpen(false);
       setTicketModalOpen(false);
+      setGarageModalOpen(false);
+      setJawaModalOpen(false);
+      setTimeTrialModalOpen(false);
       showToast(`New Run: ${clsDef.name}`, 2.0);
     };
 
@@ -6305,6 +6957,250 @@ export default function App() {
       standUpFromSpectatorSeat();
     };
 
+    const dismountLocalVehicle = (toast = true) => {
+      if (!game.vehicleState.mounted) return;
+      const vs = game.vehicleState;
+      vs.mounted = false;
+      vs.isBoosting = false;
+      vs.vx = 0;
+      vs.vz = 0;
+      vs.vy = 0;
+      vs.speed = 0;
+      vs.pitch = 0;
+      vs.roll = 0;
+      game.vehicleParked = true;
+      const sideX = Math.cos(vs.yaw) * 2.35;
+      const sideZ = -Math.sin(vs.yaw) * 2.35;
+      const [pxSafe, pzSafe] = resolveCollisions('jundland', vs.x + sideX, vs.z + sideZ);
+      game.px = pxSafe;
+      game.pz = pzSafe;
+      game.py = getGroundHeight('jundland', game.px, game.pz);
+      game.stridePhase = 0;
+      if (toast) {
+        audio.playBlip(360);
+        showToast(`${VEHICLE_SPECS[game.vehicleKind].name} Parked · [G] to Summon`, 2.2);
+      }
+      game.forceHudFlush = true;
+      mpClient.sendUpdate(getLocalSyncSnap(), true);
+    };
+
+    const mountLocalVehicle = (kind?: VehicleKind) => {
+      if (game.paused || game.transitioning || game.downed || game.seatedSeatId) return;
+      if (game.zone !== 'jundland') {
+        showToast('Repulsorcraft can only be deployed in the Jundland Wastes', 2.2);
+        return;
+      }
+      if (kind) {
+        game.vehicleKind = kind;
+        game.vehicleState.kind = kind;
+      } else {
+        game.vehicleState.kind = game.vehicleKind;
+      }
+      const vs = game.vehicleState;
+      const distFromCraft = Math.hypot(vs.x - game.px, vs.z - game.pz);
+      if (!game.vehicleParked || distFromCraft > 9.5) {
+        const spec = VEHICLE_SPECS[vs.kind];
+        const offsets: [number, number][] = [
+          [0, 0],
+          [5.2, 0],
+          [-5.2, 0],
+          [0, -5.2],
+          [0, 5.2],
+          [6.5, 6.5],
+          [-6.5, -6.5],
+        ];
+        let spawnX = game.px;
+        let spawnZ = game.pz;
+        for (const [ox, oz] of offsets) {
+          const cx = game.px + ox;
+          const cz = game.pz + oz;
+          const hit = checkVehicleColliders(cx, cz, spec.collisionRadius + 0.4);
+          if (!hit) {
+            spawnX = cx;
+            spawnZ = cz;
+            break;
+          }
+        }
+        vs.x = spawnX;
+        vs.z = spawnZ;
+        vs.yaw = game.playerYaw + Math.PI;
+      } else {
+        vs.yaw = vs.yaw || game.playerYaw + Math.PI;
+      }
+      vs.vx = 0;
+      vs.vz = 0;
+      vs.vy = 0;
+      vs.speed = 0;
+      vs.pitch = 0;
+      vs.roll = 0;
+      vs.isBoosting = false;
+      vs.y = getJundlandHeight(vs.x, vs.z) + VEHICLE_SPECS[vs.kind].hoverHeight;
+      vs.mounted = true;
+      game.vehicleParked = true;
+      game.gunDrawn = false;
+      game.aimTimer = 0;
+      game.px = vs.x;
+      game.pz = vs.z;
+      game.py = vs.y;
+      setGarageModalOpen(false);
+      audio.playFlybyWhoosh(0.32);
+      showToast(
+        `${VEHICLE_SPECS[vs.kind].name} Online · Shift Boost · [G] Dismount`,
+        2.5
+      );
+      game.forceHudFlush = true;
+      mpClient.sendUpdate(getLocalSyncSnap(), true);
+    };
+
+    const toggleSummonVehicle = () => {
+      if (game.paused || game.transitioning || game.downed || game.seatedSeatId) return;
+      if (game.zone !== 'jundland') {
+        showToast('Speeder summon is available out in the Jundland Wastes', 2.0);
+        return;
+      }
+      if (game.vehicleState.mounted) {
+        dismountLocalVehicle(true);
+      } else {
+        mountLocalVehicle();
+      }
+    };
+
+    const applyJawaReward = (item: JawaBarterItem, viaScrap: boolean) => {
+      const currencyNote = viaScrap ? `(-${item.scrapCost} Scrap)` : `(-${item.creditCost} CR)`;
+      if (item.type === 'bacta') {
+        addInventoryItem('bacta_vial', item.value);
+        audio.playQuestFanfare();
+        showToast(`Acquired ${item.value} Bacta Stims ${currencyNote}`, 2.5);
+      } else if (item.type === 'boost_upgrade') {
+        game.hasBoostUpgrade = true;
+        audio.playQuestFanfare();
+        showToast(`Installed Repulsor Overcharger! ${currencyNote}`, 2.8);
+      } else if (item.type === 'speed_upgrade') {
+        game.hasSpeedUpgrade = true;
+        audio.playQuestFanfare();
+        showToast(`Installed Swoop Ion Bypass! ${currencyNote}`, 2.8);
+      } else if (item.type === 'radar_upgrade') {
+        game.hasRadarUpgrade = true;
+        audio.playQuestFanfare();
+        showToast(`Long-Range Transponder Active (+40m Radar)! ${currencyNote}`, 2.8);
+      }
+      game.forceHudFlush = true;
+    };
+
+    const buyJawaItem = (item: JawaBarterItem) => {
+      if (item.creditCost <= 0) return;
+      if (
+        (item.type === 'boost_upgrade' && game.hasBoostUpgrade) ||
+        (item.type === 'speed_upgrade' && game.hasSpeedUpgrade) ||
+        (item.type === 'radar_upgrade' && game.hasRadarUpgrade)
+      ) {
+        showToast('Upgrade already installed!', 1.8);
+        return;
+      }
+      if (game.credits < item.creditCost) {
+        audio.playBlip(210);
+        showToast(`Need ${item.creditCost} CR`, 1.8);
+        return;
+      }
+      game.credits -= item.creditCost;
+      applyJawaReward(item, false);
+    };
+
+    const barterJawaScrap = (item: JawaBarterItem) => {
+      if (item.scrapCost <= 0) return;
+      if (
+        (item.type === 'boost_upgrade' && game.hasBoostUpgrade) ||
+        (item.type === 'speed_upgrade' && game.hasSpeedUpgrade) ||
+        (item.type === 'radar_upgrade' && game.hasRadarUpgrade)
+      ) {
+        showToast('Upgrade already installed!', 1.8);
+        return;
+      }
+      if (game.scrapCount < item.scrapCost) {
+        audio.playBlip(210);
+        showToast(`Need ${item.scrapCost} Salvaged Scrap`, 1.8);
+        return;
+      }
+      game.scrapCount -= item.scrapCost;
+      if (item.type === 'scrap_sell') {
+        const payout = computeDroidCreditReward(item.value, game.companionDroid);
+        game.credits += payout;
+        audio.playBlip(760);
+        showToast(`Bartered ${item.scrapCost} Scrap for +${payout} CR!`, 2.2);
+        game.forceHudFlush = true;
+      } else {
+        applyJawaReward(item, true);
+      }
+    };
+
+    const startTimeTrialRun = (requestedKind?: VehicleKind) => {
+      if (game.paused || game.transitioning || game.downed || game.seatedSeatId) return;
+      if (game.zone !== 'jundland') {
+        showToast('Canyon Time Trial takes place in the Jundland Wastes', 2.4);
+        return;
+      }
+      const kind: VehicleKind = requestedKind ?? game.vehicleKind;
+      game.vehicleKind = kind;
+      const vs = game.vehicleState;
+      vs.kind = kind;
+      vs.x = -2.5;
+      vs.z = 33.0;
+      vs.y = getJundlandHeight(vs.x, vs.z) + VEHICLE_SPECS[kind].hoverHeight;
+      vs.yaw = 0; // -Z forward points north straight into Gate 1
+      vs.vx = 0;
+      vs.vz = 0;
+      vs.vy = 0;
+      vs.speed = 0;
+      vs.pitch = 0;
+      vs.roll = 0;
+      vs.boostEnergy = 1.0;
+      vs.isBoosting = false;
+      vs.mounted = true;
+      game.vehicleParked = true;
+      game.gunDrawn = false;
+      game.aimTimer = 0;
+      game.px = vs.x;
+      game.py = vs.y;
+      game.pz = vs.z;
+      game.playerYaw = vs.yaw + Math.PI;
+      game.camYaw = 0;
+      game.snapCamera = true;
+      game.timeTrial.active = true;
+      game.timeTrial.countdown = 2.5;
+      game.timeTrial.elapsedMs = 0;
+      game.timeTrial.gateIndex = 0;
+      game.timeTrial.vehicleKind = kind;
+      setTimeTrialModalOpen(false);
+      setGarageModalOpen(false);
+      setTaxiModalOpen(false);
+      setJawaModalOpen(false);
+      audio.playBlip(520);
+      showToast(`Canyon Time Trial (${VEHICLE_SPECS[kind].name}) — Get Ready!`, 2.2);
+      game.forceHudFlush = true;
+      mpClient.sendUpdate(getLocalSyncSnap(), true);
+    };
+
+    const stopTimeTrialRun = () => {
+      if (!game.timeTrial.active) return;
+      game.timeTrial.active = false;
+      game.timeTrial.countdown = 0;
+      game.timeTrial.elapsedMs = 0;
+      game.timeTrial.gateIndex = 0;
+      for (const g of jundlandData.timeTrialRig.gates) {
+        g.group.visible = false;
+      }
+      audio.playBlip(260);
+      showToast('Time Trial Aborted', 1.8);
+      game.forceHudFlush = true;
+    };
+
+    engineBridgeRef.current.mountVehicle = (kind) => mountLocalVehicle(kind);
+    engineBridgeRef.current.dismountVehicle = () => dismountLocalVehicle(true);
+    engineBridgeRef.current.startTimeTrial = (kind) => startTimeTrialRun(kind);
+    engineBridgeRef.current.stopTimeTrial = () => stopTimeTrialRun();
+    engineBridgeRef.current.buyJawaItem = (item) => buyJawaItem(item);
+    engineBridgeRef.current.barterJawaScrap = (item) => barterJawaScrap(item);
+
     engineBridgeRef.current.triggerAction = (action, nextNode) => {
       const npcId = game.activeDialogueNpcId;
       const npc = npcId ? NPCS[npcId] : null;
@@ -6341,6 +7237,64 @@ export default function App() {
           mpClient.sendPartyMissionProgress('droid', 1, 0);
           audio.playQuestFanfare();
           showToast('Contract: Recover Droid Shipment in Jundland Wastes!', 3.0);
+        }
+      } else if (action === 'accept_carkoon_bounty') {
+        if (game.carkoonBountyStage === 0) {
+          game.carkoonBountyStage = 1;
+          game.skiffmasterDefeatedForBounty = false;
+          audio.playQuestFanfare();
+          showToast('Bounty Assigned: Leviathan of Carkoon (SW Dunes)', 3.0);
+        }
+      } else if (action === 'complete_carkoon_bounty') {
+        if (game.carkoonBountyStage === 2) {
+          removeInventoryItem('carkoon_strongbox', 1);
+          addInventoryItem('hutt_signet', 1);
+          game.carkoonBountyStage = 3;
+          const reward = computeDroidCreditReward(420, game.companionDroid);
+          game.credits += reward;
+          game.maxHp += 15;
+          game.hp = Math.min(game.maxHp, game.hp + 40);
+          game.scrapCount += 3;
+          audio.playQuestFanfare();
+          showToast(`Carkoon Bounty Paid! +${reward} Cr · Hutt Signet · +3 Scrap`, 3.6);
+          game.forceHudFlush = true;
+        }
+      } else if (action === 'enter_rancor_pit') {
+        game.activeDialogueNpcId = null;
+        setDialogue(null);
+        game.px = 0;
+        game.pz = 4.5;
+        game.py = -11.0;
+        game.playerYaw = Math.PI;
+        game.camYaw = 0;
+        game.palacePitCooldown = 3.0;
+        game.snapCamera = true;
+        audio.playDoorTransition();
+        audio.playRancorRoar();
+        showToast('Dropped through the Throne Grate into the Rancor Pit!', 3.2);
+        return;
+      } else if (action === 'claim_rancor_reward') {
+        if (!game.jabbaRewardClaimed && rancorState.defeatedEver) {
+          game.jabbaRewardClaimed = true;
+          const reward = computeDroidCreditReward(500, game.companionDroid);
+          game.credits += reward;
+          if (!game.inventory.some((i) => i.id === 'palace_master_key')) {
+            addInventoryItem('palace_master_key', 1);
+            game.maxEnergy += 20;
+            game.energy = game.maxEnergy;
+          }
+          audio.playQuestFanfare();
+          showToast(`Hutt Cartel Honor! +${reward} CR · B'omarr Passcode (+20 Max EN)`, 3.8);
+          game.forceHudFlush = true;
+        }
+      } else if (action === 'claim_ev9d9_gift') {
+        if (!game.ev9d9RewardClaimed) {
+          game.ev9d9RewardClaimed = true;
+          addInventoryItem('bacta_vial', 2);
+          game.scrapCount += 3;
+          audio.playQuestFanfare();
+          showToast('EV-9D9 Ration Kit: +2 Bacta Stims · +3 Salvaged Scrap', 3.0);
+          game.forceHudFlush = true;
         }
       } else if (action === 'open_droid_picker') {
         game.activeDialogueNpcId = null;
@@ -6406,7 +7360,34 @@ export default function App() {
 
     // Helper: fire player blaster toward camera aim or locked hostile
     let currentLockTarget: {
-      kind: 'npc' | 'door' | 'enemy' | 'crate' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'sabacc' | 'slot_machine' | 'casino_bar' | 'droid_shipment' | 'player' | 'loot_drop' | 'revive_player';
+      kind:
+        | 'npc'
+        | 'door'
+        | 'enemy'
+        | 'crate'
+        | 'taxi'
+        | 'bookie'
+        | 'seat'
+        | 'ticket'
+        | 'sabacc'
+        | 'slot_machine'
+        | 'casino_bar'
+        | 'droid_shipment'
+        | 'player'
+        | 'loot_drop'
+        | 'revive_player'
+        | 'droid_pit'
+        | 'garage'
+        | 'jawa_shop'
+        | 'vehicle'
+        | 'kenobi_hut'
+        | 'carkoon_strongbox'
+        | 'time_trial_pylon'
+        | 'palace_grate_console'
+        | 'palace_pit_lift'
+        | 'palace_gate_switch'
+        | 'palace_carbonite'
+        | 'palace_dungeon_crate';
       id: string;
       pos: THREE.Vector3;
       label: string;
@@ -6522,6 +7503,19 @@ export default function App() {
           );
           if (tBossHit > 0 && tBossHit < bestAimDist) bestAimDist = tBossHit;
         }
+      } else if (game.zone === 'jabbas_palace' && game.py < -3.5 && rancorState.alive) {
+        const tRancorHit = intersectVerticalCylinderRay(
+          camera.position,
+          _vAimDirTmp,
+          rancorState.x,
+          rancorState.y,
+          rancorState.y + 4.9,
+          rancorState.z,
+          2.25,
+          minAimDist,
+          bestAimDist
+        );
+        if (tRancorHit > 0 && tRancorHit < bestAimDist) bestAimDist = tRancorHit;
       }
 
       _vAimPtTmp.copy(camera.position).addScaledVector(_vAimDirTmp, bestAimDist);
@@ -6568,6 +7562,10 @@ export default function App() {
       if (game.paused || game.transitioning || game.downed) return;
       if (game.seatedSeatId) {
         standUpFromSpectatorSeat();
+        return;
+      }
+      if (game.zone === 'jundland' && game.vehicleState.mounted) {
+        dismountLocalVehicle(true);
         return;
       }
       if (!currentLockTarget) return;
@@ -6663,7 +7661,14 @@ export default function App() {
           transitionToZone('spaceport', { spawnPos: [16.2, 0, 10.8], spawnYaw: Math.PI + 0.62 });
         }
         else if (currentLockTarget.id === 'jundland_mos_espa_gate') transitionToZone('mos_espa');
-        else if (currentLockTarget.id === 'mos_espa_wastes_gate') {
+        else if (currentLockTarget.id === 'jabba_palace_enter') transitionToZone('jabbas_palace');
+        else if (currentLockTarget.id === 'jabba_palace_exit') {
+          transitionToZone('jundland', {
+            spawnPos: [-136.0, 9.2, 62.5],
+            spawnYaw: Math.PI * 0.78,
+            toastMsg: "Exited to Jabba's Outer Courtyard",
+          });
+        } else if (currentLockTarget.id === 'mos_espa_wastes_gate') {
           transitionToZone('jundland', {
             spawnPos: [0, 0, -59.5],
             spawnYaw: 0,
@@ -6740,11 +7745,22 @@ export default function App() {
           else if (game.droidQuestStage === 1) nodeId = 'in_progress';
           else if (game.droidQuestStage === 2) nodeId = 'turn_in';
           else nodeId = 'done';
+        } else if (npc.id === 'jabba_warden') {
+          if (game.carkoonBountyStage === 0) nodeId = 'start_0';
+          else if (game.carkoonBountyStage === 1) nodeId = 'in_progress';
+          else if (game.carkoonBountyStage === 2) nodeId = 'turn_in';
+          else nodeId = 'done';
+        } else if (npc.id === 'jabba_hutt') {
+          if (game.jabbaRewardClaimed) nodeId = 'done';
+          else if (rancorState.defeatedEver) nodeId = 'turn_in';
+          else nodeId = 'start';
+        } else if (npc.id === 'ev9d9') {
+          nodeId = game.ev9d9RewardClaimed ? 'done' : 'start';
         }
         const node = npc.nodes[nodeId];
-        if (npc.id === 'bartender_droid') {
+        if (npc.id === 'bartender_droid' || npc.id === 'ev9d9') {
           audio.playDroidBeep(0.8, true);
-        } else if (npc.id === 'hooded_hunter') {
+        } else if (npc.id === 'hooded_hunter' || npc.id === 'jabba_warden' || npc.id === 'jabba_hutt' || npc.id === 'bib_fortuna') {
           audio.playAlienChatter('huttese', 0.72);
         } else {
           audio.playBlip(npc.voicePitch);
@@ -6758,6 +7774,144 @@ export default function App() {
           shownText: '',
           choices: node.choices,
         });
+        return;
+      }
+
+      if (currentLockTarget.kind === 'carkoon_strongbox') {
+        const skiffmaster = jundlandData.enemies.find((e) => e.id === 'carkoon_skiffmaster');
+        if (skiffmaster?.alive && !game.skiffmasterDefeatedForBounty) {
+          audio.playBlip(220);
+          showToast('Defeat Vekkar the Skiffmaster to pry open the strongbox!', 2.5);
+          return;
+        }
+        if (game.carkoonBountyStage < 2) {
+          game.carkoonBountyStage = 2;
+          addInventoryItem('carkoon_strongbox', 1);
+          spawnSparks(
+            new THREE.Vector3(
+              CARKOON_STRONGBOX_POS.x,
+              getJundlandHeight(CARKOON_STRONGBOX_POS.x, CARKOON_STRONGBOX_POS.z) + 0.9,
+              CARKOON_STRONGBOX_POS.z
+            ),
+            0xfbbf24,
+            14
+          );
+          audio.playQuestFanfare();
+          showToast("Recovered Hutt Strongbox! Return to Gorgath at Jabba's Gate.", 3.4);
+          game.forceHudFlush = true;
+        }
+        return;
+      }
+
+      if (currentLockTarget.kind === 'time_trial_pylon') {
+        audio.playBlip(640);
+        setLeaderboardVehicleTab(game.vehicleKind);
+        setTaxiModalOpen(false);
+        setGarageModalOpen(false);
+        setJawaModalOpen(false);
+        setTimeTrialModalOpen(true);
+        void refreshTimeTrialLeaderboardRef.current(game.vehicleKind);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'garage') {
+        const pad = jundlandData.garagePads.find((p) => p.id === currentLockTarget?.id);
+        audio.playBlip(560);
+        setTaxiModalOpen(false);
+        setJawaModalOpen(false);
+        setTimeTrialModalOpen(false);
+        setActiveGaragePad(pad ? { id: pad.id, name: pad.name } : { id: 'garage', name: 'Outpost Garage Bay' });
+        setGarageModalOpen(true);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'jawa_shop') {
+        audio.playAlienChatter('jawa', 0.72);
+        setTaxiModalOpen(false);
+        setGarageModalOpen(false);
+        setTimeTrialModalOpen(false);
+        setJawaModalOpen(true);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'vehicle') {
+        mountLocalVehicle();
+        return;
+      }
+
+      if (currentLockTarget.kind === 'kenobi_hut') {
+        if (!game.discoveredJundlandLandmarks.includes('kenobi_hut_inspected')) {
+          game.discoveredJundlandLandmarks.push('kenobi_hut_inspected');
+          game.credits += 25;
+          audio.playQuestFanfare();
+          showToast("Old Ben's Hermitage — Quiet desert lookout & moisture vaporator. (+25 CR)", 3.4);
+          game.forceHudFlush = true;
+        } else {
+          audio.playBlip(520);
+          showToast("Ben Kenobi's Hut — A peaceful refuge overlooking the Jundland canyon.", 2.6);
+        }
+        return;
+      }
+
+      if (currentLockTarget.kind === 'palace_grate_console') {
+        game.px = 0;
+        game.pz = 4.5;
+        game.py = -11.0;
+        game.playerYaw = Math.PI;
+        game.camYaw = 0;
+        game.palacePitCooldown = 3.0;
+        game.snapCamera = true;
+        audio.playDoorTransition();
+        audio.playRancorRoar();
+        showToast('Grate Released! Entered Underground Rancor Pit', 3.0);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'palace_pit_lift') {
+        game.px = -10.5;
+        game.pz = 6.2;
+        game.py = 0;
+        game.playerYaw = 0;
+        game.camYaw = Math.PI;
+        game.palacePitCooldown = 2.5;
+        game.snapCamera = true;
+        audio.playDoorTransition();
+        showToast('Maintenance Lift raised to Grand Throne Room', 2.4);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'palace_gate_switch') {
+        if (rancorState.gateCooldown > 0) {
+          audio.playBlip(210);
+          showToast(`Gate Winch Recharging (${Math.ceil(rancorState.gateCooldown)}s)`, 1.6);
+          return;
+        }
+        rancorState.gateCooldown = 8.0;
+        rancorState.gateSlamTimer = 1.6;
+        rancorState.gateHitApplied = false;
+        audio.playBlip(760);
+        showToast('Spiked Cavern Gate Dropping!', 1.8);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'palace_carbonite') {
+        audio.playBlip(540);
+        showToast('Han Solo in Carbonite — Smuggler bounty frozen for Jabba', 3.0);
+        return;
+      }
+
+      if (currentLockTarget.kind === 'palace_dungeon_crate') {
+        if (!game.palaceCrateLooted) {
+          game.palaceCrateLooted = true;
+          palaceData.dungeonCrateMesh.visible = false;
+          game.credits += 85;
+          game.scrapCount += 4;
+          addInventoryItem('bacta_vial', 1);
+          spawnSparks(new THREE.Vector3(PALACE_DUNGEON_CRATE_POS.x, 0.8, PALACE_DUNGEON_CRATE_POS.z), 0x38bdf8, 12);
+          audio.playQuestFanfare();
+          showToast('Dungeon Salvage Cache! +85 CR · +4 Scrap · +1 Bacta Stim', 3.2);
+          game.forceHudFlush = true;
+        }
         return;
       }
 
@@ -6793,6 +7947,9 @@ export default function App() {
           setBettingModalOpen(false);
           setTicketModalOpen(false);
           setSabaccModalOpen(false);
+          setGarageModalOpen(false);
+          setJawaModalOpen(false);
+          setTimeTrialModalOpen(false);
           setPaused((p) => !p);
           return null;
         });
@@ -6822,6 +7979,9 @@ export default function App() {
           setTicketModalOpen(false);
           setSabaccModalOpen(false);
           setDroidPickerOpen(false);
+          setGarageModalOpen(false);
+          setJawaModalOpen(false);
+          setTimeTrialModalOpen(false);
           return;
         }
         if (chatOpenRef.current) {
@@ -6871,6 +8031,8 @@ export default function App() {
         firePlayerBlaster();
       } else if (code === 'KeyH') {
         if (!keys[code]) toggleHolster();
+      } else if (code === 'KeyG') {
+        if (!keys[code]) toggleSummonVehicle();
       } else if (code === 'KeyV') {
         if (!keys[code]) {
           if (game.seatedSeatId) {
@@ -7039,9 +8201,8 @@ export default function App() {
           casinoData.floorBoxes
         );
       } else if (zone === 'jundland') {
-        const trailCx = Math.sin(nz * 0.055) * 4.2;
-        nx = THREE.MathUtils.clamp(nx, trailCx - 16.5, trailCx + 16.5);
-        nz = THREE.MathUtils.clamp(nz, -65.5, 44.5);
+        nx = THREE.MathUtils.clamp(nx, -150, 150);
+        nz = THREE.MathUtils.clamp(nz, -153, 80);
         [nx, nz] = applyColliderList(nx, nz, playerRadius, jundlandData.circles, jundlandData.boxes);
         for (const e of jundlandData.enemies) {
           if (!e.alive) continue;
@@ -7062,6 +8223,26 @@ export default function App() {
             nx = kraytBossState.x + (dx / d) * minD;
             nz = kraytBossState.z + (dz / d) * minD;
           }
+        }
+      } else if (game.zone === 'jabbas_palace') {
+        if (game.py < -3.5) {
+          nx = THREE.MathUtils.clamp(nx, -15.4, 15.4);
+          nz = THREE.MathUtils.clamp(nz, -15.4, 15.4);
+          [nx, nz] = applyColliderList(nx, nz, playerRadius, palaceData.pitCircles, palaceData.pitBoxes);
+          if (rancorState.alive) {
+            const dx = nx - rancorState.x;
+            const dz = nz - rancorState.z;
+            const d = Math.hypot(dx, dz);
+            const minD = 2.15 + playerRadius;
+            if (d < minD && d > 0.0001) {
+              nx = rancorState.x + (dx / d) * minD;
+              nz = rancorState.z + (dz / d) * minD;
+            }
+          }
+        } else {
+          nx = THREE.MathUtils.clamp(nx, -23.5, 17.5);
+          nz = THREE.MathUtils.clamp(nz, -17.5, 32.8);
+          [nx, nz] = applyColliderList(nx, nz, playerRadius, palaceData.upperCircles, palaceData.upperBoxes);
         }
       } else if (zone === 'mos_espa') {
         // Ground-floor Mos Espa City Plaza (z = 57..90) + Ground-floor Arena Lobby (z = 41.2..57)
@@ -7120,6 +8301,52 @@ export default function App() {
         }
       }
       return [nx, nz];
+    }
+
+    function checkVehicleColliders(
+      x: number,
+      z: number,
+      radius: number
+    ): { hit: boolean; normalX: number; normalZ: number } | null {
+      // Perimeter canyon boundaries
+      if (x < -148) return { hit: true, normalX: 1, normalZ: 0 };
+      if (x > 148) return { hit: true, normalX: -1, normalZ: 0 };
+      if (z < -151) return { hit: true, normalX: 0, normalZ: 1 };
+      if (z > 78) return { hit: true, normalX: 0, normalZ: -1 };
+
+      for (const c of jundlandData.circles) {
+        const dx = x - c.x;
+        const dz = z - c.z;
+        const d = Math.hypot(dx, dz);
+        const minD = c.r + radius;
+        if (d < minD) {
+          if (d > 0.0001) return { hit: true, normalX: dx / d, normalZ: dz / d };
+          return { hit: true, normalX: 0, normalZ: 1 };
+        }
+      }
+
+      for (const b of jundlandData.boxes) {
+        const cx = THREE.MathUtils.clamp(x, b.minX, b.maxX);
+        const cz = THREE.MathUtils.clamp(z, b.minZ, b.maxZ);
+        const dx = x - cx;
+        const dz = z - cz;
+        const d = Math.hypot(dx, dz);
+        if (d < radius) {
+          if (d > 0.0001) return { hit: true, normalX: dx / d, normalZ: dz / d };
+          return { hit: true, normalX: 0, normalZ: 1 };
+        }
+      }
+
+      if (kraytBossState.alive) {
+        const dx = x - kraytBossState.x;
+        const dz = z - kraytBossState.z;
+        const d = Math.hypot(dx, dz);
+        const minD = 2.4 + radius;
+        if (d < minD && d > 0.0001) {
+          return { hit: true, normalX: dx / d, normalZ: dz / d };
+        }
+      }
+      return null;
     }
 
     // Reusable temp vectors for GC-free loop
@@ -7289,6 +8516,8 @@ export default function App() {
                 setBettingModalOpen(false);
                 setTicketModalOpen(false);
                 setSabaccModalOpen(false);
+                setGarageModalOpen(false);
+                setJawaModalOpen(false);
               }
             } else if (pausedStateRef.current) {
               setPaused(false);
@@ -7763,6 +8992,35 @@ export default function App() {
         jundlandData.vaporatorVanes.forEach((v, idx) => {
           v.rotation.y += dt * (1.7 + idx * 0.3);
         });
+        for (const lm of JUNDLAND_LANDMARKS) {
+          if (!game.discoveredJundlandLandmarks.includes(lm.id)) {
+            if (Math.hypot(game.px - lm.x, game.pz - lm.z) <= lm.radius) {
+              game.discoveredJundlandLandmarks.push(lm.id);
+              game.credits += 35;
+              audio.playQuestFanfare();
+              showToast(`Discovered ${lm.name} — ${lm.subtitle} (+35 CR)`, 3.2);
+              game.forceHudFlush = true;
+            }
+          }
+        }
+        game.sectorCullTimer -= dt;
+        if (game.sectorCullTimer <= 0) {
+          game.sectorCullTimer = 0.25;
+          for (const c of jundlandData.crates) {
+            if (c.looted) continue;
+            const d = Math.hypot(c.x - game.px, c.z - game.pz);
+            const show = c.mesh.visible ? d <= 125 : d <= 112;
+            if (c.mesh.visible !== show) c.mesh.visible = show;
+          }
+          for (const e of jundlandData.enemies) {
+            if (!e.alive) continue;
+            const d = Math.hypot(e.x - game.px, e.z - game.pz);
+            const meta = enemySyncMeta.get(e.id);
+            const isEngaged = Boolean(meta?.aggroTargetName) || engagedEnemies.has(e);
+            const show = isEngaged || (e.rig.group.visible ? d <= 125 : d <= 112);
+            if (e.rig.group.visible !== show) e.rig.group.visible = show;
+          }
+        }
         if (jundlandData.skySkiffs.length > 0) {
           const sk = jundlandData.skySkiffs[0];
           if (!jundlandSkyState.active) {
@@ -7792,6 +9050,292 @@ export default function App() {
           }
         }
         eisleyExpansion.radarDish.rotation.y += dt * 0.55;
+
+        // Animated Great Pit of Carkoon Tentacles, Snap-Beaks & Maw Light
+        const dPitVisual = Math.hypot(game.px - CARKOON_PIT_POS.x, game.pz - CARKOON_PIT_POS.z);
+        if (dPitVisual < 115) {
+          const sarlacc = jundlandData.sarlaccRig;
+          sarlacc.mawLight.intensity = 5.5 + Math.sin(elapsed * 3.8) * 2.2;
+          sarlacc.tentacles.forEach((t, idx) => {
+            const p = elapsed * (1.85 + (idx % 3) * 0.28) + t.phase;
+            t.base.rotation.y = t.baseYaw + Math.sin(p * 0.5) * 0.14;
+            t.base.rotation.z = Math.sin(p) * 0.22;
+            t.base.rotation.x = Math.cos(p * 0.8 + idx) * 0.2;
+            t.mid.rotation.x = 0.25 + Math.sin(p * 1.25 + 0.8) * 0.28;
+            t.tip.rotation.x = 0.32 + Math.cos(p * 1.6 + 1.4) * 0.34;
+          });
+          sarlacc.beaks.forEach((beak, idx) => {
+            const snap = Math.max(0, Math.sin(elapsed * 2.4 + idx * 1.05));
+            beak.rotation.x = 0.22 + snap * 0.36;
+          });
+        }
+
+        // Carkoon Strongbox Beacon Visibility & Hover Spin
+        const strongboxActive = game.carkoonBountyStage === 1;
+        jundlandData.carkoonStrongbox.group.visible = strongboxActive;
+        if (strongboxActive) {
+          const skiffmasterAlive = Boolean(
+            jundlandData.enemies.find((e) => e.id === 'carkoon_skiffmaster')?.alive
+          );
+          const unlocked = game.skiffmasterDefeatedForBounty || !skiffmasterAlive;
+          const beaconMat = jundlandData.carkoonStrongbox.beaconPillar.material as THREE.MeshBasicMaterial;
+          beaconMat.opacity = unlocked
+            ? 0.42 + Math.sin(elapsed * 4.5) * 0.18
+            : 0.14;
+          beaconMat.color.setHex(unlocked ? 0xfbbf24 : 0x94a3b8);
+          jundlandData.carkoonStrongbox.light.intensity = unlocked ? 6.5 : 2.5;
+        }
+
+        // Canyon Time Trial Holo-Pylon Marker Bob
+        jundlandData.timeTrialRig.pylonLight.intensity = 4.6 + Math.sin(elapsed * 3.4) * 1.2;
+
+        // Monumental Jabba's Palace Tilted Great Blast Door & TT-8L Gatekeeper Eye
+        const dPalaceDoor = Math.hypot(game.px - JABBA_PALACE_DOOR_POS.x, game.pz - JABBA_PALACE_DOOR_POS.z);
+        if (dPalaceDoor < 75) {
+          jundlandData.jabbaDoorRig.doorPivot.rotation.x = -0.34 + Math.sin(elapsed * 0.7) * 0.032;
+          jundlandData.jabbaDoorRig.eyeGroup.rotation.y = Math.sin(elapsed * 1.35) * 0.42;
+          jundlandData.jabbaDoorRig.doorLight.intensity = 8.5 + Math.sin(elapsed * 4.2) * 1.6;
+        }
+      } else if (game.zone === 'jabbas_palace') {
+        // Jabba breathing & tail sway + Salacious B. Crumb cackle bounce
+        palaceData.jabbaBodyGroup.position.y = PALACE_JABBA_NPC_POS.y + Math.sin(elapsed * 1.3) * 0.035;
+        palaceData.jabbaTail.rotation.y = Math.sin(elapsed * 1.1) * 0.16;
+        palaceData.crumbGroup.position.y = 1.0 + Math.abs(Math.sin(elapsed * 3.6)) * 0.11;
+        palaceData.crumbGroup.rotation.y = Math.sin(elapsed * 2.2) * 0.35;
+
+        // Max Rebo Band Stage Groove
+        palaceData.maxReboGroup.rotation.z = Math.sin(elapsed * 4.8) * 0.05;
+        palaceData.maxReboGroup.position.y = 0.55 + Math.abs(Math.sin(elapsed * 4.8)) * 0.04;
+        palaceData.sySnootlesGroup.rotation.z = Math.sin(elapsed * 3.5 + 1.0) * 0.09;
+        palaceData.sySnootlesGroup.rotation.y = Math.PI * 0.4 + Math.sin(elapsed * 1.8) * 0.22;
+        palaceData.droopyGroup.rotation.z = Math.sin(elapsed * 3.2 + 2.1) * 0.06;
+
+        // EV-9D9 Dungeon Torture Rack Sway & Gonk Power Droid Waddle
+        palaceData.tortureRackGroup.rotation.z = Math.sin(elapsed * 1.45) * 0.09;
+        palaceData.gonkGroup.rotation.z = Math.sin(elapsed * 4.0) * 0.06;
+        palaceData.gonkGroup.position.y = Math.abs(Math.sin(elapsed * 4.0)) * 0.035;
+
+        // B'omarr Brain-Jar Spider Walkers Patrol
+        palaceData.bomarrWalkers.forEach((bw) => {
+          const ping = 0.5 + 0.5 * Math.sin(elapsed * (bw.speed * 0.18) + bw.phase);
+          const wx = THREE.MathUtils.lerp(bw.startX, bw.endX, ping);
+          const wz = THREE.MathUtils.lerp(bw.startZ, bw.endZ, ping);
+          bw.group.position.set(wx, 0, wz);
+          const dir = Math.cos(elapsed * (bw.speed * 0.18) + bw.phase) >= 0 ? 1 : -1;
+          bw.group.rotation.y = Math.atan2((bw.endX - bw.startX) * dir, (bw.endZ - bw.startZ) * dir);
+          bw.brainMesh.position.y = 1.44 + Math.sin(elapsed * 3.2 + bw.phase) * 0.03;
+          bw.legs.forEach((leg, li) => {
+            leg.rotation.x = Math.sin(elapsed * 7.5 + bw.phase + li * Math.PI * 0.5) * 0.28;
+          });
+        });
+
+        palaceData.torchLights.forEach((tl, idx) => {
+          tl.intensity = 6.2 + Math.sin(elapsed * 7.2 + idx * 1.7) * 1.4;
+        });
+
+        // Underground Rancor Pit Floor Grate Drop & Bull Rancor Boss Combat
+        if (game.palacePitCooldown > 0) game.palacePitCooldown = Math.max(0, game.palacePitCooldown - dt);
+        if (
+          !game.paused &&
+          !game.downed &&
+          game.py >= -2.0 &&
+          game.palacePitCooldown <= 0 &&
+          Math.hypot(game.px - PALACE_PIT_GRATE_POS.x, game.pz - PALACE_PIT_GRATE_POS.z) < 2.25
+        ) {
+          game.px = 0;
+          game.pz = 4.5;
+          game.py = -11.0;
+          game.playerYaw = Math.PI;
+          game.camYaw = 0;
+          game.palacePitCooldown = 3.0;
+          game.snapCamera = true;
+          audio.playDoorTransition();
+          audio.playRancorRoar();
+          showToast('Floor Grate Collapsed! You fell into the Rancor Pit!', 3.2);
+        }
+
+        // Spiked Cavern Gate Crush Trap Animation & Damage
+        if (rancorState.gateCooldown > 0) {
+          rancorState.gateCooldown = Math.max(0, rancorState.gateCooldown - dt);
+        }
+        const gateReady = rancorState.gateCooldown <= 0;
+        palaceData.gateSwitchBeaconMat.color.setHex(gateReady ? 0x22c55e : 0xf97316);
+        palaceData.gateSwitchLight.color.setHex(gateReady ? 0x22c55e : 0xf97316);
+
+        if (rancorState.gateSlamTimer > 0) {
+          rancorState.gateSlamTimer = Math.max(0, rancorState.gateSlamTimer - dt);
+          if (rancorState.gateSlamTimer > 1.2) {
+            // Fast slam down from -6.6 to -11.0
+            const p = (1.6 - rancorState.gateSlamTimer) / 0.4;
+            palaceData.pitGateGroup.position.y = THREE.MathUtils.lerp(-6.6, -11.0, THREE.MathUtils.clamp(p, 0, 1));
+          } else if (rancorState.gateSlamTimer > 0.7) {
+            palaceData.pitGateGroup.position.y = -11.0;
+            if (!rancorState.gateHitApplied) {
+              rancorState.gateHitApplied = true;
+              audio.playGateCrash();
+              spawnSparks(new THREE.Vector3(PALACE_GATE_CRUSH_POS.x, -10.4, PALACE_GATE_CRUSH_POS.z), 0xf97316, 16);
+              if (
+                rancorState.alive &&
+                Math.hypot(rancorState.x - PALACE_GATE_CRUSH_POS.x, rancorState.z - PALACE_GATE_CRUSH_POS.z) <= 5.4
+              ) {
+                rancorState.hp = Math.max(0, rancorState.hp - 380);
+                rancorState.stunTimer = 4.5;
+                rancorState.hitFlash = 0.25;
+                rancorState.slamTelegraphTimer = 0;
+                audio.playRancorRoar();
+                damageNumberPool.show(_vSparkTmp.set(rancorState.x, -7.2, rancorState.z), '-380', 'crit');
+                showToast('SPIKED GATE CRUSH! -380 DMG & Bull Rancor Stunned!', 3.2);
+                if (rancorState.hp <= 0) {
+                  rancorState.alive = false;
+                  rancorState.defeatedEver = true;
+                  rancorState.respawnTimer = 45;
+                  palaceData.rancorRig.group.visible = false;
+                  palaceData.rancorTelegraphRing.visible = false;
+                  const winCr = computeDroidCreditReward(320, game.companionDroid);
+                  game.credits += winCr;
+                  if (!game.inventory.some((i) => i.id === 'rancor_tooth')) {
+                    addInventoryItem('rancor_tooth', 1);
+                  }
+                  audio.playQuestFanfare();
+                  showToast(`Bull Rancor Crushed! +${winCr} CR & Fang Trophy! Report to Jabba!`, 4.0);
+                  game.forceHudFlush = true;
+                }
+              } else {
+                showToast('Spiked Gate slammed! Lure the Bull Rancor under the North Gate!', 2.4);
+              }
+            }
+          } else {
+            // Raise back up smoothly from -11.0 to -6.6
+            const p = 1 - rancorState.gateSlamTimer / 0.7;
+            palaceData.pitGateGroup.position.y = THREE.MathUtils.lerp(-11.0, -6.6, THREE.MathUtils.clamp(p, 0, 1));
+          }
+        } else {
+          palaceData.pitGateGroup.position.y = -6.6;
+        }
+
+        // Bull Rancor Boss AI, Animation & Respawn
+        if (!rancorState.alive) {
+          rancorState.respawnTimer = Math.max(0, rancorState.respawnTimer - dt);
+          if (rancorState.respawnTimer <= 0) {
+            rancorState.alive = true;
+            rancorState.hp = rancorState.maxHp;
+            rancorState.x = 0;
+            rancorState.y = -11.0;
+            rancorState.z = -9.0;
+            rancorState.yaw = 0;
+            rancorState.stunTimer = 0;
+            rancorState.slamTelegraphTimer = 0;
+            palaceData.rancorRig.group.visible = true;
+            if (game.py < -3.5) {
+              audio.playRancorRoar();
+              showToast('A fresh Bull Rancor storms into the cavern!', 3.0);
+            }
+          }
+        } else if (!game.paused) {
+          const inPit = game.py < -3.5 && !game.downed;
+          if (rancorState.hitFlash > 0) rancorState.hitFlash = Math.max(0, rancorState.hitFlash - dt);
+          const flashAmt = rancorState.hitFlash > 0 ? rancorState.hitFlash / 0.2 : 0;
+          palaceData.rancorRig.hitFlashMats.forEach((m) => {
+            m.emissive.setHex(flashAmt > 0 ? 0xf97316 : 0x000000);
+            m.emissiveIntensity = flashAmt * 0.85;
+          });
+
+          if (rancorState.stunTimer > 0) {
+            rancorState.stunTimer = Math.max(0, rancorState.stunTimer - dt);
+            rancorState.moving = false;
+            palaceData.rancorTelegraphRing.visible = false;
+            palaceData.rancorRig.torso.rotation.x = 0.28 + Math.sin(elapsed * 8) * 0.05;
+            palaceData.rancorRig.head.rotation.z = Math.sin(elapsed * 5) * 0.14;
+            palaceData.rancorRig.jaw.rotation.x = 0.22;
+          } else if (inPit) {
+            const dxR = game.px - rancorState.x;
+            const dzR = game.pz - rancorState.z;
+            const distR = Math.hypot(dxR, dzR);
+            const targetYawR = Math.atan2(dxR, dzR);
+            let yDiffR = targetYawR - rancorState.yaw;
+            while (yDiffR > Math.PI) yDiffR -= Math.PI * 2;
+            while (yDiffR < -Math.PI) yDiffR += Math.PI * 2;
+            rancorState.yaw += yDiffR * Math.min(1, dt * 4.5);
+
+            if (rancorState.slamTelegraphTimer > 0) {
+              rancorState.moving = false;
+              rancorState.slamTelegraphTimer -= dt;
+              palaceData.rancorTelegraphRing.visible = true;
+              palaceData.rancorTelegraphRing.position.set(rancorState.slamX, -10.94, rancorState.slamZ);
+              const prog = 1 - Math.max(0, rancorState.slamTelegraphTimer / 1.15);
+              palaceData.rancorTelegraphRing.scale.setScalar(0.75 + prog * 0.35);
+              palaceData.rancorTelegraphMat.opacity = 0.3 + prog * 0.55;
+              palaceData.rancorRig.leftArm.rotation.x = -1.35;
+              palaceData.rancorRig.rightArm.rotation.x = -1.35;
+              palaceData.rancorRig.jaw.rotation.x = 0.35;
+              if (rancorState.slamTelegraphTimer <= 0) {
+                palaceData.rancorTelegraphRing.visible = false;
+                audio.playExplosion(0.72);
+                spawnSparks(new THREE.Vector3(rancorState.slamX, -10.5, rancorState.slamZ), 0xf97316, 14);
+                if (Math.hypot(game.px - rancorState.slamX, game.pz - rancorState.slamZ) <= 5.4) {
+                  triggerLocalPlayerDamage(rancorState.hp < rancorState.maxHp * 0.5 ? 36 : 28);
+                  showToast('Rancor Seismic Slam!', 1.8);
+                }
+              }
+            } else {
+              const enraged = rancorState.hp < rancorState.maxHp * 0.5;
+              const moveSpd = enraged ? 4.3 : 3.2;
+              if (distR > 3.2) {
+                rancorState.moving = true;
+                rancorState.x = THREE.MathUtils.clamp(rancorState.x + (dxR / distR) * moveSpd * dt, -12.6, 12.6);
+                rancorState.z = THREE.MathUtils.clamp(rancorState.z + (dzR / distR) * moveSpd * dt, -13.6, 12.6);
+              } else {
+                rancorState.moving = false;
+              }
+              rancorState.attackTimer -= dt;
+              if (rancorState.attackTimer <= 0 && distR <= 5.0) {
+                if (Math.random() < 0.42) {
+                  rancorState.slamTelegraphTimer = 1.15;
+                  rancorState.slamX = rancorState.x;
+                  rancorState.slamZ = rancorState.z;
+                  rancorState.attackTimer = enraged ? 2.4 : 3.2;
+                  audio.playRancorRoar();
+                } else {
+                  rancorState.attackTimer = enraged ? 1.55 : 2.15;
+                  audio.playRancorRoar();
+                  triggerLocalPlayerDamage(enraged ? 24 : 18);
+                }
+              }
+            }
+          } else {
+            // Idle patrol in the pit while player watches from the Throne Room above
+            rancorState.moving = false;
+            rancorState.slamTelegraphTimer = 0;
+            palaceData.rancorTelegraphRing.visible = false;
+            rancorState.yaw = Math.sin(elapsed * 0.45) * 0.6;
+          }
+
+          // Animate Rancor rig limbs & jaw
+          palaceData.rancorRig.group.position.set(rancorState.x, rancorState.y, rancorState.z);
+          palaceData.rancorRig.group.rotation.y = rancorState.yaw;
+          if (rancorState.stunTimer <= 0 && rancorState.slamTelegraphTimer <= 0) {
+            if (rancorState.moving) {
+              rancorState.stridePhase += dt * 5.2;
+              const phR = rancorState.stridePhase;
+              palaceData.rancorRig.leftLeg.rotation.x = -Math.sin(phR) * 0.46;
+              palaceData.rancorRig.rightLeg.rotation.x = Math.sin(phR) * 0.46;
+              palaceData.rancorRig.leftArm.rotation.x = Math.sin(phR) * 0.42 - 0.2;
+              palaceData.rancorRig.rightArm.rotation.x = -Math.sin(phR) * 0.42 - 0.2;
+              palaceData.rancorRig.torso.position.y = 2.6 + Math.abs(Math.cos(phR)) * 0.14;
+              palaceData.rancorRig.torso.rotation.x = 0.08;
+            } else {
+              palaceData.rancorRig.leftLeg.rotation.x = 0;
+              palaceData.rancorRig.rightLeg.rotation.x = 0;
+              palaceData.rancorRig.leftArm.rotation.x = Math.sin(elapsed * 1.8) * 0.08 - 0.15;
+              palaceData.rancorRig.rightArm.rotation.x = -Math.sin(elapsed * 1.8) * 0.08 - 0.15;
+              palaceData.rancorRig.torso.position.y = 2.6 + Math.sin(elapsed * 2.1) * 0.06;
+              palaceData.rancorRig.torso.rotation.x = 0;
+            }
+            palaceData.rancorRig.head.rotation.set(0, Math.sin(elapsed * 1.2) * 0.12, 0);
+            palaceData.rancorRig.jaw.rotation.x = 0.08 + Math.max(0, Math.sin(elapsed * 2.6)) * 0.2;
+            palaceData.rancorRig.tail.rotation.y = Math.sin(elapsed * 2.0) * 0.22;
+          }
+        }
       } else if (game.zone === 'casino') {
         for (let i = 0; i < casinoData.holoRings.length; i++) {
           const hr = casinoData.holoRings[i];
@@ -8193,41 +9737,296 @@ export default function App() {
         // Player movement speed halved (3.0 walk / 4.7 sprint) for grounded Star Wars pacing
         const speed = (sprinting ? 4.7 : 3.0) * getClassDef(game.classId).speedMultiplier * droidSpeedMult * speedScale;
 
-        if (isMoving) {
-          _vForward.set(-Math.sin(game.camYaw), 0, -Math.cos(game.camYaw));
-          _vRight.set(Math.cos(game.camYaw), 0, -Math.sin(game.camYaw));
-          const vx = _vForward.x * moveF + _vRight.x * moveS;
-          const vz = _vForward.z * moveF + _vRight.z * moveS;
-          const len = Math.hypot(vx, vz) || 1;
-          const nx = game.px + (vx / len) * speed * dt;
-          const nz = game.pz + (vz / len) * speed * dt;
-
-          const [rx, rz] = resolveCollisions(game.zone, nx, nz);
-          game.px = rx;
-          game.pz = rz;
-
-          const targetYaw = Math.atan2(vx, vz);
-          let diff = targetYaw - game.playerYaw;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          game.playerYaw += diff * Math.min(1, dt * 14);
-
-          game.stridePhase += dt * (sprinting ? 10.6 : 6.8) * speedScale;
-          if (Math.sin(game.stridePhase) * game.stepTrigger <= 0) {
-            audio.playFootstep(ZONES[game.zone].ambientStepType);
+        const isMountedInWastes = game.zone === 'jundland' && game.vehicleState.mounted && !game.downed;
+        const raceFrozenStart =
+          game.zone === 'jundland' && game.timeTrial.active && game.timeTrial.countdown > 0;
+        if (isMountedInWastes) {
+          const vs = game.vehicleState;
+          vs.kind = game.vehicleKind;
+          const prevBoost = vs.boostEnergy;
+          stepVehiclePhysics(
+            vs,
+            raceFrozenStart
+              ? { forward: 0, turn: 0, boost: false }
+              : { forward: moveF, turn: moveS, boost: sprinting },
+            dt,
+            getJundlandHeight,
+            checkVehicleColliders
+          );
+          if (game.hasBoostUpgrade && vs.isBoosting && vs.boostEnergy < prevBoost) {
+            vs.boostEnergy = Math.min(1, vs.boostEnergy + (prevBoost - vs.boostEnergy) * 0.2);
           }
-          game.stepTrigger = Math.sin(game.stridePhase) || 0.01;
-        } else {
+          if (game.hasSpeedUpgrade && !vs.collidedRecent && moveF > 0.05 && !raceFrozenStart) {
+            const spec = VEHICLE_SPECS[vs.kind];
+            const cap = spec.maxSpeed * (vs.isBoosting ? spec.boostMultiplier : 1) * 1.12;
+            const fwdX = -Math.sin(vs.yaw);
+            const fwdZ = -Math.cos(vs.yaw);
+            vs.vx += fwdX * spec.accel * 0.22 * dt;
+            vs.vz += fwdZ * spec.accel * 0.22 * dt;
+            const spd = Math.hypot(vs.vx, vs.vz);
+            if (spd > cap) {
+              vs.vx = (vs.vx / spd) * cap;
+              vs.vz = (vs.vz / spd) * cap;
+            }
+            vs.speed = Math.min(spd, cap);
+          }
+          if (vs.collidedRecent && vs.speed > 4.5) {
+            audio.playMetalClank(0.6);
+            spawnSparks(_vSparkTmp.set(vs.x, vs.y + 0.35, vs.z), 0xf97316, 6);
+          }
+          if (vs.speed > 8 && Math.random() < (vs.isBoosting ? 0.55 : 0.2)) {
+            const bx = vs.x + Math.sin(vs.yaw) * 1.8;
+            const bz = vs.z + Math.cos(vs.yaw) * 1.8;
+            spawnSparks(_vSparkTmp.set(bx, vs.y - 0.15, bz), vs.isBoosting ? 0x38bdf8 : 0xe2b073, 1);
+          }
+          if (orbitPointerId === null && !keys['KeyQ'] && !keys['KeyE'] && vs.speed > 2.5) {
+            let cDiff = vs.yaw - game.camYaw;
+            while (cDiff > Math.PI) cDiff -= Math.PI * 2;
+            while (cDiff < -Math.PI) cDiff += Math.PI * 2;
+            game.camYaw += cDiff * Math.min(1, dt * 3.8);
+          }
+          game.px = vs.x;
+          game.py = vs.y;
+          game.pz = vs.z;
+          game.playerYaw = vs.yaw + Math.PI;
           game.stridePhase = 0;
+        } else {
+          if (isMoving) {
+            _vForward.set(-Math.sin(game.camYaw), 0, -Math.cos(game.camYaw));
+            _vRight.set(Math.cos(game.camYaw), 0, -Math.sin(game.camYaw));
+            const vx = _vForward.x * moveF + _vRight.x * moveS;
+            const vz = _vForward.z * moveF + _vRight.z * moveS;
+            const len = Math.hypot(vx, vz) || 1;
+            const nx = game.px + (vx / len) * speed * dt;
+            const nz = game.pz + (vz / len) * speed * dt;
+
+            const [rx, rz] = resolveCollisions(game.zone, nx, nz);
+            game.px = rx;
+            game.pz = rz;
+
+            const targetYaw = Math.atan2(vx, vz);
+            let diff = targetYaw - game.playerYaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            game.playerYaw += diff * Math.min(1, dt * 14);
+
+            game.stridePhase += dt * (sprinting ? 10.6 : 6.8) * speedScale;
+            if (Math.sin(game.stridePhase) * game.stepTrigger <= 0) {
+              audio.playFootstep(ZONES[game.zone].ambientStepType);
+            }
+            game.stepTrigger = Math.sin(game.stridePhase) || 0.01;
+          } else {
+            game.stridePhase = 0;
+          }
+
+          game.py = getGroundHeight(game.zone, game.px, game.pz, game.py);
         }
 
-        game.py = getGroundHeight(game.zone, game.px, game.pz, game.py);
+        // Great Pit of Carkoon Hazard Physics & Canyon Time Trial Stepping in Jundland Wastes
+        if (game.zone === 'jundland' && !game.downed) {
+          game.sarlaccCooldown = Math.max(0, game.sarlaccCooldown - dt);
+          game.sarlaccRumbleCooldown = Math.max(0, game.sarlaccRumbleCooldown - dt);
+          const curX = isMountedInWastes ? game.vehicleState.x : game.px;
+          const curZ = isMountedInWastes ? game.vehicleState.z : game.pz;
+          const dxPit = curX - CARKOON_PIT_POS.x;
+          const dzPit = curZ - CARKOON_PIT_POS.z;
+          const dPit = Math.hypot(dxPit, dzPit);
+
+          if (dPit < 14.5) {
+            const nxPit = dPit > 0.02 ? dxPit / dPit : 1;
+            const nzPit = dPit > 0.02 ? dzPit / dPit : 0;
+            if (game.sarlaccRumbleCooldown <= 0) {
+              game.sarlaccRumbleCooldown = 3.4;
+              audio.playExplosion(0.32);
+            }
+            if (dPit < 6.4 && game.sarlaccCooldown <= 0) {
+              game.sarlaccCooldown = 2.4;
+              triggerLocalPlayerDamage(26);
+              const ejectR = 13.8;
+              const safeEx = CARKOON_PIT_POS.x + nxPit * ejectR;
+              const safeEz = CARKOON_PIT_POS.z + nzPit * ejectR;
+              if (isMountedInWastes) {
+                game.vehicleState.x = safeEx;
+                game.vehicleState.z = safeEz;
+                game.vehicleState.y =
+                  getJundlandHeight(safeEx, safeEz) + VEHICLE_SPECS[game.vehicleKind].hoverHeight + 1.2;
+                game.vehicleState.vx = nxPit * 15;
+                game.vehicleState.vz = nzPit * 15;
+                game.vehicleState.vy = 9.0;
+                game.px = safeEx;
+                game.pz = safeEz;
+                game.py = game.vehicleState.y;
+              } else {
+                game.px = safeEx;
+                game.pz = safeEz;
+                game.py = getJundlandHeight(safeEx, safeEz) + 0.9;
+              }
+              audio.playExplosion(0.74);
+              spawnSparks(_vSparkTmp.set(CARKOON_PIT_POS.x, getJundlandHeight(CARKOON_PIT_POS.x, CARKOON_PIT_POS.z) + 1.6, CARKOON_PIT_POS.z), 0xf97316, 14);
+              showToast('Sarlacc Tentacle Lash! Ejected from the Maw!', 2.6);
+            } else {
+              const pull = (1 - dPit / 14.5) * 4.5 * dt;
+              if (isMountedInWastes) {
+                game.vehicleState.vx -= nxPit * pull * 3.2;
+                game.vehicleState.vz -= nzPit * pull * 3.2;
+              } else {
+                const [pxPull, pzPull] = resolveCollisions('jundland', game.px - nxPit * pull, game.pz - nzPit * pull);
+                game.px = pxPull;
+                game.pz = pzPull;
+                game.py = getJundlandHeight(game.px, game.pz);
+              }
+            }
+          }
+
+          // Canyon Speeder Time Trial Circuit Runtime
+          const tt = game.timeTrial;
+          if (tt.active) {
+            if (!game.vehicleState.mounted) {
+              stopTimeTrialRun();
+            } else if (tt.countdown > 0) {
+              const prevCeil = Math.ceil(tt.countdown);
+              tt.countdown = Math.max(0, tt.countdown - dt);
+              const nextCeil = Math.ceil(tt.countdown);
+              if (tt.countdown <= 0) {
+                audio.playBlip(880);
+                showToast('GO! Hit Gate 1!', 1.5);
+              } else if (nextCeil !== prevCeil && nextCeil > 0) {
+                audio.playBlip(460);
+              }
+            } else {
+              tt.elapsedMs += dt * 1000;
+              const gateDef = TIME_TRIAL_GATES[tt.gateIndex];
+              if (gateDef) {
+                const dGate = Math.hypot(game.vehicleState.x - gateDef.x, game.vehicleState.z - gateDef.z);
+                if (dGate <= gateDef.radius) {
+                  audio.playBlip(620 + tt.gateIndex * 48);
+                  tt.gateIndex += 1;
+                  if (tt.gateIndex >= TIME_TRIAL_GATES.length) {
+                    const finalMs = Math.round(tt.elapsedMs);
+                    const runKind = tt.vehicleKind;
+                    const medal = getMedalForTime(runKind, finalMs);
+                    const prevPb = tt.bestMs[runKind];
+                    const isNewBest = prevPb === null || finalMs < prevPb;
+                    if (isNewBest) {
+                      tt.bestMs[runKind] = finalMs;
+                      try {
+                        localStorage.setItem(TIME_TRIAL_PB_KEY, JSON.stringify(tt.bestMs));
+                      } catch {
+                        // ignore quota errors
+                      }
+                    }
+                    tt.lastRun = {
+                      timeMs: finalMs,
+                      medal,
+                      vehicleKind: runKind,
+                      isNewBest,
+                    };
+                    tt.active = false;
+                    tt.gateIndex = 0;
+                    for (const g of jundlandData.timeTrialRig.gates) g.group.visible = false;
+                    const medalCr =
+                      medal === 'GOLD' ? 150 : medal === 'SILVER' ? 80 : medal === 'BRONZE' ? 40 : 15;
+                    const payout = computeDroidCreditReward(medalCr, game.companionDroid);
+                    game.credits += payout;
+                    audio.playQuestFanfare();
+                    showToast(
+                      `${medal} Clear · ${formatRaceTimeMs(finalMs)} (+${payout} CR)${
+                        isNewBest ? ' · NEW PB!' : ''
+                      }`,
+                      4.2
+                    );
+                    game.forceHudFlush = true;
+                    setLeaderboardVehicleTab(runKind);
+                    setTimeTrialModalOpen(true);
+                    const activeCloud = cloudUserRef.current;
+                    if (activeCloud && finalMs >= 15000 && finalMs <= 600000) {
+                      const tuned = Boolean(game.hasBoostUpgrade || game.hasSpeedUpgrade);
+                      void submitTimeTrialRun({
+                        uid: activeCloud.uid,
+                        callsign: playerNameRef.current,
+                        vehicleKind: runKind,
+                        timeMs: finalMs,
+                        jawaTuned: tuned,
+                      })
+                        .catch(() => null)
+                        .finally(() => {
+                          void refreshTimeTrialLeaderboardRef.current(runKind);
+                        });
+                    } else {
+                      void refreshTimeTrialLeaderboardRef.current(runKind);
+                    }
+                  } else {
+                    showToast(
+                      `Gate ${tt.gateIndex}/${TIME_TRIAL_GATES.length} · Next: ${TIME_TRIAL_GATES[tt.gateIndex].label}`,
+                      1.4
+                    );
+                  }
+                }
+              }
+            }
+
+            // Update holographic ring visibility & pulse for active/next gates
+            jundlandData.timeTrialRig.gates.forEach((gv, idx) => {
+              if (!tt.active) {
+                gv.group.visible = false;
+                return;
+              }
+              const isCurrent = idx === tt.gateIndex;
+              const isNext = idx === tt.gateIndex + 1;
+              gv.group.visible = isCurrent || isNext;
+              if (isCurrent) {
+                gv.ringMat.opacity = 0.88;
+                gv.ringMat.color.setHex(idx === TIME_TRIAL_GATES.length - 1 ? 0xf59e0b : 0x38bdf8);
+                gv.chevronMat.opacity = 0.92;
+                const sc = 1 + Math.sin(elapsed * 7.5) * 0.055;
+                gv.ringMesh.scale.setScalar(sc);
+              } else if (isNext) {
+                gv.ringMat.opacity = 0.28;
+                gv.ringMat.color.setHex(0x94a3b8);
+                gv.chevronMat.opacity = 0.25;
+                gv.ringMesh.scale.setScalar(1);
+              }
+            });
+          }
+        }
+
+        // Update Local Landspeeder / Swoop Bike visual transforms in Jundland Wastes
+        if (game.zone === 'jundland' && (game.vehicleState.mounted || game.vehicleParked)) {
+          const vs = game.vehicleState;
+          const showSpeeder = game.vehicleKind === 'landspeeder';
+          localLandspeederRig.group.visible = showSpeeder;
+          localSwoopRig.group.visible = !showSpeeder;
+          if (!vs.mounted) {
+            const idleH = getJundlandHeight(vs.x, vs.z) + VEHICLE_SPECS[game.vehicleKind].hoverHeight * 0.65;
+            vs.y = idleH + Math.sin(elapsed * 2.2) * 0.06;
+            vs.pitch = 0;
+            vs.roll = 0;
+          }
+          const activeRig = showSpeeder ? localLandspeederRig.group : localSwoopRig.group;
+          activeRig.position.set(vs.x, vs.y, vs.z);
+          activeRig.rotation.set(vs.pitch, vs.yaw, vs.roll);
+          const thrustGlow = vs.mounted
+            ? vs.isBoosting
+              ? 8.5
+              : 2.5 + (vs.speed / Math.max(1, VEHICLE_SPECS[game.vehicleKind].maxSpeed)) * 3.5
+            : 0.6;
+          if (showSpeeder) {
+            localLandspeederRig.thrusterGlowLeft.intensity = thrustGlow;
+            localLandspeederRig.thrusterGlowRight.intensity = thrustGlow;
+            localLandspeederRig.thrusterGlowTop.intensity = thrustGlow;
+          } else {
+            localSwoopRig.thrusterGlow.intensity = thrustGlow;
+          }
+        } else {
+          localLandspeederRig.group.visible = false;
+          localSwoopRig.group.visible = false;
+        }
 
         if (game.portalCooldown > 0) {
           game.portalCooldown -= dt;
         }
 
-        // Seamless portal triggers (Cantina <-> Spaceport, Casino <-> Spaceport, Jundland North Gate <-> Mos Espa)
+        // Seamless portal triggers (Cantina <-> Spaceport, Casino <-> Spaceport, Jundland <-> Mos Espa, Jundland <-> Jabba's Palace)
         if (game.portalCooldown <= 0 && !game.downed) {
           if (game.zone === 'cantina' && Math.abs(game.px) < 1.65 && game.pz <= -12.65) {
             transitionToZone('spaceport', { spawnPos: [0, 0, 2.8], spawnYaw: Math.PI });
@@ -8237,14 +10036,45 @@ export default function App() {
             transitionToZone('cantina', { spawnPos: [0, 0, -10.8], spawnYaw: 0 });
           } else if (game.zone === 'jundland' && Math.abs(game.px) < 3.6 && game.pz <= -63.2) {
             transitionToZone('mos_espa');
+          } else if (
+            game.zone === 'jundland' &&
+            !game.vehicleState.mounted &&
+            Math.hypot(game.px - JABBA_PALACE_DOOR_POS.x, game.pz - JABBA_PALACE_DOOR_POS.z) < 3.0
+          ) {
+            transitionToZone('jabbas_palace');
+          } else if (
+            game.zone === 'jabbas_palace' &&
+            game.py >= -3.5 &&
+            Math.abs(game.px) < 3.2 &&
+            game.pz >= 31.4
+          ) {
+            transitionToZone('jundland', {
+              spawnPos: [-136.0, 9.2, 62.5],
+              spawnYaw: Math.PI * 0.78,
+              toastMsg: "Exited to Jabba's Outer Courtyard",
+            });
           } else if (game.zone === 'mos_espa' && Math.abs(game.px) < 3.6 && game.pz >= 88.8) {
             transitionToZone('jundland', { spawnPos: [0, 0, -59.5], spawnYaw: 0 });
           }
         }
 
         // Animate PS2 2-Bone Articulated Player Joints, Weight Shift & Cloth Lag
-        playerRig.group.position.set(game.px, game.downed ? game.py - 0.36 : game.py, game.pz);
-        playerRig.group.rotation.y = game.playerYaw;
+        playerRig.group.rotation.order = 'YXZ';
+        if (isMountedInWastes) {
+          const vs = game.vehicleState;
+          const isSwoop = game.vehicleKind === 'swoop';
+          const sideX = isSwoop ? 0 : -0.45 * Math.cos(vs.yaw);
+          const sideZ = isSwoop ? 0 : 0.45 * Math.sin(vs.yaw);
+          const backX = Math.sin(vs.yaw) * 0.2;
+          const backZ = Math.cos(vs.yaw) * 0.2;
+          playerRig.group.position.set(vs.x + sideX + backX, vs.y + (isSwoop ? 0.14 : 0.08), vs.z + sideZ + backZ);
+          playerRig.group.rotation.set(-vs.pitch, vs.yaw + Math.PI, -vs.roll);
+          playerRig.blobShadow.visible = false;
+        } else {
+          playerRig.group.position.set(game.px, game.downed ? game.py - 0.36 : game.py, game.pz);
+          playerRig.group.rotation.set(0, game.playerYaw, 0);
+          playerRig.blobShadow.visible = true;
+        }
         const ph = game.stridePhase;
         const strideAmp = sprinting ? 0.72 : 0.56;
         const kneeMax = sprinting ? 1.02 : 0.88;
@@ -8263,6 +10093,19 @@ export default function App() {
           playerRig.head.rotation.set(0.32, Math.sin(elapsed * 1.4) * 0.08, 0);
           if (playerRig.coatTail) playerRig.coatTail.rotation.x = 0.36;
           if (playerRig.muzzleFlash) playerRig.muzzleFlash.visible = false;
+        } else if (isMountedInWastes) {
+          playerRig.leftLeg.rotation.x = -1.25;
+          playerRig.rightLeg.rotation.x = -1.25;
+          if (playerRig.leftShin) playerRig.leftShin.rotation.x = 1.2;
+          if (playerRig.rightShin) playerRig.rightShin.rotation.x = 1.2;
+          playerRig.leftArm.rotation.set(-0.82, 0, 0.08);
+          playerRig.rightArm.rotation.set(-0.82, 0, -0.08);
+          if (playerRig.leftForearm) playerRig.leftForearm.rotation.x = -0.35;
+          if (playerRig.rightForearm) playerRig.rightForearm.rotation.x = -0.35;
+          playerRig.torso.position.y = 0.86;
+          playerRig.torso.rotation.set(game.vehicleKind === 'swoop' ? 0.24 : 0.06, 0, 0);
+          playerRig.head.rotation.set(0, -moveS * 0.16, 0);
+          if (playerRig.coatTail) playerRig.coatTail.rotation.x = 0.45 + Math.sin(elapsed * 16) * 0.08;
         } else {
           playerRig.leftLeg.rotation.x = isMoving ? -Math.sin(ph) * strideAmp : 0;
           playerRig.rightLeg.rotation.x = isMoving ? Math.sin(ph) * strideAmp : 0;
@@ -8619,6 +10462,55 @@ export default function App() {
             }
           }
 
+          // Player bolt vs Bull Rancor Boss in Jabba's Palace Rancor Pit
+          if (
+            !hit &&
+            b.fromPlayer &&
+            game.zone === 'jabbas_palace' &&
+            rancorState.alive &&
+            b.pos.y < -2.2 &&
+            segmentHitsVerticalCylinder(
+              _vBoltPrevTmp,
+              b.pos,
+              rancorState.x,
+              rancorState.y,
+              rancorState.y + 5.0,
+              rancorState.z,
+              2.35
+            )
+          ) {
+            hit = true;
+            const critRoll = Math.random() < 0.18;
+            const rawDmg = critRoll ? Math.round(b.damage * 1.45) : b.damage;
+            const finalDmg = Math.min(72, rancorState.stunTimer > 0 ? Math.round(rawDmg * 1.35) : rawDmg);
+            rancorState.hp = Math.max(0, rancorState.hp - finalDmg);
+            rancorState.hitFlash = 0.2;
+            spawnSparks(b.pos, critRoll ? 0xfacc15 : 0xf97316, 7);
+            damageNumberPool.show(
+              _vSparkTmp.set(b.pos.x, b.pos.y + 0.6, b.pos.z),
+              `-${finalDmg}`,
+              critRoll ? 'crit' : 'normal'
+            );
+            audio.playHit();
+            if (rancorState.hp <= 0) {
+              rancorState.alive = false;
+              rancorState.defeatedEver = true;
+              rancorState.respawnTimer = 45;
+              rancorState.slamTelegraphTimer = 0;
+              palaceData.rancorRig.group.visible = false;
+              palaceData.rancorTelegraphRing.visible = false;
+              const winCr = computeDroidCreditReward(320, game.companionDroid);
+              game.credits += winCr;
+              if (!game.inventory.some((i) => i.id === 'rancor_tooth')) {
+                addInventoryItem('rancor_tooth', 1);
+              }
+              audio.playRancorRoar();
+              audio.playQuestFanfare();
+              showToast(`Bull Rancor Slain! +${winCr} CR & Fang Trophy! Report to Jabba!`, 4.0);
+              game.forceHudFlush = true;
+            }
+          }
+
           // Enemy bolt vs Player (skip cosmetic bolts fired by other players)
           if (!hit && !b.fromPlayer && !b.cosmetic) {
             const pDist = Math.hypot(b.pos.x - game.px, b.pos.z - game.pz);
@@ -8672,6 +10564,12 @@ export default function App() {
         ? game.spectatorCamMode === 'follow'
           ? 76 + (activeFollowPod?.boostTimer ? 8 : 0)
           : game.spectatorFov
+        : game.zone === 'jundland' && game.vehicleState.mounted
+        ? game.firstPerson
+          ? 80 + (game.vehicleState.isBoosting ? 6 : 0)
+          : 58 +
+            (game.vehicleState.speed / Math.max(1, VEHICLE_SPECS[game.vehicleKind].maxSpeed)) * 10 +
+            (game.vehicleState.isBoosting ? 8 : 0)
         : game.firstPerson
         ? 78
         : 54;
@@ -8688,7 +10586,11 @@ export default function App() {
       remoteActors.forEach((entry) => {
         const sameZone = entry.state.zone === game.zone;
         entry.rig.group.visible = sameZone;
-        if (!sameZone) return;
+        if (!sameZone) {
+          if (entry.vehicleLandspeeder) entry.vehicleLandspeeder.group.visible = false;
+          if (entry.vehicleSwoop) entry.vehicleSwoop.group.visible = false;
+          return;
+        }
         const k = 1 - Math.exp(-12 * dt);
         entry.rx += (entry.state.x - entry.rx) * k;
         entry.ry += (entry.state.y - entry.ry) * k;
@@ -8703,7 +10605,67 @@ export default function App() {
         const r = entry.rig;
         const isRemoteSeated = Boolean(entry.state.seatId && game.zone === 'mos_espa');
         const isRemoteDowned = !isRemoteSeated && Boolean(entry.state.downed || entry.state.hp <= 0);
-        if (isRemoteSeated) {
+        const isRemoteMounted =
+          !isRemoteSeated && !isRemoteDowned && game.zone === 'jundland' && Boolean(entry.state.vehicleMounted);
+        const remoteKind: VehicleKind = entry.state.vehicleKind === 'swoop' ? 'swoop' : 'landspeeder';
+
+        if (isRemoteMounted) {
+          if (entry.downedBeacon) entry.downedBeacon.group.visible = false;
+          const vYaw = entry.ryaw - Math.PI;
+          if (remoteKind === 'landspeeder') {
+            if (!entry.vehicleLandspeeder) {
+              entry.vehicleLandspeeder = buildLandspeederModel(tex);
+              entry.vehicleLandspeeder.group.rotation.order = 'YXZ';
+              scene.add(entry.vehicleLandspeeder.group);
+            }
+            entry.vehicleLandspeeder.group.visible = true;
+            entry.vehicleLandspeeder.group.position.set(entry.rx, entry.ry, entry.rz);
+            entry.vehicleLandspeeder.group.rotation.set(0, vYaw, 0);
+            if (entry.vehicleSwoop) entry.vehicleSwoop.group.visible = false;
+          } else {
+            if (!entry.vehicleSwoop) {
+              entry.vehicleSwoop = buildSwoopBikeModel(tex);
+              entry.vehicleSwoop.group.rotation.order = 'YXZ';
+              scene.add(entry.vehicleSwoop.group);
+            }
+            entry.vehicleSwoop.group.visible = true;
+            entry.vehicleSwoop.group.position.set(entry.rx, entry.ry, entry.rz);
+            entry.vehicleSwoop.group.rotation.set(0, vYaw, 0);
+            if (entry.vehicleLandspeeder) entry.vehicleLandspeeder.group.visible = false;
+          }
+          const sideX = remoteKind === 'swoop' ? 0 : -0.45 * Math.cos(vYaw);
+          const sideZ = remoteKind === 'swoop' ? 0 : 0.45 * Math.sin(vYaw);
+          const backX = Math.sin(vYaw) * 0.2;
+          const backZ = Math.cos(vYaw) * 0.2;
+          entry.rig.group.position.set(
+            entry.rx + sideX + backX,
+            entry.ry + (remoteKind === 'swoop' ? 0.14 : 0.08),
+            entry.rz + sideZ + backZ
+          );
+          entry.rig.group.rotation.y = entry.ryaw;
+          entry.stride = 0;
+          r.blobShadow.visible = false;
+          r.leftLeg.rotation.x = -1.25;
+          r.rightLeg.rotation.x = -1.25;
+          if (r.leftShin) r.leftShin.rotation.x = 1.2;
+          if (r.rightShin) r.rightShin.rotation.x = 1.2;
+          r.leftArm.rotation.set(-0.82, 0, 0.08);
+          r.rightArm.rotation.set(-0.82, 0, -0.08);
+          if (r.leftForearm) r.leftForearm.rotation.x = -0.35;
+          if (r.rightForearm) r.rightForearm.rotation.x = -0.35;
+          r.torso.position.y = 0.86;
+          r.torso.rotation.set(remoteKind === 'swoop' ? 0.24 : 0.06, 0, 0);
+          r.head.rotation.set(0, 0, 0);
+          entry.nameplate.sprite.position.y = 2.08;
+          entry.activeEmote = null;
+        } else {
+          if (entry.vehicleLandspeeder) entry.vehicleLandspeeder.group.visible = false;
+          if (entry.vehicleSwoop) entry.vehicleSwoop.group.visible = false;
+        }
+
+        if (isRemoteMounted) {
+          // Mounted posture already applied above
+        } else if (isRemoteSeated) {
           if (entry.downedBeacon) entry.downedBeacon.group.visible = false;
           const remoteSeat = MOS_ESPA_SEATS.find((s) => s.id === entry.state.seatId);
           const remoteSlot: SeatSlotIndex = entry.state.seatSlot === 1 ? 1 : 0;
@@ -8795,12 +10757,12 @@ export default function App() {
           }
         }
         entry.speechBubble.updateFade(nowMs / 1000, isRemoteSeated ? 2.45 : 2.75);
-        if (r.handWeapon) r.handWeapon.visible = !isRemoteSeated && !isRemoteDowned && entry.state.gunDrawn;
-        if (r.holsterWeapon) r.holsterWeapon.visible = !isRemoteSeated && !isRemoteDowned && !entry.state.gunDrawn;
+        if (r.handWeapon) r.handWeapon.visible = !isRemoteSeated && !isRemoteDowned && !isRemoteMounted && entry.state.gunDrawn;
+        if (r.holsterWeapon) r.holsterWeapon.visible = !isRemoteSeated && !isRemoteDowned && !isRemoteMounted && !entry.state.gunDrawn;
 
         if (entry.companion) {
-          entry.companion.group.visible = sameZone && !isRemoteSeated;
-          if (sameZone && !isRemoteSeated) {
+          entry.companion.group.visible = sameZone && !isRemoteSeated && !isRemoteMounted;
+          if (sameZone && !isRemoteSeated && !isRemoteMounted) {
             const tx = entry.rx - Math.cos(entry.ryaw) * 1.15 - Math.sin(entry.ryaw) * 0.6;
             const tz = entry.rz + Math.sin(entry.ryaw) * 1.15 - Math.cos(entry.ryaw) * 0.6;
             const kc = 1 - Math.exp(-5.5 * dt);
@@ -8816,7 +10778,7 @@ export default function App() {
 
       // Animate & follow local player's custom companion droid across all zones
       if (localCompanionRig) {
-        const compVis = !seatedSeat;
+        const compVis = !seatedSeat && !(game.zone === 'jundland' && game.vehicleState.mounted);
         localCompanionRig.group.visible = compVis;
         if (compVis) {
           const rawTx = game.px - Math.cos(game.playerYaw) * 1.2 - Math.sin(game.playerYaw) * 0.65;
@@ -8892,11 +10854,16 @@ export default function App() {
         _vCamTarget.set(game.px, game.py + 1.4, game.pz);
         camera.lookAt(_vCamTarget);
       } else if (game.firstPerson) {
-        const isWalkingFpv = game.stridePhase > 0;
-        const eyeBob = isWalkingFpv
+        const isRidingFpv = game.zone === 'jundland' && game.vehicleState.mounted;
+        const isWalkingFpv = !isRidingFpv && game.stridePhase > 0;
+        const eyeBob = isRidingFpv
+          ? Math.sin(elapsed * 8) * 0.01
+          : isWalkingFpv
           ? Math.sin(game.stridePhase * 2) * 0.032
           : Math.sin(elapsed * 2.2) * 0.007;
-        const eyeY = game.py + 1.64 + eyeBob;
+        const eyeY = isRidingFpv
+          ? game.py + (game.vehicleKind === 'swoop' ? 1.48 : 1.38) + eyeBob
+          : game.py + 1.64 + eyeBob;
         camera.position.set(game.px, eyeY, game.pz);
 
         const cosP = Math.cos(game.fpvPitch);
@@ -8928,12 +10895,14 @@ export default function App() {
         fpvBlaster.leftHand.visible = false;
         fpvBlasterGroup.visible = game.firstPerson && !seatedSeat && game.drawBlend > 0.03;
       } else {
-        _vCamTarget.set(game.px, game.py + 1.45, game.pz);
-        const horizDist = Math.cos(game.camPitch) * game.camDist;
-        const vertDist = Math.sin(game.camPitch) * game.camDist;
+        const isRidingChase = game.zone === 'jundland' && game.vehicleState.mounted;
+        const effCamDist = isRidingChase ? game.camDist + 1.9 : game.camDist;
+        _vCamTarget.set(game.px, game.py + (isRidingChase ? 1.15 : 1.45), game.pz);
+        const horizDist = Math.cos(game.camPitch) * effCamDist;
+        const vertDist = Math.sin(game.camPitch) * effCamDist;
         _vDesiredCam.set(
           game.px + Math.sin(game.camYaw) * horizDist,
-          game.py + 1.55 + vertDist,
+          game.py + (isRidingChase ? 1.75 : 1.55) + vertDist,
           game.pz + Math.cos(game.camYaw) * horizDist
         );
 
@@ -8951,6 +10920,16 @@ export default function App() {
             _vDesiredCam.z = (_vDesiredCam.z / camR) * 31.8;
           }
           _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.75, 20.0);
+        } else if (game.zone === 'jabbas_palace') {
+          if (game.py < -3.5) {
+            _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -15.2, 15.2);
+            _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, -15.2, 15.2);
+            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, -10.2, -3.0);
+          } else {
+            _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -23.0, 17.2);
+            _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, -17.2, 32.0);
+            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.75, game.pz > 12 ? 6.8 : 9.4);
+          }
         } else {
           const terrainCamY = getGroundHeight(game.zone, _vDesiredCam.x, _vDesiredCam.z) + 0.9;
           if (_vDesiredCam.y < terrainCamY) _vDesiredCam.y = terrainCamY;
@@ -9034,13 +11013,14 @@ export default function App() {
           // Friendly NPCs
           Object.values(NPCS).forEach((npc) => {
             if (npc.zone !== game.zone) return;
+            if (game.zone === 'jabbas_palace' && Math.abs(npc.pos[1] - game.py) > 4.0) return;
             const d = Math.hypot(npc.pos[0] - game.px, npc.pos[2] - game.pz);
             if (d <= npc.interactRadius && d < bestScore) {
               bestScore = d;
               bestTarget = {
                 kind: 'npc',
                 id: npc.id,
-                pos: new THREE.Vector3(npc.pos[0], game.py + 1.65, npc.pos[2]),
+                pos: new THREE.Vector3(npc.pos[0], npc.pos[1] + 1.65, npc.pos[2]),
                 label: npc.name,
                 prompt: '[SPACE] Talk / Inspect',
               };
@@ -9199,6 +11179,22 @@ export default function App() {
               };
             }
 
+            // Jabba's Palace Tilted Great Blast Door
+            const dPalaceDoor = Math.hypot(
+              JABBA_PALACE_DOOR_POS.x - game.px,
+              JABBA_PALACE_DOOR_POS.z - game.pz
+            );
+            if (dPalaceDoor < 5.6 && dPalaceDoor < bestScore) {
+              bestScore = dPalaceDoor;
+              bestTarget = {
+                kind: 'door',
+                id: 'jabba_palace_enter',
+                pos: new THREE.Vector3(JABBA_PALACE_DOOR_POS.x, JABBA_PALACE_DOOR_POS.y + 2.2, JABBA_PALACE_DOOR_POS.z),
+                label: "Jabba's Great Blast Door",
+                prompt: "[SPACE / USE] Enter Jabba's Palace",
+              };
+            }
+
             // Smuggled Droid Shipment Crate (available whenever quest stage < 2)
             if (game.droidQuestStage < 2) {
               const dShip = Math.hypot(DROID_SHIPMENT_POS.x - game.px, DROID_SHIPMENT_POS.z - game.pz);
@@ -9214,6 +11210,180 @@ export default function App() {
                   ),
                   label: 'Stolen Droid Shipment',
                   prompt: '[SPACE / USE] Recover Shipment',
+                };
+              }
+            }
+
+            // Outpost Speeder Rental Garage Pads
+            for (const pad of jundlandData.garagePads) {
+              const dPad = Math.hypot(pad.x - game.px, pad.z - game.pz);
+              if (dPad < 6.4 && dPad < bestScore) {
+                bestScore = dPad;
+                bestTarget = {
+                  kind: 'garage',
+                  id: pad.id,
+                  pos: new THREE.Vector3(pad.x, pad.y + 1.8, pad.z),
+                  label: pad.name,
+                  prompt: '[SPACE / USE] Rent / Switch Craft',
+                };
+              }
+            }
+
+            // Jawa Sandcrawler Salvage & Barter Terminal
+            const jt = jundlandData.jawaShopTrigger;
+            const dJawa = Math.hypot(jt.x - game.px, jt.z - game.pz);
+            if (dJawa < Math.max(jt.radius, 5.8) && dJawa < bestScore) {
+              bestScore = dJawa;
+              bestTarget = {
+                kind: 'jawa_shop',
+                id: 'jawa_sandcrawler',
+                pos: new THREE.Vector3(jt.x, jt.y + 1.7, jt.z),
+                label: 'Clan Hetnik Sandcrawler Depot',
+                prompt: '[SPACE / USE] Barter & Buy Upgrades',
+              };
+            }
+
+            // Ben Kenobi's Hermitage Overlook
+            const dKenobi = Math.hypot(58 - game.px, -72 - game.pz);
+            if (dKenobi < 6.6 && dKenobi < bestScore) {
+              bestScore = dKenobi;
+              bestTarget = {
+                kind: 'kenobi_hut',
+                id: 'kenobi_hut',
+                pos: new THREE.Vector3(58, getJundlandHeight(58, -72) + 2.0, -72),
+                label: "Ben Kenobi's Hermitage",
+                prompt: '[SPACE / USE] Inspect Hermitage',
+              };
+            }
+
+            // Acid-Scarred Hutt Strongbox on the Carkoon Rim
+            if (game.carkoonBountyStage === 1) {
+              const dBox = Math.hypot(CARKOON_STRONGBOX_POS.x - game.px, CARKOON_STRONGBOX_POS.z - game.pz);
+              if (dBox < 4.5 && dBox < bestScore) {
+                const vekkarAlive = Boolean(
+                  jundlandData.enemies.find((e) => e.id === 'carkoon_skiffmaster')?.alive
+                );
+                const locked = vekkarAlive && !game.skiffmasterDefeatedForBounty;
+                bestScore = dBox;
+                bestTarget = {
+                  kind: 'carkoon_strongbox',
+                  id: 'carkoon_strongbox',
+                  pos: new THREE.Vector3(
+                    CARKOON_STRONGBOX_POS.x,
+                    getJundlandHeight(CARKOON_STRONGBOX_POS.x, CARKOON_STRONGBOX_POS.z) + 1.4,
+                    CARKOON_STRONGBOX_POS.z
+                  ),
+                  label: 'Acid-Scarred Hutt Strongbox',
+                  prompt: locked ? '[Defeat Vekkar First]' : '[SPACE / USE] Pry Open Strongbox',
+                };
+              }
+            }
+
+            // Canyon Speeder Time Trial Console Pylon
+            if (!game.timeTrial.active) {
+              const dPylon = Math.hypot(TIME_TRIAL_PYLON_POS.x - game.px, TIME_TRIAL_PYLON_POS.z - game.pz);
+              if (dPylon < 4.4 && dPylon < bestScore) {
+                bestScore = dPylon;
+                bestTarget = {
+                  kind: 'time_trial_pylon',
+                  id: 'time_trial_pylon',
+                  pos: new THREE.Vector3(
+                    TIME_TRIAL_PYLON_POS.x,
+                    getJundlandHeight(TIME_TRIAL_PYLON_POS.x, TIME_TRIAL_PYLON_POS.z) + 2.2,
+                    TIME_TRIAL_PYLON_POS.z
+                  ),
+                  label: 'Canyon Speeder Time Trial',
+                  prompt: '[SPACE / USE] Race & Leaderboard',
+                };
+              }
+            }
+
+            // Parked Personal Landspeeder / Swoop Bike
+            if (game.vehicleParked && !game.vehicleState.mounted) {
+              const dVeh = Math.hypot(game.vehicleState.x - game.px, game.vehicleState.z - game.pz);
+              if (dVeh < 5.0 && dVeh < bestScore) {
+                bestScore = dVeh;
+                bestTarget = {
+                  kind: 'vehicle',
+                  id: 'local_vehicle',
+                  pos: new THREE.Vector3(game.vehicleState.x, game.vehicleState.y + 1.2, game.vehicleState.z),
+                  label: VEHICLE_SPECS[game.vehicleKind].name,
+                  prompt: '[SPACE / G] Mount Craft',
+                };
+              }
+            }
+          } else if (game.zone === 'jabbas_palace') {
+            if (game.py >= -3.5) {
+              const dExit = Math.hypot(PALACE_EXIT_PORTAL_POS.x - game.px, PALACE_EXIT_PORTAL_POS.z - game.pz);
+              if (dExit < 4.8 && dExit < bestScore) {
+                bestScore = dExit;
+                bestTarget = {
+                  kind: 'door',
+                  id: 'jabba_palace_exit',
+                  pos: new THREE.Vector3(PALACE_EXIT_PORTAL_POS.x, 2.2, PALACE_EXIT_PORTAL_POS.z),
+                  label: 'Palace Great Blast Door',
+                  prompt: '[SPACE / USE] Exit to Courtyard',
+                };
+              }
+              const dGrateCtrl = Math.hypot(PALACE_GRATE_CONSOLE_POS.x - game.px, PALACE_GRATE_CONSOLE_POS.z - game.pz);
+              if (dGrateCtrl < 3.6 && dGrateCtrl < bestScore) {
+                bestScore = dGrateCtrl;
+                bestTarget = {
+                  kind: 'palace_grate_console',
+                  id: 'palace_grate_console',
+                  pos: new THREE.Vector3(PALACE_GRATE_CONSOLE_POS.x, 1.5, PALACE_GRATE_CONSOLE_POS.z),
+                  label: 'Rancor Pit Trap Console',
+                  prompt: '[SPACE / USE] Drop into Rancor Pit',
+                };
+              }
+              const dCarb = Math.hypot(PALACE_HAN_CARBONITE_POS.x - game.px, PALACE_HAN_CARBONITE_POS.z - game.pz);
+              if (dCarb < 4.2 && dCarb < bestScore) {
+                bestScore = dCarb;
+                bestTarget = {
+                  kind: 'palace_carbonite',
+                  id: 'palace_carbonite',
+                  pos: new THREE.Vector3(PALACE_HAN_CARBONITE_POS.x, 2.2, PALACE_HAN_CARBONITE_POS.z),
+                  label: 'Han Solo in Carbonite',
+                  prompt: '[SPACE / USE] Inspect Carbonite Slab',
+                };
+              }
+              if (!game.palaceCrateLooted) {
+                const dCrate = Math.hypot(PALACE_DUNGEON_CRATE_POS.x - game.px, PALACE_DUNGEON_CRATE_POS.z - game.pz);
+                if (dCrate < 3.6 && dCrate < bestScore) {
+                  bestScore = dCrate;
+                  bestTarget = {
+                    kind: 'palace_dungeon_crate',
+                    id: 'palace_dungeon_crate',
+                    pos: new THREE.Vector3(PALACE_DUNGEON_CRATE_POS.x, 1.0, PALACE_DUNGEON_CRATE_POS.z),
+                    label: 'Dungeon Salvage Cache',
+                    prompt: '[SPACE / USE] Loot Salvage',
+                  };
+                }
+              }
+            } else {
+              const dLift = Math.hypot(PALACE_PIT_LIFT_POS.x - game.px, PALACE_PIT_LIFT_POS.z - game.pz);
+              if (dLift < 4.2 && dLift < bestScore) {
+                bestScore = dLift;
+                bestTarget = {
+                  kind: 'palace_pit_lift',
+                  id: 'palace_pit_lift',
+                  pos: new THREE.Vector3(PALACE_PIT_LIFT_POS.x, -9.4, PALACE_PIT_LIFT_POS.z),
+                  label: 'Pit Maintenance Lift',
+                  prompt: '[SPACE / USE] Ascend to Throne Room',
+                };
+              }
+              const dGateSw = Math.hypot(PALACE_GATE_SWITCH_POS.x - game.px, PALACE_GATE_SWITCH_POS.z - game.pz);
+              if (dGateSw < 4.2 && dGateSw < bestScore) {
+                bestScore = dGateSw;
+                bestTarget = {
+                  kind: 'palace_gate_switch',
+                  id: 'palace_gate_switch',
+                  pos: new THREE.Vector3(PALACE_GATE_SWITCH_POS.x, -9.2, PALACE_GATE_SWITCH_POS.z),
+                  label: 'Cavern Spiked Gate Switch',
+                  prompt:
+                    rancorState.gateCooldown > 0
+                      ? `[Recharging ${Math.ceil(rancorState.gateCooldown)}s]`
+                      : '[SPACE / USE] Slam Spiked Gate!',
                 };
               }
             }
@@ -9343,16 +11513,67 @@ export default function App() {
         let questSubtext: string | null = null;
 
         if (game.zone === 'jundland') {
-          questTitle = 'Jundland Crossing';
-          questText = game.discoveredMosEspa
-            ? 'Mos Espa Gate Ahead · Return Taxi Behind'
-            : 'Cross the Jundland Wastes to Mos Espa Gate';
-          questSubtext =
-            game.questStage < 3
-              ? `Bounty: ${QUESTS.bounty_coil.stages[game.questStage]?.label}`
+          if (game.timeTrial.active) {
+            const gateDef = TIME_TRIAL_GATES[game.timeTrial.gateIndex] ?? TIME_TRIAL_GATES[0];
+            questTitle = 'Canyon Time Trial';
+            questText =
+              game.timeTrial.countdown > 0
+                ? `Hold at Start · Launch in ${Math.ceil(game.timeTrial.countdown)}...`
+                : `Gate ${game.timeTrial.gateIndex + 1}/${TIME_TRIAL_GATES.length}: ${gateDef.label}`;
+            questSubtext = formatRaceTimeMs(game.timeTrial.elapsedMs);
+            qx = gateDef.x;
+            qz = gateDef.z;
+          } else if (game.carkoonBountyStage === 1) {
+            questTitle = 'Leviathan of Carkoon';
+            questText = QUESTS.carkoon_bounty.stages[1].label;
+            questSubtext = game.discoveredMosEspa ? null : 'Mos Espa Gate due North';
+            qx = CARKOON_STRONGBOX_POS.x;
+            qz = CARKOON_STRONGBOX_POS.z;
+          } else if (game.carkoonBountyStage === 2) {
+            questTitle = 'Leviathan of Carkoon';
+            questText = QUESTS.carkoon_bounty.stages[2].label;
+            questSubtext = 'Climb sandstone switchback to Jabba Outer Courtyard';
+            qx = JABBA_WARDEN_POS.x;
+            qz = JABBA_WARDEN_POS.z;
+          } else if (game.droidQuestStage === 1) {
+            questTitle = 'Smuggled Droid Shipment';
+            questText = QUESTS.droid_companion.stages[1].label;
+            questSubtext = null;
+            qx = DROID_SHIPMENT_POS.x;
+            qz = DROID_SHIPMENT_POS.z;
+          } else {
+            questTitle = 'Jundland Crossing';
+            questText = game.discoveredMosEspa
+              ? 'Mos Espa Gate Ahead · Return Taxi Behind'
+              : 'Cross the Jundland Wastes to Mos Espa Gate';
+            questSubtext =
+              game.questStage < 3
+                ? `Bounty: ${QUESTS.bounty_coil.stages[game.questStage]?.label}`
+                : game.carkoonBountyStage === 0
+                ? "Visit Gorgath on Jabba's Outer Courtyard for Hutt Bounty"
+                : null;
+            qx = 0;
+            qz = -64.0;
+          }
+        } else if (game.zone === 'jabbas_palace') {
+          questTitle = "Jabba's Sanctum";
+          if (game.py < -3.5) {
+            questText = rancorState.alive
+              ? 'Lure the Bull Rancor under the North Gate & slam the Switch—or blast it!'
+              : 'Rancor Slain! Take the SW Maintenance Lift back up to Jabba!';
+            questSubtext = rancorState.alive
+              ? 'Green Switch on East Wall · Lift at (-14, 11)'
               : null;
-          qx = 0;
-          qz = -64.0;
+            qx = rancorState.alive ? PALACE_GATE_SWITCH_POS.x : PALACE_PIT_LIFT_POS.x;
+            qz = rancorState.alive ? PALACE_GATE_SWITCH_POS.z : PALACE_PIT_LIFT_POS.z;
+          } else {
+            questText = rancorState.defeatedEver && !game.jabbaRewardClaimed
+              ? 'Report your Bull Rancor victory to Jabba on the Throne Dais!'
+              : 'Explore the Throne Room, EV-9D9 Dungeon (West) & Rancor Pit below';
+            questSubtext = 'Max Rebo Band (W) · Han Carbonite (E) · Center Floor Grate';
+            qx = PALACE_JABBA_NPC_POS.x;
+            qz = PALACE_JABBA_NPC_POS.z;
+          }
         } else if (game.zone === 'mos_espa') {
           questTitle = 'Mos Espa Circuit';
           questText = game.seatedSeatId
@@ -9399,7 +11620,7 @@ export default function App() {
         const questDist = Math.round(Math.hypot(qx - game.px, qz - game.pz));
 
         // Build Radar Blips rotated to camera yaw
-        const radarRadius = 40;
+        const radarRadius = game.zone === 'jundland' ? (game.hasRadarUpgrade ? 120 : 80) : 40;
         const cosY = Math.cos(-game.camYaw);
         const sinY = Math.sin(-game.camYaw);
         const toRadar = (wx: number, wz: number, clampEdge = false): [number, number, boolean] => {
@@ -9417,6 +11638,7 @@ export default function App() {
         const blips: RadarBlip[] = [];
         Object.values(NPCS).forEach((n) => {
           if (n.zone !== game.zone) return;
+          if (game.zone === 'jabbas_palace' && Math.abs(n.pos[1] - game.py) > 4.0) return;
           if (n.id === 'droid_vendor') {
             const [rx, rz, clamped] = toRadar(n.pos[0], n.pos[2], true);
             blips.push({ x: rx, z: rz, color: '#a855f7', kind: 'droid_vendor', clamped });
@@ -9504,9 +11726,80 @@ export default function App() {
           blips.push({ x: ntx, z: ntz, color: '#2dd4bf', kind: 'taxi' });
           const [gx, gz] = toRadar(0, -64.0, true);
           blips.push({ x: gx, z: gz, color: '#f59e0b', kind: 'door' });
+          for (const pad of jundlandData.garagePads) {
+            const [pxR, pzR] = toRadar(pad.x, pad.z);
+            if (Math.hypot(pxR, pzR) <= 0.95) {
+              blips.push({ x: pxR, z: pzR, color: '#38bdf8', kind: 'taxi' });
+            }
+          }
+          const jt = jundlandData.jawaShopTrigger;
+          const [jx, jz, jClamp] = toRadar(jt.x, jt.z, true);
+          blips.push({ x: jx, z: jz, color: '#facc15', kind: 'landmark', clamped: jClamp });
+          for (const lm of JUNDLAND_LANDMARKS) {
+            const discovered = game.discoveredJundlandLandmarks.includes(lm.id);
+            const alwaysPin = lm.id === 'jabba_palace' || lm.id === 'sandcrawler';
+            const [lx, lz, lClamp] = toRadar(lm.x, lm.z, alwaysPin);
+            if (alwaysPin || Math.hypot(lx, lz) <= 0.95) {
+              blips.push({
+                x: lx,
+                z: lz,
+                color: discovered ? '#fbbf24' : '#94a3b8',
+                kind: 'landmark',
+                clamped: lClamp,
+              });
+            }
+          }
+          if (game.vehicleParked && !game.vehicleState.mounted) {
+            const [vxR, vzR, vClamp] = toRadar(game.vehicleState.x, game.vehicleState.z, true);
+            blips.push({ x: vxR, z: vzR, color: '#22d3ee', kind: 'landmark', clamped: vClamp });
+          }
           if (game.droidQuestStage < 2) {
             const [sx, sz, sClamp] = toRadar(DROID_SHIPMENT_POS.x, DROID_SHIPMENT_POS.z, true);
             blips.push({ x: sx, z: sz, color: '#a855f7', kind: 'droid_vendor', clamped: sClamp });
+          }
+          const [ptx, ptz, ptClamp] = toRadar(TIME_TRIAL_PYLON_POS.x, TIME_TRIAL_PYLON_POS.z, false);
+          if (Math.hypot(ptx, ptz) <= 0.95) {
+            blips.push({ x: ptx, z: ptz, color: '#22d3ee', kind: 'time_trial', clamped: ptClamp });
+          }
+          if (game.timeTrial.active) {
+            const gDef = TIME_TRIAL_GATES[game.timeTrial.gateIndex];
+            if (gDef) {
+              const [gxR, gzR, gClamp] = toRadar(gDef.x, gDef.z, true);
+              blips.push({ x: gxR, z: gzR, color: '#38bdf8', kind: 'quest', clamped: gClamp });
+            }
+          }
+          if (game.carkoonBountyStage === 1) {
+            const [bxR, bzR, bClamp] = toRadar(CARKOON_STRONGBOX_POS.x, CARKOON_STRONGBOX_POS.z, true);
+            blips.push({ x: bxR, z: bzR, color: '#f59e0b', kind: 'loot', clamped: bClamp });
+          } else if (game.carkoonBountyStage === 0 || game.carkoonBountyStage === 2) {
+            const [wxR, wzR, wClamp] = toRadar(JABBA_WARDEN_POS.x, JABBA_WARDEN_POS.z, true);
+            blips.push({ x: wxR, z: wzR, color: '#38bdf8', kind: 'npc', clamped: wClamp });
+          }
+          const [pdrx, pdrz, pdClamp] = toRadar(JABBA_PALACE_DOOR_POS.x, JABBA_PALACE_DOOR_POS.z, false);
+          if (Math.hypot(pdrx, pdrz) <= 0.95) {
+            blips.push({ x: pdrx, z: pdrz, color: '#f59e0b', kind: 'door', clamped: pdClamp });
+          }
+        } else if (game.zone === 'jabbas_palace') {
+          if (game.py >= -3.5) {
+            const [ex, ez, eClamp] = toRadar(PALACE_EXIT_PORTAL_POS.x, PALACE_EXIT_PORTAL_POS.z, true);
+            blips.push({ x: ex, z: ez, color: '#f59e0b', kind: 'door', clamped: eClamp });
+            const [grx, grz] = toRadar(PALACE_PIT_GRATE_POS.x, PALACE_PIT_GRATE_POS.z);
+            blips.push({ x: grx, z: grz, color: '#ef4444', kind: 'landmark' });
+            const [cbx, cbz] = toRadar(PALACE_HAN_CARBONITE_POS.x, PALACE_HAN_CARBONITE_POS.z);
+            blips.push({ x: cbx, z: cbz, color: '#38bdf8', kind: 'landmark' });
+            if (!game.palaceCrateLooted) {
+              const [dcx, dcz] = toRadar(PALACE_DUNGEON_CRATE_POS.x, PALACE_DUNGEON_CRATE_POS.z);
+              blips.push({ x: dcx, z: dcz, color: '#34d399', kind: 'loot' });
+            }
+          } else {
+            const [lx, lz, lClamp] = toRadar(PALACE_PIT_LIFT_POS.x, PALACE_PIT_LIFT_POS.z, true);
+            blips.push({ x: lx, z: lz, color: '#38bdf8', kind: 'door', clamped: lClamp });
+            const [gx, gz] = toRadar(PALACE_GATE_SWITCH_POS.x, PALACE_GATE_SWITCH_POS.z);
+            blips.push({ x: gx, z: gz, color: '#22c55e', kind: 'landmark' });
+            if (rancorState.alive) {
+              const [rxR, rzR, rClamp] = toRadar(rancorState.x, rancorState.z, true);
+              blips.push({ x: rxR, z: rzR, color: '#ef4444', kind: 'enemy', clamped: rClamp });
+            }
           }
         } else if (game.zone === 'mos_espa') {
           const [bx, bz, bClamp] = toRadar(-4.6, 49.5, true);
@@ -9543,6 +11836,7 @@ export default function App() {
         const speechBubbles: { id: string; x: number; y: number }[] = [];
         Object.values(NPCS).forEach((npc) => {
           if (npc.zone !== game.zone) return;
+          if (game.zone === 'jabbas_palace' && Math.abs(npc.pos[1] - game.py) > 4.0) return;
           const d = Math.hypot(npc.pos[0] - game.px, npc.pos[2] - game.pz);
           if (d <= 10.5) {
             _vProj.set(npc.pos[0], npc.pos[1] + 2.05, npc.pos[2]).project(camera);
@@ -9599,12 +11893,14 @@ export default function App() {
         }
 
         const bossArenaDist = Math.hypot(game.px - -0.6, game.pz - -33.8);
+        const isInRancorPit = game.zone === 'jabbas_palace' && game.py < -3.5;
         const bossBarVisible =
-          game.zone === 'jundland' &&
-          (bossArenaDist <= 46 ||
-            !kraytBossState.alive ||
-            kraytBossState.hp < kraytBossState.maxHp ||
-            Boolean(kraytBossState.aggroTargetId));
+          isInRancorPit ||
+          (game.zone === 'jundland' &&
+            (bossArenaDist <= 46 ||
+              !kraytBossState.alive ||
+              kraytBossState.hp < kraytBossState.maxHp ||
+              Boolean(kraytBossState.aggroTargetId)));
 
         setHud({
           zone: game.zone,
@@ -9631,28 +11927,75 @@ export default function App() {
           hasFreeTaxiPass: hasFreeTaxiPass(),
           taxiFare: hasFreeTaxiPass() ? 0 : computeTaxiFare(15, game.companionDroid),
           droidQuestStage: game.droidQuestStage,
+          carkoonBountyStage: game.carkoonBountyStage,
           companionDroid: game.companionDroid,
           companionCooldown: Math.ceil(game.companionCooldown),
           companionBuffSec: Math.ceil(game.companionBuffSec),
           bactaCount: bactaEntry?.qty ?? 0,
+          scrapCount: game.scrapCount,
+          jawaUpgrades: {
+            boost: game.hasBoostUpgrade,
+            speed: game.hasSpeedUpgrade,
+            radar: game.hasRadarUpgrade,
+          },
           inventory: game.inventory.map((i) => ({ ...i })),
           radarBlips: blips,
+          vehicle:
+            game.zone === 'jundland' && game.vehicleState.mounted
+              ? {
+                  mounted: true,
+                  kind: game.vehicleKind,
+                  name: VEHICLE_SPECS[game.vehicleKind].name,
+                  speed: Math.round(game.vehicleState.speed),
+                  maxSpeed: Math.round(
+                    VEHICLE_SPECS[game.vehicleKind].maxSpeed * (game.hasSpeedUpgrade ? 1.12 : 1)
+                  ),
+                  boostEnergy: game.vehicleState.boostEnergy,
+                  isBoosting: game.vehicleState.isBoosting,
+                }
+              : null,
+          timeTrial: {
+            active: game.timeTrial.active,
+            countdown: game.timeTrial.countdown,
+            elapsedMs: Math.round(game.timeTrial.elapsedMs),
+            gateIndex: game.timeTrial.gateIndex,
+            totalGates: TIME_TRIAL_GATES.length,
+            nextGateLabel:
+              TIME_TRIAL_GATES[game.timeTrial.gateIndex]?.label ?? TIME_TRIAL_GATES[0].label,
+            vehicleKind: game.timeTrial.vehicleKind,
+            bestLandspeederMs: game.timeTrial.bestMs.landspeeder,
+            bestSwoopMs: game.timeTrial.bestMs.swoop,
+            lastRun: game.timeTrial.lastRun,
+          },
           gunDrawn: game.gunDrawn,
           lockReticle,
           speechBubbles,
           enemyLabels,
-          raidBoss: {
-            visible: bossBarVisible,
-            name: kraytBossState.name,
-            alive: kraytBossState.alive,
-            hp: Math.round(kraytBossState.hp),
-            maxHp: kraytBossState.maxHp,
-            phase: kraytBossState.phase,
-            respawnSec: kraytBossState.respawnRemainingSec,
-            aggroName: kraytBossState.aggroTargetName,
-            aggroIsSelf: kraytBossState.aggroTargetId === getSelfCombatId(),
-            telegraphActive: Boolean(kraytBossState.telegraph),
-          },
+          raidBoss: isInRancorPit
+            ? {
+                visible: bossBarVisible,
+                name: rancorState.name,
+                alive: rancorState.alive,
+                hp: Math.round(rancorState.hp),
+                maxHp: rancorState.maxHp,
+                phase: rancorState.hp < rancorState.maxHp * 0.5 ? 2 : 1,
+                respawnSec: Math.ceil(rancorState.respawnTimer),
+                aggroName: rancorState.stunTimer > 0 ? 'STUNNED BY GATE' : playerNameRef.current,
+                aggroIsSelf: rancorState.stunTimer <= 0,
+                telegraphActive: rancorState.slamTelegraphTimer > 0,
+              }
+            : {
+                visible: bossBarVisible,
+                name: kraytBossState.name,
+                alive: kraytBossState.alive,
+                hp: Math.round(kraytBossState.hp),
+                maxHp: kraytBossState.maxHp,
+                phase: kraytBossState.phase,
+                respawnSec: kraytBossState.respawnRemainingSec,
+                aggroName: kraytBossState.aggroTargetName,
+                aggroIsSelf: kraytBossState.aggroTargetId === getSelfCombatId(),
+                telegraphActive: Boolean(kraytBossState.telegraph),
+              },
           downed: {
             active: game.downed,
             secondsLeft: Math.max(0, Math.ceil(game.downedTimer)),
@@ -9945,6 +12288,13 @@ export default function App() {
                       </button>
                     </div>
                   )}
+                  {/* Salvaged Scrap Count (Jundland Barter Currency) */}
+                  {(hud.zone === 'jundland' || hud.scrapCount > 0) && (
+                    <div className="flex items-center justify-between text-[9px] sm:text-[10px] font-hud-mono text-amber-300/90 pt-1 mt-1 border-t border-amber-800/40">
+                      <span>Salvaged Scrap</span>
+                      <span className="font-bold text-amber-200">{hud.scrapCount}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -10020,6 +12370,8 @@ export default function App() {
                         className={`absolute -translate-x-1/2 -translate-y-1/2 ${
                           b.kind === 'quest' || b.kind === 'loot'
                             ? 'w-2.5 h-2.5 rotate-45 border border-black'
+                            : b.kind === 'time_trial'
+                            ? 'w-2.5 h-2.5 rotate-45 border border-cyan-950'
                             : b.kind === 'droid_vendor'
                             ? 'w-2.5 h-2.5 rotate-45 border border-white shadow-[0_0_6px_#c084fc]'
                             : b.kind === 'player' || b.kind === 'revive'
@@ -10235,7 +12587,7 @@ export default function App() {
               !paused &&
               !hud.downed.active &&
               !hud.spectator.seated &&
-              (firstPerson || hud.gunDrawn || hud.zone === 'spaceport' || hud.zone === 'jundland') && (
+              (firstPerson || hud.gunDrawn || hud.zone === 'spaceport' || hud.zone === 'jundland' || hud.zone === 'jabbas_palace') && (
                 <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
                   <div className="w-5 h-5 relative opacity-75">
                     <div className="absolute left-1/2 top-0 -translate-x-1/2 w-px h-1.5 bg-cyan-300" />
@@ -10321,7 +12673,9 @@ export default function App() {
                           Seismic Slam Incoming
                         </span>
                       ) : (
-                        <span className="text-amber-400/75 uppercase">World Raid Boss</span>
+                        <span className="text-amber-400/75 uppercase">
+                          {hud.zone === 'jabbas_palace' ? 'Palace Pit Boss' : 'World Raid Boss'}
+                        </span>
                       )}
                     </>
                   ) : (
@@ -10390,6 +12744,124 @@ export default function App() {
               </div>
             )}
 
+            {/* Canyon Speeder Time Trial Chrono Strip */}
+            {started && hud.zone === 'jundland' && hud.timeTrial.active && !dialogue && !paused && (
+              <div
+                className={`absolute left-1/2 -translate-x-1/2 z-20 w-[264px] sm:w-[348px] bg-[#101820]/94 border-2 border-cyan-400/80 px-3 py-2 text-cyan-50 shadow-xl pointer-events-auto ${
+                  hud.raidBoss.visible
+                    ? questOpen
+                      ? 'top-[184px] sm:top-[196px]'
+                      : 'top-[124px] sm:top-[132px]'
+                    : questOpen
+                    ? 'top-[108px] sm:top-[116px]'
+                    : 'top-11 sm:top-12'
+                }`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] font-hud-mono">
+                  <div className="min-w-0">
+                    <span className="font-bold uppercase tracking-wider text-cyan-300">
+                      Canyon Time Trial
+                    </span>
+                    <span className="ml-1.5 text-amber-200/85">
+                      · {VEHICLE_SPECS[hud.timeTrial.vehicleKind].name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => engineBridgeRef.current.stopTimeTrial?.()}
+                    className="px-2 py-0.5 bg-red-950/85 hover:bg-red-900 border border-red-400/70 text-[10px] font-hud-mono font-bold text-red-200 cursor-pointer shrink-0"
+                  >
+                    Abort
+                  </button>
+                </div>
+
+                {hud.timeTrial.countdown > 0 ? (
+                  <div className="mt-1 py-1 text-center">
+                    <div className="text-xl sm:text-2xl font-hud-mono font-bold tabular-nums text-amber-300 tracking-widest">
+                      {Math.max(1, Math.ceil(hud.timeTrial.countdown))}
+                    </div>
+                    <div className="text-[10px] font-hud-mono text-cyan-200/85">
+                      Repulsors armed — hold throttle on GO
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-baseline justify-between gap-2">
+                    <div className="text-lg sm:text-xl font-hud-mono font-bold tabular-nums text-white tracking-wide">
+                      {formatRaceTimeMs(hud.timeTrial.elapsedMs)}
+                    </div>
+                    <div className="text-[10px] font-hud-mono text-cyan-200 text-right truncate">
+                      Gate {Math.min(hud.timeTrial.totalGates, hud.timeTrial.gateIndex + 1)}/{hud.timeTrial.totalGates} · {hud.timeTrial.nextGateLabel}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-1 pt-1 border-t border-cyan-800/60 flex items-center justify-between text-[9px] sm:text-[10px] font-hud-mono text-cyan-200/80">
+                  <span>
+                    Target Gold: {formatRaceTimeMs(TIME_TRIAL_MEDAL_TARGETS[hud.timeTrial.vehicleKind].goldMs)}
+                  </span>
+                  <span className="tabular-nums text-amber-300">
+                    PB:{' '}
+                    {(() => {
+                      const pb =
+                        hud.timeTrial.vehicleKind === 'swoop'
+                          ? hud.timeTrial.bestSwoopMs
+                          : hud.timeTrial.bestLandspeederMs;
+                      return pb !== null ? formatRaceTimeMs(pb) : '--:--.--';
+                    })()}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Jundland Repulsorcraft Telemetry Gauge */}
+            {hud.zone === 'jundland' && hud.vehicle?.mounted && !dialogue && !paused && !hud.downed.active && (
+              <div
+                className={`absolute left-1/2 -translate-x-1/2 pointer-events-none bg-[#140d09]/92 border border-amber-600/75 px-3 py-1.5 shadow-xl min-w-[216px] sm:min-w-[256px] ${
+                  touchEnabled ? 'bottom-28 sm:bottom-32' : 'bottom-12 md:bottom-3'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3 text-[10px] sm:text-[11px] font-hud-mono">
+                  <span className="font-bold text-amber-300 truncate">{hud.vehicle.name}</span>
+                  <span className="font-bold tabular-nums text-cyan-200 shrink-0">
+                    {Math.round(hud.vehicle.speed * 3.6)} KM/H
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="text-[9px] font-hud-mono uppercase text-amber-200/80 shrink-0">
+                    Boost
+                  </span>
+                  <div className="flex-1 h-1.5 bg-black/80 border border-amber-900/70 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-75 ${
+                        hud.vehicle.isBoosting ? 'bg-cyan-400' : 'bg-amber-500'
+                      }`}
+                      style={{
+                        width: `${Math.max(0, Math.min(100, hud.vehicle.boostEnergy * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  {(hud.jawaUpgrades.boost || hud.jawaUpgrades.speed || hud.jawaUpgrades.radar) && (
+                    <span className="text-[8px] font-hud-mono font-bold text-emerald-300 shrink-0">
+                      {[
+                        hud.jawaUpgrades.boost ? '+BST' : '',
+                        hud.jawaUpgrades.speed ? '+SPD' : '',
+                        hud.jawaUpgrades.radar ? '+RDR' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                    </span>
+                  )}
+                </div>
+                {!touchEnabled && (
+                  <div className="mt-0.5 text-[9px] font-hud-mono text-amber-200/70 text-center">
+                    Shift Boost · G Dismount
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Bottom-Left: Collapsible Location Plaque & Controls Pop-Up Button */}
             {!dialogue && !paused && !touchEnabled && (
               <div
@@ -10407,7 +12879,7 @@ export default function App() {
                     </div>
                     <div className="text-xs font-bold text-amber-50 mb-1.5">{hud.zoneName}</div>
                     <div className="text-[10px] font-hud-mono text-amber-200/85 leading-relaxed">
-                      WASD Move · Shift Sprint · Drag / Q / E Look · V View · Space Use · Click / F Fire · H Holster · R Cool · 1 Bacta
+                      WASD Move · Shift Sprint / Boost · G Speeder · Drag / Q / E Look · V View · Space Use · Click / F Fire · H Holster · R Cool · 1 Bacta
                     </div>
                   </div>
                 )}
@@ -10525,6 +12997,30 @@ export default function App() {
                   }}
                   onPointerDown={(e) => e.stopPropagation()}
                 >
+                  {hud.zone === 'jundland' && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        audioRef.current?.init();
+                        if (hud.vehicle?.mounted) {
+                          engineBridgeRef.current.dismountVehicle?.();
+                        } else {
+                          engineBridgeRef.current.mountVehicle?.();
+                        }
+                      }}
+                      className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full border-2 text-[9px] sm:text-[10px] font-hud-mono font-bold flex flex-col items-center justify-center cursor-pointer transition-colors ${
+                        hud.vehicle?.mounted
+                          ? 'bg-red-950/85 active:bg-red-800 border-red-400/75 text-red-100'
+                          : 'bg-amber-950/85 active:bg-amber-700 border-amber-400/75 text-amber-100'
+                      }`}
+                    >
+                      <span>{hud.vehicle?.mounted ? 'EXIT' : 'BIKE'}</span>
+                      <span className="text-[8px] opacity-85">
+                        {hud.vehicle?.mounted ? 'FOOT' : 'MOUNT'}
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-pressed={touchSprint}
@@ -10543,7 +13039,7 @@ export default function App() {
                         : 'bg-[#1a130e]/80 active:bg-amber-700 border-amber-400/60 text-amber-200'
                     }`}
                   >
-                    <span>RUN</span>
+                    <span>{hud.zone === 'jundland' && hud.vehicle?.mounted ? 'BOOST' : 'RUN'}</span>
                     <span className="text-[8px] opacity-85">{touchSprint ? 'ON' : 'OFF'}</span>
                   </button>
                   <button
@@ -10739,6 +13235,22 @@ export default function App() {
               )}
 
               <div className="flex items-center gap-1.5">
+                {hud.zone === 'jundland' && !touchEnabled && (
+                  <button
+                    onClick={() =>
+                      hud.vehicle?.mounted
+                        ? engineBridgeRef.current.dismountVehicle?.()
+                        : engineBridgeRef.current.mountVehicle?.()
+                    }
+                    className={`px-2 py-1 border text-[10px] sm:text-[11px] font-hud-mono cursor-pointer ${
+                      hud.vehicle?.mounted
+                        ? 'bg-amber-700/85 border-amber-300 text-amber-50'
+                        : 'bg-[#160f0a]/90 border-amber-700/60 text-amber-200 hover:bg-amber-900/50'
+                    }`}
+                  >
+                    {hud.vehicle?.mounted ? 'Dismount [G]' : 'Speeder [G]'}
+                  </button>
+                )}
                 <button
                   onClick={toggleFirstPerson}
                   className={`px-2 py-1 border text-[10px] sm:text-[11px] font-hud-mono cursor-pointer ${
@@ -10772,7 +13284,7 @@ export default function App() {
             </div>
 
             {/* Room / Zone / Party Chat & Emote Strip */}
-            {!dialogue && !paused && !taxiModalOpen && !bettingModalOpen && !ticketModalOpen && !sabaccModalOpen && !droidPickerOpen && !tradeSession && (
+            {!dialogue && !paused && !taxiModalOpen && !bettingModalOpen && !ticketModalOpen && !sabaccModalOpen && !droidPickerOpen && !tradeSession && !garageModalOpen && !jawaModalOpen && !timeTrialModalOpen && (
               <ChatOverlay
                 connected={mpStatus === 'connected'}
                 hasParty={Boolean(partyId)}
@@ -11335,6 +13847,310 @@ export default function App() {
         )}
 
         {/* ================================================================ */}
+        {/* OUTPOST REPULSORCRAFT GARAGE SELECTION MODAL                     */}
+        {/* ================================================================ */}
+        {started && garageModalOpen && !dialogue && !paused && (
+          <div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 safe-modal-inset"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Outpost Repulsorcraft Garage"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setGarageModalOpen(false);
+            }}
+          >
+            <div
+              className="w-full max-w-[460px] max-h-full overflow-hidden flex flex-col bg-[#140d09]/96 border-2 border-amber-500/85 text-amber-50 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-amber-800/60 px-3 sm:px-4 py-2.5 bg-[#100a06]">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-hud-mono uppercase tracking-wider text-amber-400">
+                    Outer Rim Repulsorcraft Bay
+                  </div>
+                  <h2 className="text-sm sm:text-base font-bold text-amber-100 truncate">
+                    {activeGaragePad?.name ?? 'Outpost Speeder Garage'}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGarageModalOpen(false)}
+                  className="min-h-[38px] px-3.5 py-1 bg-[#241710] hover:bg-amber-900/60 border border-amber-700/60 text-xs font-hud-mono text-amber-200 cursor-pointer shrink-0"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="modal-scroll flex-1 min-h-0 p-3 sm:p-4 space-y-2.5" {...modalScrollTouch}>
+                {(['landspeeder', 'swoop'] as const).map((kind) => {
+                  const spec = VEHICLE_SPECS[kind];
+                  const isCurrent = hud.vehicle?.kind === kind;
+                  const topKmh = Math.round(
+                    spec.maxSpeed * (hud.jawaUpgrades.speed ? 1.12 : 1) * 3.6
+                  );
+                  return (
+                    <div
+                      key={kind}
+                      className={`p-3 border transition-colors ${
+                        isCurrent
+                          ? 'bg-amber-950/55 border-amber-400/80'
+                          : 'bg-[#1c120c] border-amber-800/65'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs sm:text-sm font-bold text-amber-200">
+                          {spec.name}
+                        </div>
+                        <span className="text-[10px] font-hud-mono px-2 py-0.5 bg-[#120b07] border border-amber-700/60 text-cyan-300 shrink-0">
+                          {topKmh} KM/H · {spec.boostMultiplier.toFixed(1)}x Boost
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-amber-100/80 leading-snug">
+                        {spec.description}
+                      </p>
+                      <div className="mt-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-hud-mono text-amber-300/80">
+                          {isCurrent ? 'Active Craft · [G] Summon' : 'Free Outpost Dispatch'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => engineBridgeRef.current.mountVehicle?.(kind)}
+                          className="min-h-[34px] px-3.5 py-1 bg-amber-600 hover:bg-amber-500 border border-amber-300/75 text-xs font-bold text-[#140d07] cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          Deploy Craft
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* JAWA SANDCRAWLER SALVAGE BARTER MODAL                            */}
+        {/* ================================================================ */}
+        {started && jawaModalOpen && !dialogue && !paused && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+          >
+            <JawaTradeModal
+              credits={hud.credits}
+              scrapCount={hud.scrapCount}
+              bactaCount={hud.bactaCount}
+              hasBoostUpgrade={hud.jawaUpgrades.boost}
+              hasSpeedUpgrade={hud.jawaUpgrades.speed}
+              hasRadarUpgrade={hud.jawaUpgrades.radar}
+              onBuyWithCredits={(item) => engineBridgeRef.current.buyJawaItem?.(item)}
+              onBarterWithScrap={(item) => engineBridgeRef.current.barterJawaScrap?.(item)}
+              onClose={() => setJawaModalOpen(false)}
+            />
+          </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* CANYON SPEEDER TIME TRIAL & GALACTIC LEADERBOARD MODAL           */}
+        {/* ================================================================ */}
+        {started && timeTrialModalOpen && !dialogue && !paused && (
+          <div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-black/75 safe-modal-inset"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Canyon Speeder Time Trial"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTimeTrialModalOpen(false);
+            }}
+          >
+            <div
+              className="w-full max-w-[540px] max-h-full overflow-hidden flex flex-col bg-[#12161d]/96 border-2 border-cyan-500/80 text-amber-50 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="shrink-0 flex items-center justify-between gap-2 border-b border-cyan-800/60 px-3 sm:px-4 py-2.5 bg-[#0c1016]">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-hud-mono uppercase tracking-wider text-cyan-300">
+                    Mos Eisley Outpost · Canyon Circuit
+                  </div>
+                  <h2 className="text-sm sm:text-base font-bold text-amber-100 truncate">
+                    Time Trial &amp; Galactic Leaderboard
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTimeTrialModalOpen(false)}
+                  className="min-h-[38px] px-3.5 py-1 bg-[#1e2631] hover:bg-cyan-950 border border-cyan-700/60 text-xs font-hud-mono text-cyan-100 cursor-pointer shrink-0"
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="modal-scroll flex-1 min-h-0 p-3 sm:p-4 space-y-3" {...modalScrollTouch}>
+                {hud.timeTrial.lastRun && (
+                  <div className="p-2.5 bg-[#19222d] border border-cyan-500/70 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-hud-mono uppercase tracking-wider text-cyan-300">
+                        Last Run · {VEHICLE_SPECS[hud.timeTrial.lastRun.vehicleKind].name}
+                      </div>
+                      <div className="flex items-center gap-2 mt-0.5">
+                        <span className="text-base font-hud-mono font-bold tabular-nums text-white">
+                          {formatRaceTimeMs(hud.timeTrial.lastRun.timeMs)}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 text-[10px] font-hud-mono font-bold border ${
+                            hud.timeTrial.lastRun.medal === 'GOLD'
+                              ? 'bg-amber-900/80 text-amber-200 border-amber-400'
+                              : hud.timeTrial.lastRun.medal === 'SILVER'
+                              ? 'bg-slate-700/80 text-slate-100 border-slate-300'
+                              : hud.timeTrial.lastRun.medal === 'BRONZE'
+                              ? 'bg-orange-950/80 text-orange-200 border-orange-500'
+                              : 'bg-cyan-950/80 text-cyan-200 border-cyan-600'
+                          }`}
+                        >
+                          {hud.timeTrial.lastRun.medal}
+                        </span>
+                        {hud.timeTrial.lastRun.isNewBest && (
+                          <span className="text-[10px] font-hud-mono font-bold text-emerald-300">
+                            NEW PERSONAL BEST
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(['landspeeder', 'swoop'] as const).map((kind) => {
+                    const spec = VEHICLE_SPECS[kind];
+                    const targets = TIME_TRIAL_MEDAL_TARGETS[kind];
+                    const pb =
+                      kind === 'swoop'
+                        ? hud.timeTrial.bestSwoopMs
+                        : hud.timeTrial.bestLandspeederMs;
+                    return (
+                      <div
+                        key={kind}
+                        className="p-3 bg-[#151c25] border border-cyan-800/70 flex flex-col justify-between gap-2"
+                      >
+                        <div>
+                          <div className="text-xs sm:text-sm font-bold text-amber-200">
+                            {spec.name}
+                          </div>
+                          <div className="mt-1 text-[10px] font-hud-mono text-cyan-200/85 space-y-0.5 tabular-nums">
+                            <div>
+                              Gold {formatRaceTimeMs(targets.goldMs)} · Silver {formatRaceTimeMs(targets.silverMs)}
+                            </div>
+                            <div>Bronze {formatRaceTimeMs(targets.bronzeMs)}</div>
+                          </div>
+                          <div className="mt-1.5 text-[11px] font-hud-mono tabular-nums text-amber-300 font-bold">
+                            Local PB: {pb !== null ? formatRaceTimeMs(pb) : 'No time set'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => engineBridgeRef.current.startTimeTrial?.(kind)}
+                          className="w-full min-h-[36px] px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 border border-cyan-300/80 text-xs font-bold text-[#07111a] cursor-pointer"
+                        >
+                          Launch Time Trial
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="border-t border-cyan-900/70 pt-3">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="text-xs font-bold uppercase tracking-wider text-cyan-200">
+                      Galactic Top 15
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {(['landspeeder', 'swoop'] as const).map((tabKind) => {
+                        const active = leaderboardVehicleTab === tabKind;
+                        return (
+                          <button
+                            key={tabKind}
+                            type="button"
+                            onClick={() => {
+                              setLeaderboardVehicleTab(tabKind);
+                              void refreshTimeTrialLeaderboard(tabKind);
+                            }}
+                            className={`px-2.5 py-1 text-[10px] font-hud-mono font-bold border cursor-pointer ${
+                              active
+                                ? 'bg-cyan-700/85 border-cyan-300 text-white'
+                                : 'bg-[#17202b] border-cyan-800/70 text-cyan-200/80 hover:text-white'
+                            }`}
+                          >
+                            {tabKind === 'landspeeder' ? 'X-34 Speeder' : 'Swoop Bike'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {!cloudUser && (
+                    <div className="mb-2 px-2.5 py-1.5 bg-amber-950/50 border border-amber-700/60 text-[10px] font-hud-mono text-amber-200">
+                      Sign in via Menu &rarr; Cloud to publish runs to the Galactic Leaderboard (Local PBs saved).
+                    </div>
+                  )}
+
+                  {leaderboardLoading ? (
+                    <div className="py-4 text-center text-xs font-hud-mono text-cyan-200/75">
+                      Syncing Galactic Timing Relay...
+                    </div>
+                  ) : leaderboardError ? (
+                    <div className="py-3 px-2.5 bg-red-950/40 border border-red-700/60 text-xs font-hud-mono text-red-200">
+                      {leaderboardError}
+                    </div>
+                  ) : leaderboardEntries.length === 0 ? (
+                    <div className="py-4 text-center text-xs font-hud-mono text-cyan-200/70">
+                      No official runs recorded for this class yet. Set the first benchmark!
+                    </div>
+                  ) : (
+                    <div className="border border-cyan-900/70 bg-[#0d131a]">
+                      <div className="grid grid-cols-[28px_1fr_auto_auto] gap-2 px-2.5 py-1.5 border-b border-cyan-900/70 text-[10px] font-hud-mono uppercase text-cyan-300/80">
+                        <span>#</span>
+                        <span>Pilot</span>
+                        <span>Spec</span>
+                        <span className="text-right">Time</span>
+                      </div>
+                      <div className="divide-y divide-cyan-950/70">
+                        {leaderboardEntries.map((entry, idx) => {
+                          const isSelf = Boolean(cloudUser?.uid && entry.ownerId === cloudUser.uid);
+                          return (
+                            <div
+                              key={`${entry.ownerId}-${idx}`}
+                              className={`grid grid-cols-[28px_1fr_auto_auto] gap-2 items-center px-2.5 py-1.5 text-[11px] font-hud-mono ${
+                                isSelf ? 'bg-cyan-900/40 text-amber-200 font-bold' : 'text-cyan-50'
+                              }`}
+                            >
+                              <span className="text-cyan-300 tabular-nums">{idx + 1}</span>
+                              <span className="truncate">
+                                {entry.callsign}
+                                {isSelf ? ' (YOU)' : ''}
+                              </span>
+                              <span className="text-[9px] px-1 py-0.5 bg-[#15202b] border border-cyan-800/60 text-emerald-300">
+                                {entry.jawaTuned ? 'JAWA' : 'STOCK'}
+                              </span>
+                              <span className="tabular-nums text-right text-amber-200">
+                                {formatRaceTimeMs(entry.timeMs)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================ */}
         {/* NPC DIALOGUE PANEL (SCROLLABLE & TOUCH-FRIENDLY EXIT)            */}
         {/* ================================================================ */}
         {dialogue && (
@@ -11441,6 +14257,7 @@ export default function App() {
             cloudSyncStatus={cloudSyncStatus}
             cloudLastSavedAt={cloudLastSavedAt}
             cloudAuthBusy={cloudAuthBusy}
+            cloudAuthError={cloudAuthError}
             onSignInCloud={() => void handleCloudSignIn()}
             onSignOutCloud={() => void handleCloudSignOut()}
           />
@@ -11647,6 +14464,14 @@ export default function App() {
                     </button>
                   )}
                 </div>
+                {cloudAuthError && !cloudUser && (
+                  <div
+                    role="alert"
+                    className="w-full mt-1 px-2.5 py-1.5 bg-red-950/75 border border-red-500/70 text-[11px] font-hud-mono text-red-100 leading-snug break-words"
+                  >
+                    {cloudAuthError}
+                  </div>
+                )}
               </div>
 
               {/* Compact Class Picker */}

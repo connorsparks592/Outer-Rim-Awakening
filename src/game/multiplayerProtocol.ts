@@ -13,6 +13,12 @@ import {
   type ServerRaceSnapshotDTO,
 } from './serverRaceSim.ts';
 import {
+  ServerDroidPitSimulation,
+  type ServerDroidPitActiveBet,
+  type ServerDroidPitSettlement,
+  type ServerDroidPitSnapshotDTO,
+} from './serverDroidPitSim.ts';
+import {
   SabaccTableEngine,
   VALID_SABACC_TABLE_IDS,
   isValidSabaccTableId,
@@ -52,10 +58,10 @@ import type {
   EnemyShotEvent,
 } from './combatTypes.ts';
 
-export type SyncZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino';
+export type SyncZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace';
 export type PartyQuestKey = 'bounty' | 'droid';
 
-const VALID_ZONES = new Set<SyncZoneId>(['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino']);
+const VALID_ZONES = new Set<SyncZoneId>(['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino', 'jabbas_palace']);
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 6;
@@ -123,6 +129,8 @@ export interface RemotePlayerState {
   activeEmote?: EmoteId | null;
   emoteStartedAt?: number;
   emoteUntil?: number;
+  vehicleMounted?: boolean;
+  vehicleKind?: 'landspeeder' | 'swoop' | null;
   updatedAt: number;
 }
 
@@ -171,6 +179,8 @@ export type ClientMessage =
         companion?: CompanionDroidConfig | null;
         credits?: number;
         questStage?: number;
+        vehicleMounted?: boolean;
+        vehicleKind?: 'landspeeder' | 'swoop' | null;
       };
     }
   | {
@@ -215,6 +225,17 @@ export type ClientMessage =
     }
   | {
       type: 'race:start';
+    }
+  | {
+      type: 'droidPit:bet';
+      fighterId: string;
+      amount: number;
+    }
+  | {
+      type: 'droidPit:cancelBet';
+    }
+  | {
+      type: 'droidPit:start';
     }
   | {
       type: 'sabacc:join';
@@ -317,6 +338,7 @@ export type ServerMessage =
       hostId: string;
       dayTime: number;
       raceSnapshot: ServerRaceSnapshotDTO;
+      droidPitSnapshot?: ServerDroidPitSnapshotDTO;
       sabaccOccupancy?: Record<string, number>;
       recentChat?: ChatMessagePayload[];
       combatSnapshot?: CombatSnapshotDTO;
@@ -369,6 +391,27 @@ export type ServerMessage =
   | {
       type: 'race:betSettled';
       settlement: ServerBetSettlement;
+    }
+  | {
+      type: 'droidPit:sync';
+      roomCode: string;
+      snapshot: ServerDroidPitSnapshotDTO;
+    }
+  | {
+      type: 'droidPit:betResult';
+      ok: boolean;
+      bet?: Omit<ServerDroidPitActiveBet, 'playerId'>;
+      message?: string;
+    }
+  | {
+      type: 'droidPit:cancelResult';
+      ok: boolean;
+      refundAmount?: number;
+      message?: string;
+    }
+  | {
+      type: 'droidPit:betSettled';
+      settlement: ServerDroidPitSettlement;
     }
   | {
       type: 'sabacc:sync';
@@ -532,6 +575,7 @@ interface RoomRecord {
   createdAt: number;
   emptyAt: number | null;
   sim: ServerRoomSimulation;
+  droidPit: ServerDroidPitSimulation;
   combat: CombatSimulation;
   sabaccTables: Map<SabaccTableId, SabaccTableEngine>;
   playerToSabaccTable: Map<string, SabaccTableId>;
@@ -560,6 +604,7 @@ export class RoomRegistry {
         hostId: string;
         dayTime: number;
         raceSnapshot: ServerRaceSnapshotDTO;
+        droidPitSnapshot?: ServerDroidPitSnapshotDTO;
       sabaccOccupancy?: Record<string, number>;
       recentChat?: ChatMessagePayload[];
       combatSnapshot?: CombatSnapshotDTO;
@@ -596,6 +641,7 @@ export class RoomRegistry {
         createdAt: now,
         emptyAt: null,
         sim: new ServerRoomSimulation(),
+        droidPit: new ServerDroidPitSimulation(),
         combat: new CombatSimulation(),
         sabaccTables,
         playerToSabaccTable: new Map(),
@@ -645,6 +691,7 @@ export class RoomRegistry {
     this.playerToRoom.set(playerId, roomCode);
 
     const raceSnapshot = room.sim.getSnapshot();
+    const droidPitSnapshot = room.droidPit.getSnapshot();
     const recentChat = room.recentChat.filter(
       (m) => m.channel === 'room' || (m.channel === 'zone' && m.zone === player.zone)
     );
@@ -654,6 +701,7 @@ export class RoomRegistry {
       hostId: SERVER_HOST_ID,
       dayTime: raceSnapshot.dayTime,
       raceSnapshot,
+      droidPitSnapshot,
       sabaccOccupancy: this.getSabaccOccupancy(room),
       recentChat,
       combatSnapshot: room.combat.getSnapshot(now),
@@ -844,6 +892,8 @@ export class RoomRegistry {
     if (patch.companion !== undefined) current.companion = sanitizeCompanionDroid(patch.companion);
     if (patch.credits !== undefined) current.credits = Math.round(clampFinite(patch.credits, current.credits ?? 0, 0, 100_000_000));
     if (patch.questStage !== undefined) current.questStage = Math.round(clampFinite(patch.questStage, current.questStage ?? 0, 0, 10));
+    if (patch.vehicleMounted !== undefined) current.vehicleMounted = Boolean(patch.vehicleMounted);
+    if (patch.vehicleKind !== undefined) current.vehicleKind = patch.vehicleKind;
     if (patch.moving || patch.gunDrawn) {
       current.activeEmote = null;
       current.emoteUntil = 0;
@@ -1150,6 +1200,66 @@ export class RoomRegistry {
     };
   }
 
+  public placeDroidPitBet(
+    playerId: string,
+    fighterId: string,
+    amount: number
+  ):
+    | { ok: true; roomCode: string; bet: Omit<ServerDroidPitActiveBet, 'playerId'> }
+    | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    if (!roomCode) return { ok: false, message: 'Not connected to a multiplayer room.' };
+    const room = this.rooms.get(roomCode);
+    if (!room) return { ok: false, message: 'Room not found.' };
+    const res = room.droidPit.placeBet(playerId, fighterId, amount);
+    if (!res.ok) return res;
+    return {
+      ok: true,
+      roomCode,
+      bet: {
+        matchNumber: res.bet.matchNumber,
+        fighterId: res.bet.fighterId,
+        fighterName: res.bet.fighterName,
+        amount: res.bet.amount,
+        odds: res.bet.odds,
+      },
+    };
+  }
+
+  public cancelDroidPitBet(
+    playerId: string
+  ):
+    | { ok: true; roomCode: string; refundAmount: number; bet: Omit<ServerDroidPitActiveBet, 'playerId'> }
+    | { ok: false; message: string } {
+    const roomCode = this.playerToRoom.get(playerId);
+    if (!roomCode) return { ok: false, message: 'Not connected to a multiplayer room.' };
+    const room = this.rooms.get(roomCode);
+    if (!room) return { ok: false, message: 'Room not found.' };
+    const res = room.droidPit.cancelBet(playerId);
+    if (!res.ok) return res;
+    return {
+      ok: true,
+      roomCode,
+      refundAmount: res.bet.amount,
+      bet: {
+        matchNumber: res.bet.matchNumber,
+        fighterId: res.bet.fighterId,
+        fighterName: res.bet.fighterName,
+        amount: res.bet.amount,
+        odds: res.bet.odds,
+      },
+    };
+  }
+
+  public startDroidPitMatch(playerId: string): { ok: boolean; roomCode: string; snapshot: ServerDroidPitSnapshotDTO } | null {
+    const roomCode = this.playerToRoom.get(playerId);
+    if (!roomCode) return null;
+    const room = this.rooms.get(roomCode);
+    if (!room) return null;
+    const ok = room.droidPit.startMatchNow();
+    return { ok, roomCode, snapshot: room.droidPit.getSnapshot() };
+  }
+
   public startRace(playerId: string): { ok: boolean; roomCode: string; snapshot: ServerRaceSnapshotDTO } | null {
     const roomCode = this.playerToRoom.get(playerId);
     if (!roomCode) return null;
@@ -1165,7 +1275,9 @@ export class RoomRegistry {
   ): {
     roomCode: string;
     snapshot: ServerRaceSnapshotDTO;
+    droidPitSnapshot: ServerDroidPitSnapshotDTO;
     settlements: ServerBetSettlement[];
+    droidPitSettlements: ServerDroidPitSettlement[];
     sabaccUpdates: SabaccDispatchBundle[];
     combatUpdate: {
       snapshot: CombatSnapshotDTO;
@@ -1177,7 +1289,9 @@ export class RoomRegistry {
     const updates: {
       roomCode: string;
       snapshot: ServerRaceSnapshotDTO;
+      droidPitSnapshot: ServerDroidPitSnapshotDTO;
       settlements: ServerBetSettlement[];
+      droidPitSettlements: ServerDroidPitSettlement[];
       sabaccUpdates: SabaccDispatchBundle[];
       combatUpdate: {
         snapshot: CombatSnapshotDTO;
@@ -1206,6 +1320,7 @@ export class RoomRegistry {
         });
       });
       const settlements = room.sim.step(dtSec, hasSeatedSpectator);
+      const droidPitSettlements = room.droidPit.step(dtSec);
       const sabaccUpdates: SabaccDispatchBundle[] = [];
       room.sabaccTables.forEach((table) => {
         const res = table.step(dtSec);
@@ -1226,11 +1341,13 @@ export class RoomRegistry {
               respawnedBoss: combatStep.respawnedBoss,
             }
           : null;
-      if (room.players.size > 0 || settlements.length > 0 || sabaccUpdates.length > 0 || combatUpdate) {
+      if (room.players.size > 0 || settlements.length > 0 || droidPitSettlements.length > 0 || sabaccUpdates.length > 0 || combatUpdate) {
         updates.push({
           roomCode: room.code,
           snapshot: room.sim.getSnapshot(),
+          droidPitSnapshot: room.droidPit.getSnapshot(),
           settlements,
+          droidPitSettlements,
           sabaccUpdates,
           combatUpdate,
         });
@@ -1828,6 +1945,7 @@ export class RoomRegistry {
     if (!room) return null;
     room.lastChatByPlayer.delete(playerId);
     room.sim.removePlayerBet(playerId);
+    room.droidPit.removePlayerBet(playerId);
     room.players.delete(playerId);
     if (room.players.size === 0) {
       room.emptyAt = now;
@@ -1919,6 +2037,7 @@ export function routeHostClientMessage(
       players: joined.snapshot,
       dayTime: joined.dayTime,
       raceSnapshot: joined.raceSnapshot,
+      droidPitSnapshot: joined.droidPitSnapshot,
       sabaccOccupancy: joined.sabaccOccupancy,
       recentChat: joined.recentChat,
       combatSnapshot: joined.combatSnapshot,
@@ -2121,6 +2240,40 @@ export function routeHostClientMessage(
     if (started && started.ok) {
       broadcastToRoom(started.roomCode, {
         type: 'race:sync',
+        roomCode: started.roomCode,
+        snapshot: started.snapshot,
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'droidPit:bet') {
+    const res = registry.placeDroidPitBet(playerId, msg.fighterId, msg.amount);
+    sendToPlayer(playerId, {
+      type: 'droidPit:betResult',
+      ok: res.ok,
+      bet: res.ok ? res.bet : undefined,
+      message: res.ok ? undefined : res.message,
+    });
+    return;
+  }
+
+  if (msg.type === 'droidPit:cancelBet') {
+    const res = registry.cancelDroidPitBet(playerId);
+    sendToPlayer(playerId, {
+      type: 'droidPit:cancelResult',
+      ok: res.ok,
+      refundAmount: res.ok ? res.refundAmount : undefined,
+      message: res.ok ? undefined : res.message,
+    });
+    return;
+  }
+
+  if (msg.type === 'droidPit:start') {
+    const started = registry.startDroidPitMatch(playerId);
+    if (started && started.ok) {
+      broadcastToRoom(started.roomCode, {
+        type: 'droidPit:sync',
         roomCode: started.roomCode,
         snapshot: started.snapshot,
       });

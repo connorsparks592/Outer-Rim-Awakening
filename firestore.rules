@@ -36,7 +36,11 @@ service cloud.firestore {
     }
 
     function isValidZone(z) {
-      return z in ['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino'];
+      return z in ['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino', 'jabbas_palace'];
+    }
+
+    function isValidVehicleKind(v) {
+      return v in ['landspeeder', 'swoop'];
     }
 
     function isValidProfile(data) {
@@ -87,6 +91,7 @@ service cloud.firestore {
           'defeatedEnemies',
           'lootedCrates',
           'factionStanding',
+          'carkoonBountyStage',
           'clientSavedAt',
           'createdAt',
           'updatedAt'
@@ -150,6 +155,7 @@ service cloud.firestore {
         && data.lootedCrates.size() <= 64
         && (data.lootedCrates.size() == 0 || data.lootedCrates[0] is string)
         && (!('factionStanding' in data) || (data.factionStanding is map && data.factionStanding.keys().size() <= 8))
+        && (!('carkoonBountyStage' in data) || (data.carkoonBountyStage is number && data.carkoonBountyStage >= 0 && data.carkoonBountyStage <= 5))
         && (!('clientSavedAt' in data) || (data.clientSavedAt is string && data.clientSavedAt.size() <= 40))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -163,6 +169,48 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && (!('email' in data) || (data.email is string && data.email.size() <= 256))
         && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimeTrialRun(data, userId, expectedKind) {
+      return data.keys().hasAll([
+          'ownerId',
+          'callsign',
+          'vehicleKind',
+          'timeMs',
+          'jawaTuned',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'callsign',
+          'vehicleKind',
+          'timeMs',
+          'jawaTuned',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.callsign is string
+        && data.callsign.size() >= 1
+        && data.callsign.size() <= 16
+        && data.callsign.matches("^[a-zA-Z0-9 _'\\-]+$")
+        && data.vehicleKind is string
+        && isValidVehicleKind(data.vehicleKind)
+        && data.vehicleKind == expectedKind
+        && data.timeMs is int
+        && data.timeMs >= 15000
+        && data.timeMs <= 600000
+        && data.jawaTuned is bool
+        && data.isPublic is bool
+        && data.isPublic == true
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -201,6 +249,7 @@ service cloud.firestore {
           'defeatedEnemies',
           'lootedCrates',
           'factionStanding',
+          'carkoonBountyStage',
           'clientSavedAt',
           'updatedAt'
         ]);
@@ -227,6 +276,60 @@ service cloud.firestore {
           ]);
         allow delete: if isOwner(userId) && docId == 'account';
       }
+    }
+
+    match /timeTrialLandspeeder/{userId} {
+      allow get: if isValidId(userId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().timeMs >= 15000
+        && existing().timeMs <= 600000
+        && request.query.limit != null
+        && request.query.limit <= 25;
+      allow create: if isOwner(userId)
+        && isValidTimeTrialRun(incoming(), userId, 'landspeeder')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidTimeTrialRun(incoming(), userId, 'landspeeder')
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().vehicleKind == existing().vehicleKind
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().timeMs <= existing().timeMs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign',
+          'timeMs',
+          'jawaTuned',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /timeTrialSwoop/{userId} {
+      allow get: if isValidId(userId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().timeMs >= 15000
+        && existing().timeMs <= 600000
+        && request.query.limit != null
+        && request.query.limit <= 25;
+      allow create: if isOwner(userId)
+        && isValidTimeTrialRun(incoming(), userId, 'swoop')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidTimeTrialRun(incoming(), userId, 'swoop')
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().vehicleKind == existing().vehicleKind
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().timeMs <= existing().timeMs
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'callsign',
+          'timeMs',
+          'jawaTuned',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && existing().ownerId == request.auth.uid;
     }
   }
 }

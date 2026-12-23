@@ -31,6 +31,8 @@ import {
 } from './architecture';
 import { buildCitizenNPC, buildRaiderModel, type CitizenActor, type JointedActorRig } from './actors';
 import { buildStarWarsAircraft } from './starWarsAircraft';
+import { buildSpeederGaragePad } from './vehicles';
+import { buildTimeTrialTrackVisuals, TIME_TRIAL_PYLON_POS, type TimeTrialWorldRig } from './timeTrial';
 
 export { MOS_ESPA_SEATS, type SeatAnchorDef };
 
@@ -75,6 +77,38 @@ export interface WastesEnemy {
   hitFlash: number;
   stridePhase: number;
   dropReward: 'credits' | 'bacta';
+}
+
+export interface SarlaccTentacle {
+  base: THREE.Group;
+  mid: THREE.Group;
+  tip: THREE.Group;
+  baseYaw: number;
+  phase: number;
+}
+
+export interface SarlaccPitRig {
+  group: THREE.Group;
+  tentacles: SarlaccTentacle[];
+  beaks: THREE.Mesh[];
+  mawLight: THREE.PointLight;
+  x: number;
+  z: number;
+}
+
+export interface CarkoonStrongboxRig {
+  group: THREE.Group;
+  beaconPillar: THREE.Mesh;
+  light: THREE.PointLight;
+  x: number;
+  z: number;
+}
+
+export interface JabbaBlastDoorRig {
+  doorPivot: THREE.Group;
+  eyeGroup: THREE.Group;
+  doorLight: THREE.PointLight;
+  portalPos: { x: number; y: number; z: number };
 }
 
 // SeatAnchorDef & MOS_ESPA_SEATS moved to ./seats to share cleanly across engine & multiplayer protocol
@@ -433,17 +467,153 @@ function buildWreckedSkiff(tex: TextureLibrary): THREE.Group {
 // ZONE 3: JUNDLAND WASTES (canyon trail connecting Mos Eisley <-> Mos Espa)
 // ============================================================================
 
+export interface JundlandGaragePadDef {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface JundlandLandmarkDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export const JABBA_COURTYARD_POS = { x: -135.5, z: 61.5 };
+export const JABBA_WARDEN_POS = { x: -134.8, z: 64.2 };
+export const JABBA_PALACE_DOOR_POS = { x: -140.4, y: 9.2, z: 67.7 };
+export const CARKOON_PIT_POS = { x: -138.0, z: -75.0 };
+export const CARKOON_STRONGBOX_POS = { x: -125.0, z: -70.5 };
+
+export const JUNDLAND_LANDMARKS: JundlandLandmarkDef[] = [
+  { id: 'jabba_palace', name: "Jabba's Palace Courtyard", subtitle: 'Outer Gatehouse · Hutt Cartel Citadel', x: -135.5, z: 61.5, radius: 22 },
+  { id: 'sandcrawler', name: 'Jawa Sandcrawler Depot', subtitle: 'Clan Hetnik Salvage & Barter', x: -110, z: 18, radius: 24 },
+  { id: 'moisture_farm', name: 'Sunken Moisture Farm', subtitle: 'Dune Sea Homestead', x: -68, z: -12, radius: 18 },
+  { id: 'carkoon', name: 'Great Pit of Carkoon', subtitle: 'Living Sarlacc Nesting Crater', x: -138, z: -75, radius: 18 },
+  { id: 'krayt_bones', name: 'Krayt Dragon Graveyard', subtitle: 'Ancient Leviathan Ribcage', x: 68, z: -25, radius: 20 },
+  { id: 'kenobi_hut', name: "Ben Kenobi's Hermitage", subtitle: 'Highland Overlook Dwelling', x: 58, z: -72, radius: 12 },
+  { id: 'crashed_pod', name: 'Crashed Escape Pod', subtitle: 'Salvage Wreckage Trench', x: 88, z: -55, radius: 14 },
+  { id: 'tusken_camp', name: 'Tusken Raider Encampment', subtitle: 'Hostile Canyon Outpost', x: 96, z: 22, radius: 18 },
+];
+
 export function getJundlandHeight(x: number, z: number): number {
+  // 1. Outer perimeter containment cliffs (natural mesa boundaries)
+  const distFromBoundsX = Math.max(0, Math.abs(x) - 152);
+  const distFromBoundsZ = Math.max(0, Math.max(-z - 155, z - 84));
+  const outerWall = Math.pow(distFromBoundsX * 0.45, 1.6) + Math.pow(distFromBoundsZ * 0.45, 1.6);
+
+  // 2. Jabba's Palace Courtyard Terrace & Switchback Approach Causeway (Southwest Mesa)
+  const dCourt = Math.hypot(x - (-135.5), z - 61.5);
+  const courtBlend = 1.0 - THREE.MathUtils.smoothstep(dCourt, 12.5, 22.0);
+  // Switchback causeway from (-116, 36) up to (-131, 53)
+  const rDx = -15.0;
+  const rDz = 17.0;
+  const rLenSq = rDx * rDx + rDz * rDz;
+  const rampT = THREE.MathUtils.clamp(((x - (-116)) * rDx + (z - 36) * rDz) / rLenSq, 0, 1);
+  const rNearX = -116 + rampT * rDx;
+  const rNearZ = 36 + rampT * rDz;
+  const rampDist = Math.hypot(x - rNearX, z - rNearZ);
+  const rampMask = 1.0 - THREE.MathUtils.smoothstep(rampDist, 4.8, 9.8);
+  const rampElev = 2.0 + rampT * 7.2;
+
+  // Rear Citadel Bluff behind the Outer Gatehouse (x=-150, z=86)
+  const dCitadel = Math.hypot(x - (-150), z - 86);
+  const citadelMesa = dCitadel < 22 ? THREE.MathUtils.smoothstep(dCitadel, 22, 12) * 14.0 : 0;
+
+  if (courtBlend > 0.96) {
+    return 9.2 + citadelMesa + outerWall;
+  }
+
+  // 3. Central Canyon Highway Corridor
   const trailCenterX = Math.sin(z * 0.055) * 4.2;
   const distFromTrail = Math.abs(x - trailCenterX);
-  // Flat traversable canyon floor up to ~13m from trail center, then canyon walls climb steeply
-  const canyonWall = Math.pow(Math.max(0, distFromTrail - 13.5), 1.48) * 0.55;
-  const southFlat = THREE.MathUtils.smoothstep(z, 44, 30);
-  const northFlat = THREE.MathUtils.smoothstep(z, -66, -50);
-  const trailBlend = southFlat * northFlat;
-  const ripple = (Math.sin(x * 0.16 + z * 0.12) * 0.35 + Math.cos(x * 0.09 - z * 0.14) * 0.4) * trailBlend;
-  const floorHeight = Math.max(0, ripple + Math.max(0, distFromTrail - 5.5) * 0.09);
-  return floorHeight + canyonWall;
+
+  // Pass cuts connecting Canyon Highway to West Dunes (z around 16 and -24)
+  const westPass1 = Math.exp(-Math.pow((z - 16) / 12, 2) - Math.pow((x - -14) / 14, 2));
+  const westPass2 = Math.exp(-Math.pow((z - -24) / 14, 2) - Math.pow((x - -15) / 15, 2));
+  const westPassCut = Math.max(westPass1, westPass2);
+
+  // Pass cuts connecting Canyon Highway to East Gorges (z around 24, -14, and -48)
+  const eastPass1 = Math.exp(-Math.pow((z - 24) / 12, 2) - Math.pow((x - 14) / 14, 2));
+  const eastPass2 = Math.exp(-Math.pow((z - -14) / 12, 2) - Math.pow((x - 14) / 14, 2));
+  const eastPass3 = Math.exp(-Math.pow((z - -48) / 14, 2) - Math.pow((x - 15) / 15, 2));
+  const eastPassCut = Math.max(eastPass1, eastPass2, eastPass3);
+
+  // Canyon ridge flank height
+  let canyonRidge = 0;
+  if (x < 0) {
+    const ridgeDist = Math.max(0, distFromTrail - 12.5);
+    canyonRidge = Math.pow(Math.min(10.0, ridgeDist), 1.25) * 0.62 * (1.0 - westPassCut * 0.88);
+  } else {
+    const ridgeDist = Math.max(0, distFromTrail - 12.5);
+    canyonRidge = Math.pow(Math.min(10.0, ridgeDist), 1.25) * 0.62 * (1.0 - eastPassCut * 0.88);
+  }
+
+  // 4. West Open Basin / Dune Sea (x < -14)
+  let westDunes = 0;
+  if (x < -14) {
+    const westBlend = THREE.MathUtils.smoothstep(-x, 14, 34);
+    const rollingDunes = Math.sin(x * 0.038 + z * 0.028) * 2.5 + Math.cos(x * 0.024 - z * 0.032) * 2.2 + 2.0;
+
+    // Sunken Moisture Farm basin at (-68, -12)
+    const dFarm = Math.hypot(x - (-68), z - (-12));
+    let farmDepression = 0;
+    if (dFarm < 18) {
+      farmDepression = (1.0 - THREE.MathUtils.smoothstep(dFarm, 6, 18)) * 3.2;
+    }
+
+    // Jawa Sandcrawler staging flat at (-110, 18)
+    const dJawa = Math.hypot(x - (-110), z - 18);
+    const jawaFlat = THREE.MathUtils.smoothstep(dJawa, 10, 24);
+
+    // Great Pit of Carkoon sarlacc funnel at (-138, -75)
+    const dCarkoon = Math.hypot(x - (-138), z - (-75));
+    let carkoonFunnel = 0;
+    if (dCarkoon < 20) {
+      carkoonFunnel = (1.0 - THREE.MathUtils.smoothstep(dCarkoon, 3, 20)) * 4.6;
+    }
+
+    westDunes = (rollingDunes * jawaFlat - farmDepression - carkoonFunnel) * westBlend;
+  }
+
+  // 5. East Highland Gorges (x > 14)
+  let eastHighlands = 0;
+  if (x > 14) {
+    const eastBlend = THREE.MathUtils.smoothstep(x, 14, 32);
+    const plateau = Math.sin(x * 0.045 - z * 0.035) * 2.2 + Math.cos(x * 0.03 + z * 0.025) * 1.8 + 3.8;
+
+    // Krayt Dragon skeletal trench at (68, -25)
+    const dKrayt = Math.hypot(x - 68, z - (-25));
+    let kraytGulch = 0;
+    if (dKrayt < 22) {
+      kraytGulch = (1.0 - THREE.MathUtils.smoothstep(dKrayt, 5, 22)) * 2.6;
+    }
+
+    // Crashed escape pod crater at (88, -55)
+    const dPod = Math.hypot(x - 88, z - (-55));
+    let podCrater = 0;
+    if (dPod < 15) {
+      podCrater = (1.0 - THREE.MathUtils.smoothstep(dPod, 4, 15)) * 1.8;
+    }
+
+    eastHighlands = (plateau - kraytGulch - podCrater) * eastBlend;
+  }
+
+  // Central corridor gentle sand ripples
+  const trailBlend = (1.0 - THREE.MathUtils.smoothstep(distFromTrail, 4, 16));
+  const ripple = (Math.sin(x * 0.16 + z * 0.12) * 0.28 + Math.cos(x * 0.09 - z * 0.14) * 0.32) * trailBlend;
+
+  const baseTerrain = Math.max(0, ripple + canyonRidge + westDunes + eastHighlands);
+  const rampAndCourt = Math.max(baseTerrain, baseTerrain * (1 - rampMask) + rampElev * rampMask);
+  const finalMesa = rampAndCourt * (1 - courtBlend) + 9.2 * courtBlend;
+
+  return Math.max(0, finalMesa + citadelMesa + outerWall);
 }
 
 export const DROID_SHIPMENT_POS = { x: 8.5, z: 27.5 };
@@ -457,6 +627,12 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   enemies: WastesEnemy[];
   skySkiffs: { group: THREE.Group; baseZ: number; baseY: number; speed: number; dir: number }[];
   shipmentBeacon: THREE.Group;
+  garagePads: JundlandGaragePadDef[];
+  jawaShopTrigger: { x: number; y: number; z: number; radius: number };
+  sarlaccRig: SarlaccPitRig;
+  carkoonStrongbox: CarkoonStrongboxRig;
+  timeTrialRig: TimeTrialWorldRig;
+  jabbaDoorRig: JabbaBlastDoorRig;
 } {
   const group = new THREE.Group();
   const circles: CircleCollider[] = [];
@@ -464,12 +640,15 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   const vaporatorVanes: THREE.Group[] = [];
   const crates: WastesCrate[] = [];
   const enemies: WastesEnemy[] = [];
+  const garagePads: JundlandGaragePadDef[] = [];
 
-  // Canyon floor & stratified canyon rim terrain mesh (96x150)
+  // ==========================================================================
+  // 1. EXPANDED OPEN-WORLD TERRAIN MESH (340m x 360m)
+  // ==========================================================================
   const terrainGeo = applyWorldPlaneUVs(
-    new THREE.PlaneGeometry(96, 150, 56, 76),
-    96,
-    150,
+    new THREE.PlaneGeometry(340, 360, 110, 110),
+    340,
+    360,
     TILE_METERS.SAND
   );
   terrainGeo.rotateX(-Math.PI / 2);
@@ -477,53 +656,95 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   const colors = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
-    const vz = pos.getZ(i) - 10; // shift center to z = -10 (covering z = -85..+65)
+    const vz = pos.getZ(i) - 35; // centers terrain covering z = -215 to +145
     pos.setZ(i, vz);
     const vy = getJundlandHeight(vx, vz);
     pos.setY(i, vy);
 
-    // Darken canyon floor trails slightly and highlight sunlit upper cliff bands
+    // Dynamic vertex color shading: highlight sunlit dune peaks, darken canyon trails
     const trailDist = Math.abs(vx - Math.sin(vz * 0.055) * 4.2);
-    const isTrail = trailDist < 4.5 ? 0.86 : 1.0;
-    const shade = THREE.MathUtils.clamp((0.88 + vy * 0.035) * isTrail, 0.72, 1.08);
+    const isTrail = trailDist < 5.0 && vz > -65 && vz < 45 ? 0.88 : 1.0;
+    const peakHighlight = Math.min(1.22, 0.86 + vy * 0.024);
+    const shade = THREE.MathUtils.clamp(peakHighlight * isTrail, 0.72, 1.15);
+
+    // Warm terracotta gradient
     colors[i * 3] = shade;
-    colors[i * 3 + 1] = shade * 0.96;
-    colors[i * 3 + 2] = shade * 0.9;
+    colors[i * 3 + 1] = shade * 0.94;
+    colors[i * 3 + 2] = shade * 0.86;
   }
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
   const terrainMat = new THREE.MeshLambertMaterial({
     map: tex.desertSand,
-    color: 0xe07b34,
+    color: 0xdf7c38,
     vertexColors: true,
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.receiveShadow = true;
   group.add(terrain);
 
-  // Distant Skyline (dynamic twin-sun day/night sky dome is managed globally by the engine)
+  // Distant Skyline Backdrop
   group.add(buildSkylineBackdrop(tex));
 
-  // Lone X-Wing soaring across the desert horizon
+  // High-altitude patrol skiff
   const skySkiffs = [
-    { group: buildStarWarsAircraft('xwing', tex, 1.1), baseZ: -38, baseY: 24, speed: 13.5, dir: 1 },
+    { group: buildStarWarsAircraft('xwing', tex, 1.1), baseZ: -45, baseY: 28, speed: 14.0, dir: 1 },
   ];
   skySkiffs.forEach((sk, idx) => {
-    sk.group.position.set(-40 + idx * 45, sk.baseY, sk.baseZ);
+    sk.group.position.set(-60 + idx * 55, sk.baseY, sk.baseZ);
     sk.group.rotation.y = sk.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     group.add(sk.group);
   });
 
-  // South Outpost Taxi Stand (return to Mos Eisley or fast-travel to Mos Espa after discovery)
+  // ==========================================================================
+  // 2. SPEEDER GARAGE OUTPOST BAYS
+  // ==========================================================================
+  // Outpost 1: Mos Eisley South Outpost Gate (entrance from city)
+  const southPad = buildSpeederGaragePad(tex, { beaconHex: 0x38bdf8 });
+  const southY = getJundlandHeight(-12.5, 38.5);
+  southPad.group.position.set(-12.5, southY, 38.5);
+  southPad.group.rotation.y = Math.PI * 0.15;
+  group.add(southPad.group);
+  circles.push({ x: -12.5, z: 38.5, r: 4.5 });
+  garagePads.push({ id: 'garage_south', name: 'Mos Eisley South Outpost Garage', x: -12.5, y: southY, z: 38.5, yaw: Math.PI * 0.15 });
+
+  // Outpost 2: Mos Espa Canyon Gate (north exit)
+  const northPad = buildSpeederGaragePad(tex, { beaconHex: 0xf59e0b });
+  const northY = getJundlandHeight(14.5, -58.5);
+  northPad.group.position.set(14.5, northY, -58.5);
+  northPad.group.rotation.y = -Math.PI * 0.65;
+  group.add(northPad.group);
+  circles.push({ x: 14.5, z: -58.5, r: 4.5 });
+  garagePads.push({ id: 'garage_north', name: 'Mos Espa Canyon Gate Garage', x: 14.5, y: northY, z: -58.5, yaw: -Math.PI * 0.65 });
+
+  // Outpost 3: Jawa Sandcrawler Depot (West Dune Sea)
+  const jawaPad = buildSpeederGaragePad(tex, { beaconHex: 0xeab308 });
+  const jawaY = getJundlandHeight(-98.0, 26.0);
+  jawaPad.group.position.set(-98.0, jawaY, 26.0);
+  jawaPad.group.rotation.y = Math.PI * 0.45;
+  group.add(jawaPad.group);
+  circles.push({ x: -98.0, z: 26.0, r: 4.5 });
+  garagePads.push({ id: 'garage_jawa', name: 'Sandcrawler Trade Outpost Garage', x: -98.0, y: jawaY, z: 26.0, yaw: Math.PI * 0.45 });
+
+  // Outpost 4: Sunken Moisture Farm (Central Basin)
+  const farmPad = buildSpeederGaragePad(tex, { beaconHex: 0x10b981 });
+  const farmPadY = getJundlandHeight(-58.0, -4.0);
+  farmPad.group.position.set(-58.0, farmPadY, -4.0);
+  farmPad.group.rotation.y = Math.PI * 0.85;
+  group.add(farmPad.group);
+  circles.push({ x: -58.0, z: -4.0, r: 4.5 });
+  garagePads.push({ id: 'garage_farm', name: 'Moisture Farm Service Garage', x: -58.0, y: farmPadY, z: -4.0, yaw: Math.PI * 0.85 });
+
+  // Existing South Outpost Taxi Stand (continuity with fast-travel)
   const southTaxi = buildTaxiStand(tex, { withArchway: false, beaconHex: 0x38bdf8 });
   southTaxi.position.set(-6.5, getJundlandHeight(-6.5, 40.5), 40.5);
   southTaxi.rotation.y = Math.PI * 0.25;
   group.add(southTaxi);
   circles.push({ x: -6.5, z: 40.5, r: 2.8 });
 
-  // Marked Trail Cairns & Amber Lanterns guiding the path north to Mos Espa
-  const lanternCoords = [32, 18, 2, -14, -30, -46, -56];
+  // Marked Trail Cairns & Amber Lanterns guiding the main Canyon Highway
+  const lanternCoords = [34, 20, 4, -12, -28, -44, -58];
   lanternCoords.forEach((lz) => {
     const trailX = Math.sin(lz * 0.055) * 4.2 + (lz % 4 === 0 ? -4.2 : 4.2);
     const ly = getJundlandHeight(trailX, lz);
@@ -534,24 +755,29 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     circles.push({ x: trailX, z: lz, r: 0.5 });
   });
 
-  // Two Dramatic Sandstone Rock Arches spanning the canyon trail
+  // Dramatic Beggar's Canyon Rock Arches spanning the road
   [
     { z: 14, span: 15.5, h: 10.5 },
     { z: -28, span: 16.5, h: 11.2 },
+    { x: 52, z: -15, span: 14.0, h: 9.8, yaw: Math.PI * 0.25 },
   ].forEach((a) => {
-    const cx = Math.sin(a.z * 0.055) * 4.2;
+    const cx = a.x ?? Math.sin(a.z * 0.055) * 4.2;
     const arch = buildRockArch(a.span, a.h, tex);
     arch.position.set(cx, getJundlandHeight(cx, a.z) - 0.3, a.z);
+    if (a.yaw) arch.rotation.y = a.yaw;
     group.add(arch);
     circles.push({ x: cx - a.span / 2, z: a.z, r: 2.6 });
     circles.push({ x: cx + a.span / 2, z: a.z, r: 2.6 });
   });
 
-  // Moisture Vaporators along canyon trail shelves
+  // Moisture Vaporators along canyon shelves and trails
   [
     [-12.5, 24],
     [12.8, -6],
     [-12.8, -42],
+    [-76.0, -18],
+    [-60.0, -22],
+    [64.0, 10],
   ].forEach(([vx, vz]) => {
     const vy = getJundlandHeight(vx, vz);
     const vap = buildVaporator(tex);
@@ -561,14 +787,16 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     circles.push({ x: vx, z: vz, r: 1.35 });
   });
 
-  // Canyon Flanking Mesa Buttes
+  // Flanking Mesa Buttes and Canyon Pillars
   [
-    { x: -24, z: 30, sx: 9, sy: 14, sz: 9 },
-    { x: 25, z: 24, sx: 10, sy: 15, sz: 9 },
-    { x: -26, z: -8, sx: 11, sy: 17, sz: 11 },
-    { x: 26, z: -18, sx: 10, sy: 16, sz: 10 },
-    { x: -25, z: -50, sx: 11, sy: 18, sz: 11 },
-    { x: 25, z: -52, sx: 11, sy: 17, sz: 11 },
+    { x: -26, z: 30, sx: 10, sy: 15, sz: 10 },
+    { x: 27, z: 24, sx: 11, sy: 16, sz: 10 },
+    { x: -28, z: -8, sx: 12, sy: 17, sz: 12 },
+    { x: 28, z: -18, sx: 11, sy: 16, sz: 11 },
+    { x: -27, z: -50, sx: 12, sy: 18, sz: 12 },
+    { x: 27, z: -52, sx: 12, sy: 17, sz: 12 },
+    { x: -85, z: 42, sx: 14, sy: 20, sz: 14 },
+    { x: 115, z: -10, sx: 15, sy: 22, sz: 15 },
   ].forEach((m) => {
     const mesa = buildMesaButte(m.sx, m.sy, m.sz, tex);
     mesa.position.set(m.x, getJundlandHeight(m.x, m.z) - 1.0, m.z);
@@ -576,15 +804,7 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     circles.push({ x: m.x, z: m.z, r: Math.min(m.sx, m.sz) * 0.75 });
   });
 
-  // Wrecked Sky-Skiff & Crate Cover in mid-canyon
-  const skiffX = 5.4;
-  const skiffZ = -11.5;
-  const skiff = buildWreckedSkiff(tex);
-  skiff.position.set(skiffX, getJundlandHeight(skiffX, skiffZ), skiffZ);
-  group.add(skiff);
-  circles.push({ x: skiffX, z: skiffZ, r: 3.1 });
-
-  // Boulders for Tactical Cover
+  // Tactical Boulders for Cover
   const boulderMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
     color: 0xcc6528,
@@ -595,6 +815,8 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     [-6.2, -16, 2.1],
     [5.8, -36, 1.8],
     [-4.0, -52, 1.7],
+    [-45.0, 10, 2.4],
+    [75.0, -32, 2.2],
   ].forEach(([bx, bz, br]) => {
     const by = getJundlandHeight(bx, bz);
     const rockGeo = applyTriplanarWorldUVs(new THREE.DodecahedronGeometry(br, 0), TILE_METERS.STONE_WALL);
@@ -608,31 +830,7 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     circles.push({ x: bx, z: bz, r: br * 0.88 });
   });
 
-  // Lootable / Destructible Supply Crates
-  const crateMat = new THREE.MeshPhongMaterial({ map: tex.cargoStripe, shininess: 24 });
-  const jundlandCrateGeo = applyWorldBoxUVs(
-    new THREE.BoxGeometry(1.15, 1.15, 1.15),
-    1.15,
-    1.15,
-    1.15,
-    TILE_METERS.CARGO
-  );
-  [
-    { id: 'wastes_crate_1', x: 2.2, z: -9.5, reward: 'credits' as const },
-    { id: 'wastes_crate_2', x: 2.9, z: -13.5, reward: 'bacta' as const },
-    { id: 'wastes_crate_3', x: -8.2, z: -38.0, reward: 'credits' as const },
-  ].forEach((c) => {
-    const mesh = new THREE.Mesh(jundlandCrateGeo, crateMat.clone());
-    mesh.position.set(c.x, getJundlandHeight(c.x, c.z) + 0.58, c.z);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    addGroundContactShadow(mesh, tex.blobShadow, 0.92, 0.92, 0.56, -0.54);
-    group.add(mesh);
-    circles.push({ x: c.x, z: c.z, r: 0.85 });
-    crates.push({ ...c, mesh, hp: 20, looted: false });
-  });
-
-  // North Mos Espa Canyon Gate Archway + Optional Desert Skipper near the Gate
+  // North Mos Espa Canyon Gate Archway
   const northGate = buildMosEisleyGateArch(tex);
   northGate.position.set(0, getJundlandHeight(0, -64.5), -64.5);
   group.add(northGate);
@@ -666,13 +864,7 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   group.add(shipmentBeacon);
 
   const shipCrate = new THREE.Mesh(
-    applyWorldBoxUVs(
-      new THREE.BoxGeometry(1.55, 1.05, 1.15),
-      1.55,
-      1.05,
-      1.15,
-      TILE_METERS.CARGO
-    ),
+    applyWorldBoxUVs(new THREE.BoxGeometry(1.55, 1.05, 1.15), 1.55, 1.05, 1.15, TILE_METERS.CARGO),
     new THREE.MeshPhongMaterial({
       map: tex.cargoStripe,
       color: 0xd8b4fe,
@@ -687,10 +879,7 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   shipmentBeacon.add(shipCrate);
   addGroundContactShadow(shipmentBeacon, tex.blobShadow, 1.25, 1.0, 0.58, 0.03);
 
-  const shipTrim = new THREE.Mesh(
-    new THREE.BoxGeometry(1.62, 0.14, 1.22),
-    new THREE.MeshBasicMaterial({ color: 0xc084fc })
-  );
+  const shipTrim = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.14, 1.22), new THREE.MeshBasicMaterial({ color: 0xc084fc }));
   shipTrim.position.y = 0.96;
   shipmentBeacon.add(shipTrim);
 
@@ -711,34 +900,845 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   shipLight.position.set(0, 1.8, 0);
   shipmentBeacon.add(shipLight);
 
-  // Side cover crate near camp
-  const campY = getJundlandHeight(sx - 1.9, sz - 0.8);
-  const campCover = new THREE.Mesh(
-    applyWorldBoxUVs(
-      new THREE.BoxGeometry(1.2, 0.95, 0.95),
-      1.2,
-      0.95,
-      0.95,
-      TILE_METERS.CARGO
-    ),
-    crateMat.clone()
-  );
-  campCover.position.set(sx - 1.9, campY + 0.47, sz - 0.8);
-  campCover.rotation.y = 0.35;
-  campCover.castShadow = true;
-  group.add(campCover);
-  addGroundContactShadow(group, tex.blobShadow, 0.95, 0.82, 0.54, 0.026).position.set(sx - 1.9, campY + 0.03, sz - 0.8);
-  circles.push({ x: sx - 1.9, z: sz - 0.8, r: 0.8 });
+  // ==========================================================================
+  // 3. ICONIC TATOOINE LANDMARKS
+  // ==========================================================================
 
-  // Light Combat Encounters along the Canyon Trail + 2 Smuggler Guards at the Shipment Camp
+  // A. MASSIVE MOVIE-ACCURATE JABBA'S PALACE (B'omarr Monastery Citadel & Tilting Blast Door)
+  const jabbaAnchorX = -147.0;
+  const jabbaAnchorZ = 76.0;
+  const jabbaYaw = Math.atan2(JABBA_COURTYARD_POS.x - jabbaAnchorX, JABBA_COURTYARD_POS.z - jabbaAnchorZ);
+  const jabbaGroup = new THREE.Group();
+  jabbaGroup.position.set(jabbaAnchorX, 9.2, jabbaAnchorZ);
+  jabbaGroup.rotation.y = jabbaYaw;
+
+  const palaceStoneMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0x9c7250,
+  });
+  const palaceLowerMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0x6f4d35,
+  });
+  const ironGateMat = new THREE.MeshPhongMaterial({
+    map: tex.metalPlating,
+    color: 0x3b2c25,
+    specular: 0x785d4c,
+    shininess: 38,
+  });
+  const rustedDoorMat = new THREE.MeshPhongMaterial({
+    map: tex.metalPlating,
+    normalMap: tex.metalPlatingNormal,
+    color: 0x5c3626,
+    specular: 0x9a6f56,
+    shininess: 46,
+  });
+  const bannerCrimsonMat = new THREE.MeshLambertMaterial({
+    map: tex.cargoStripe,
+    color: 0x991b1b,
+  });
+  const darkRecessMat = new THREE.MeshBasicMaterial({ color: 0x0b0705 });
+
+  // Grounded deep cliff/monastery foundation plinth extending below the mesa slope
+  const foundationPlinth = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(54, 11.0, 34), 54, 11.0, 34, TILE_METERS.STONE_WALL),
+    palaceLowerMat
+  );
+  foundationPlinth.position.set(0, -4.5, -5.5);
+  foundationPlinth.receiveShadow = true;
+  jabbaGroup.add(foundationPlinth);
+
+  // Monumental Stepped Lower Keep (46m wide x 14m tall x 28m deep)
+  const citadelBase = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(46, 14.0, 28), 46, 14.0, 28, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  citadelBase.position.set(0, 7.0, -5.8);
+  citadelBase.castShadow = true;
+  citadelBase.receiveShadow = true;
+  jabbaGroup.add(citadelBase);
+
+  // Upper Tiered Citadel Terrace Drum (32m x 7.5m x 20m)
+  const citadelUpper = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(32, 7.5, 20), 32, 7.5, 20, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  citadelUpper.position.set(-2.0, 17.5, -6.5);
+  citadelUpper.castShadow = true;
+  jabbaGroup.add(citadelUpper);
+
+  // Sloped Tapered B'omarr Buttress Piers across the monumental facade
+  [-18.5, -12.0, 12.0, 18.5].forEach((bx) => {
+    const buttress = new THREE.Mesh(
+      applyWorldBoxUVs(new THREE.BoxGeometry(3.4, 15.2, 5.2), 3.4, 15.2, 5.2, TILE_METERS.STONE_WALL),
+      palaceLowerMat
+    );
+    buttress.position.set(bx, 7.4, 8.6);
+    buttress.rotation.x = -0.14;
+    buttress.castShadow = true;
+    jabbaGroup.add(buttress);
+  });
+
+  // Colossal Central Rotunda Dome (14.5m radius iconic spherical crown)
+  const throneDome = new THREE.Mesh(
+    new THREE.SphereGeometry(14.5, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    palaceStoneMat
+  );
+  throneDome.position.set(-2.5, 20.6, -6.5);
+  throneDome.castShadow = true;
+  jabbaGroup.add(throneDome);
+
+  // Ribbed Dome Iron Crown Collar & Sensor Array Mast
+  const domeCollar = new THREE.Mesh(
+    applyWorldCylinderUVs(new THREE.CylinderGeometry(3.8, 4.4, 2.8, 12), 4.1, 2.8, TILE_METERS.METAL),
+    ironGateMat
+  );
+  domeCollar.position.set(-2.5, 34.8, -6.5);
+  jabbaGroup.add(domeCollar);
+
+  const domeMast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.42, 7.2, 8), ironGateMat);
+  domeMast.position.set(-2.5, 39.2, -6.5);
+  jabbaGroup.add(domeMast);
+
+  // West Flank Bastion & Secondary Half-Dome
+  const westWing = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(15.0, 16.5, 19.0), 15.0, 16.5, 19.0, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  westWing.position.set(-22.0, 8.25, -2.5);
+  westWing.castShadow = true;
+  jabbaGroup.add(westWing);
+
+  const westDome = new THREE.Mesh(
+    new THREE.SphereGeometry(6.8, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    palaceStoneMat
+  );
+  westDome.position.set(-22.0, 16.5, -2.5);
+  jabbaGroup.add(westDome);
+
+  // Soaring Crooked East Watchtower Minaret (34m tall + cupola + crooked spire)
+  const watchtower = new THREE.Mesh(
+    applyWorldCylinderUVs(new THREE.CylinderGeometry(4.2, 5.8, 34.0, 14), 5.0, 34.0, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  watchtower.position.set(19.5, 17.0, -4.5);
+  watchtower.castShadow = true;
+  jabbaGroup.add(watchtower);
+
+  const watchCollar = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.7, 4.4, 1.6, 14),
+    ironGateMat
+  );
+  watchCollar.position.set(19.5, 33.4, -4.5);
+  jabbaGroup.add(watchCollar);
+
+  const watchDome = new THREE.Mesh(
+    new THREE.SphereGeometry(4.4, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    palaceStoneMat
+  );
+  watchDome.position.set(19.5, 34.0, -4.5);
+  jabbaGroup.add(watchDome);
+
+  const palaceSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.48, 10.5, 8), ironGateMat);
+  palaceSpire.position.set(19.5, 42.2, -4.5);
+  palaceSpire.rotation.z = 0.04;
+  jabbaGroup.add(palaceSpire);
+
+  // Monumental Stepped Proscenium Gatehouse (jutting forward toward the courtyard)
+  [-5.2, 5.2].forEach((px) => {
+    const pier = new THREE.Mesh(
+      applyWorldBoxUVs(new THREE.BoxGeometry(3.8, 11.4, 6.0), 3.8, 11.4, 6.0, TILE_METERS.STONE_WALL),
+      palaceStoneMat
+    );
+    pier.position.set(px, 5.7, 9.2);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    jabbaGroup.add(pier);
+  });
+
+  const gateLintel = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(14.2, 3.6, 6.2), 14.2, 3.6, 6.2, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  gateLintel.position.set(0, 10.2, 9.2);
+  gateLintel.castShadow = true;
+  jabbaGroup.add(gateLintel);
+
+  // Deep Shadowed Entry Vestibule Cavern Behind Blast Door
+  const entryRecessBack = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 8.6), darkRecessMat);
+  entryRecessBack.position.set(0, 4.3, 6.6);
+  jabbaGroup.add(entryRecessBack);
+
+  const entryFloor = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(7.2, 0.3, 5.8), 7.2, 0.3, 5.8, TILE_METERS.STONE_WALL),
+    palaceLowerMat
+  );
+  entryFloor.position.set(0, 0.12, 9.2);
+  entryFloor.receiveShadow = true;
+  jabbaGroup.add(entryFloor);
+
+  // HUGE TILTING RUSTED IRON GREAT BLAST DOOR (hinged from top lintel, groaning open!)
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(0, 8.4, 11.4);
+  doorPivot.rotation.x = -0.34; // Tilts outward & upward ~20 degrees leaving glowing entry passage beneath
+  jabbaGroup.add(doorPivot);
+
+  const blastDoorSlab = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(6.8, 8.2, 0.72), 6.8, 8.2, 0.72, TILE_METERS.METAL),
+    rustedDoorMat
+  );
+  blastDoorSlab.position.set(0, -4.1, 0);
+  blastDoorSlab.castShadow = true;
+  doorPivot.add(blastDoorSlab);
+
+  // Heavy Horizontal Steel Ribs & Armored Bolt Gussets on the Blast Door
+  [-1.6, -3.6, -5.6, -7.4].forEach((ry) => {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(7.0, 0.42, 0.92), ironGateMat);
+    rib.position.set(0, ry, 0);
+    doorPivot.add(rib);
+  });
+
+  // Hydraulic Side Strut Pistons flanking the Blast Door
+  [-3.55, 3.55].forEach((sx) => {
+    const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 7.6, 8), ironGateMat);
+    piston.position.set(sx, 4.3, 11.2);
+    piston.rotation.x = -0.22;
+    jabbaGroup.add(piston);
+  });
+
+  // TT-8L Mechanical Spider-Eye Intercom Stalk projecting from left gate jamb
+  const eyeGroup = new THREE.Group();
+  eyeGroup.position.set(-2.55, 3.05, 12.1);
+  jabbaGroup.add(eyeGroup);
+
+  const gateEyeHousing = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.72, 0.48), ironGateMat);
+  eyeGroup.add(gateEyeHousing);
+
+  const gateEyeStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.65, 8), ironGateMat);
+  gateEyeStalk.rotation.x = Math.PI / 2;
+  gateEyeStalk.position.set(0, 0, 0.35);
+  eyeGroup.add(gateEyeStalk);
+
+  const gateEye = new THREE.Mesh(
+    new THREE.SphereGeometry(0.24, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  gateEye.position.set(0, 0, 0.72);
+  eyeGroup.add(gateEye);
+
+  // Warm Amber-Crimson Interior Light spilling from under the tilted Great Blast Door
+  const doorLight = new THREE.PointLight(0xf97316, 9.5, 24, 1.5);
+  doorLight.position.set(0, 2.2, 8.8);
+  jabbaGroup.add(doorLight);
+
+  // Walkable Stone-Flagged Outer Courtyard Terrace Pad (around (-135.5, 61.5))
+  const courtyardGroup = new THREE.Group();
+  const courtY = getJundlandHeight(JABBA_COURTYARD_POS.x, JABBA_COURTYARD_POS.z);
+  courtyardGroup.position.set(JABBA_COURTYARD_POS.x, courtY, JABBA_COURTYARD_POS.z);
+  courtyardGroup.rotation.y = jabbaYaw;
+
+  const courtDeck = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(24, 0.24, 20), 24, 0.24, 20, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  courtDeck.position.set(0, 0.08, 0);
+  courtDeck.receiveShadow = true;
+  courtyardGroup.add(courtDeck);
+
+  // Flanking Fortified Courtyard Battlement Wings + Braziers + Cartel Banners
+  [-11.4, 11.4].forEach((wx) => {
+    const wingWall = new THREE.Mesh(
+      applyWorldBoxUVs(new THREE.BoxGeometry(2.0, 3.8, 17.5), 2.0, 3.8, 17.5, TILE_METERS.STONE_WALL),
+      palaceStoneMat
+    );
+    wingWall.position.set(wx, 1.9, -0.5);
+    wingWall.castShadow = true;
+    wingWall.receiveShadow = true;
+    courtyardGroup.add(wingWall);
+
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.4, 1.6), bannerCrimsonMat);
+    banner.position.set(wx + (wx < 0 ? 1.1 : -1.1), 2.5, 2.8);
+    courtyardGroup.add(banner);
+
+    const brazierBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.32, 0.62, 8), ironGateMat);
+    brazierBowl.position.set(wx + (wx < 0 ? 1.8 : -1.8), 1.2, -5.2);
+    courtyardGroup.add(brazierBowl);
+
+    const brazierFlame = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.75, 6), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+    brazierFlame.position.set(wx + (wx < 0 ? 1.8 : -1.8), 1.8, -5.2);
+    courtyardGroup.add(brazierFlame);
+  });
+
+  const courtWarmLight = new THREE.PointLight(0xf59e0b, 7.2, 26, 1.5);
+  courtWarmLight.position.set(0, 4.4, -2.0);
+  courtyardGroup.add(courtWarmLight);
+
+  // Gorgath (Jabba's Gate Warden NPC)
+  const wardenActor = buildCitizenNPC(tex, 'merchant_sand');
+  const wyLocal = getJundlandHeight(JABBA_WARDEN_POS.x, JABBA_WARDEN_POS.z);
+  wardenActor.group.position.set(JABBA_WARDEN_POS.x, wyLocal, JABBA_WARDEN_POS.z);
+  wardenActor.group.rotation.y = Math.PI * 0.78;
+  group.add(wardenActor.group);
+
+  // Two Gamorrean-armored Courtyard Sentinels flanking the Great Blast Door threshold
+  [
+    { x: -143.6, z: 65.2, yaw: jabbaYaw },
+    { x: -137.2, z: 70.1, yaw: jabbaYaw },
+  ].forEach((gd) => {
+    const guardRig = buildRaiderModel(tex, true);
+    guardRig.group.scale.set(1.18, 0.96, 1.2);
+    guardRig.group.position.set(gd.x, getJundlandHeight(gd.x, gd.z), gd.z);
+    guardRig.group.rotation.y = gd.yaw;
+    group.add(guardRig.group);
+    circles.push({ x: gd.x, z: gd.z, r: 0.95 });
+  });
+
+  group.add(courtyardGroup);
+  group.add(jabbaGroup);
+  // Colliders around the massive fortress core while keeping the central blast-door threshold open for entry
+  circles.push({ x: -147.0, z: 76.0, r: 7.4 });
+  circles.push({ x: -156.5, z: 68.5, r: 7.2 });
+  circles.push({ x: -137.5, z: 83.5, r: 7.2 });
+  circles.push({ x: JABBA_WARDEN_POS.x, z: JABBA_WARDEN_POS.z, r: 0.85 });
+
+  const jabbaDoorRig: JabbaBlastDoorRig = {
+    doorPivot,
+    eyeGroup,
+    doorLight,
+    portalPos: { ...JABBA_PALACE_DOOR_POS },
+  };
+
+  // B. MASSIVE PARKED JAWA SANDCRAWLER (West Dune Sea at x = -110, z = 18)
+  const crawlerGroup = new THREE.Group();
+  const crawlerY = getJundlandHeight(-110, 18);
+  crawlerGroup.position.set(-110, crawlerY, 18);
+  crawlerGroup.rotation.y = Math.PI * 0.05;
+
+  const rustHullMat = new THREE.MeshPhongMaterial({
+    map: tex.metalPlating,
+    color: 0x8a3c1b, // Rusted oxidized brown-orange
+    shininess: 24,
+  });
+  const treadMat = new THREE.MeshPhongMaterial({
+    map: tex.metalPlating,
+    color: 0x27272a,
+    shininess: 32,
+  });
+
+  // Main Sloping Wedge Hull (24m long, 9.2m wide, 11.5m tall)
+  const hullMain = new THREE.Mesh(applyWorldBoxUVs(new THREE.BoxGeometry(9.2, 8.5, 22.0), 9.2, 8.5, 22.0, TILE_METERS.METAL), rustHullMat);
+  hullMain.position.y = 7.0;
+  hullMain.castShadow = true;
+  crawlerGroup.add(hullMain);
+
+  // Sloping Prow Wedge Front
+  const prowGeo = applyWorldBoxUVs(new THREE.BoxGeometry(8.8, 6.8, 7.5), 8.8, 6.8, 7.5, TILE_METERS.METAL);
+  const prow = new THREE.Mesh(prowGeo, rustHullMat);
+  prow.position.set(0, 6.2, -13.5);
+  prow.rotation.x = -Math.PI * 0.08;
+  prow.castShadow = true;
+  crawlerGroup.add(prow);
+
+  // Twin Glowing Yellow Cockpit Eye Slits
+  const eyeSlitGeo = new THREE.BoxGeometry(2.4, 0.42, 0.25);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+  [-1.8, 1.8].forEach((ex) => {
+    const eye = new THREE.Mesh(eyeSlitGeo, eyeMat);
+    eye.position.set(ex, 8.6, -17.2);
+    crawlerGroup.add(eye);
+  });
+  const eyeLight = new THREE.PointLight(0xfacc15, 6.0, 15, 1.8);
+  eyeLight.position.set(0, 8.6, -18.0);
+  crawlerGroup.add(eyeLight);
+
+  // Quad Heavy Crawler Tread Assemblies
+  [-4.8, 4.8].forEach((tx) => {
+    [-6.5, 6.5].forEach((tz) => {
+      const treadPod = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.9, 7.2), treadMat);
+      treadPod.position.set(tx, 1.45, tz);
+      treadPod.castShadow = true;
+      crawlerGroup.add(treadPod);
+    });
+  });
+
+  // Drop-Down Front Loading Ramp (sloping to the sand!)
+  const rampGeo = applyWorldBoxUVs(new THREE.BoxGeometry(4.8, 0.25, 8.5), 4.8, 0.25, 8.5, TILE_METERS.METAL);
+  const ramp = new THREE.Mesh(rampGeo, treadMat);
+  ramp.position.set(0, 1.25, -17.8);
+  ramp.rotation.x = Math.PI * 0.16;
+  ramp.receiveShadow = true;
+  crawlerGroup.add(ramp);
+
+  // Jawa Scrapper NPC & Trading Console Terminal at base of ramp
+  const jawaTerminal = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.1, 0.7), ironGateMat);
+  jawaTerminal.position.set(2.8, 0.55, -21.8);
+  crawlerGroup.add(jawaTerminal);
+
+  const jawaScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.5), new THREE.MeshBasicMaterial({ map: tex.aurebeshSignAmber }));
+  jawaScreen.position.set(2.8, 0.9, -21.44);
+  crawlerGroup.add(jawaScreen);
+
+  // Jawa NPC Model in brown robe
+  const jawaNpc = buildCitizenNPC(tex, 'merchant_sand');
+  jawaNpc.group.position.set(1.5, 0, -21.8);
+  jawaNpc.group.scale.setScalar(0.72); // Jawas are small!
+  crawlerGroup.add(jawaNpc.group);
+
+  // Glowing yellow eyes for Jawa
+  const jawaEyes = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), eyeMat);
+  jawaEyes.position.set(1.44, 1.05, -21.6);
+  crawlerGroup.add(jawaEyes);
+
+  group.add(crawlerGroup);
+  boxes.push({ minX: -116, maxX: -104, minZ: 6, maxZ: 30 });
+  circles.push({ x: -110, z: -3.5, r: 4.0 });
+
+  const jawaShopTrigger = { x: -110.5, y: crawlerY, z: -4.0, radius: 5.2 };
+
+  // C. SUNKEN MOISTURE FARM (Central Basin at x = -68, z = -12)
+  const farmGroup = new THREE.Group();
+  const farmCenterY = getJundlandHeight(-68, -12);
+  farmGroup.position.set(-68, farmCenterY, -12);
+
+  const adobeMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0xecd5b7,
+  });
+
+  // Surface Entrance Dome (Lars homestead classic igloo dome)
+  const surfaceDome = new THREE.Mesh(new THREE.SphereGeometry(4.2, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), adobeMat);
+  surfaceDome.position.set(9.5, 3.2, 8.5);
+  surfaceDome.castShadow = true;
+  farmGroup.add(surfaceDome);
+
+  const domeEntry = new THREE.Mesh(applyWorldBoxUVs(new THREE.BoxGeometry(2.2, 2.4, 3.5), 2.2, 2.4, 3.5, TILE_METERS.STONE_WALL), adobeMat);
+  domeEntry.position.set(9.5, 1.2, 11.5);
+  farmGroup.add(domeEntry);
+
+  // Sunken Pit Courtyard Wall Ring (14m diameter circular sunken pit)
+  const pitWall = new THREE.Mesh(
+    applyWorldCylinderUVs(new THREE.CylinderGeometry(8.2, 8.2, 3.4, 16, 1, true), 8.2, 3.4, TILE_METERS.STONE_WALL),
+    adobeMat
+  );
+  pitWall.position.y = 1.7;
+  pitWall.material.side = THREE.DoubleSide;
+  farmGroup.add(pitWall);
+
+  // Courtyard Central Pit Subterranean Entry Arches
+  [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5].forEach((angle) => {
+    const archBox = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.2, 1.2), ironGateMat);
+    archBox.position.set(Math.cos(angle) * 7.6, 1.1, Math.sin(angle) * 7.6);
+    archBox.rotation.y = -angle;
+    farmGroup.add(archBox);
+  });
+
+  // Courtyard Power Generator & Droid Diagnostic Rack
+  const genMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.1, 1.8, 8), ironGateMat);
+  genMesh.position.set(0, 0.9, 0);
+  farmGroup.add(genMesh);
+
+  group.add(farmGroup);
+  circles.push({ x: -68, z: -12, r: 8.5 });
+
+  // D. GIANT KRAYT DRAGON SKELETON HIGHWAY (East Canyon Gulch at x = 68, z = -25)
+  const boneGroup = new THREE.Group();
+  const boneY = getJundlandHeight(68, -25);
+  boneGroup.position.set(68, boneY, -25);
+  boneGroup.rotation.y = Math.PI * 0.12;
+
+  const boneMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0xfef3c7, // Sun-bleached calcified bone
+  });
+
+  // 8 Pairs of Huge Rib Bones creating a natural speeder drive-through tunnel!
+  for (let r = 0; r < 8; r++) {
+    const ribZ = (r - 3.5) * 4.2;
+    const ribWidth = 6.8 + Math.sin((r / 7) * Math.PI) * 2.2;
+    const ribHeight = 7.0 + Math.sin((r / 7) * Math.PI) * 2.0;
+
+    [-1, 1].forEach((side) => {
+      const ribCurve = new THREE.CylinderGeometry(0.38, 0.55, ribHeight, 8);
+      const rib = new THREE.Mesh(ribCurve, boneMat);
+      rib.position.set(side * (ribWidth * 0.5), ribHeight * 0.45, ribZ);
+      rib.rotation.z = side * 0.42;
+      rib.castShadow = true;
+      boneGroup.add(rib);
+    });
+  }
+
+  // Giant Horned Krayt Skull half-buried in the sand at south mouth
+  const skullMesh = new THREE.Mesh(new THREE.ConeGeometry(2.8, 5.5, 6), boneMat);
+  skullMesh.position.set(0, 1.5, 17.5);
+  skullMesh.rotation.x = Math.PI * 0.55;
+  skullMesh.castShadow = true;
+  boneGroup.add(skullMesh);
+
+  // Massive Curved Horns
+  [-1.6, 1.6].forEach((hx) => {
+    const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.6, 4.2, 6), boneMat);
+    horn.position.set(hx, 3.2, 17.0);
+    horn.rotation.z = (hx > 0 ? 1 : -1) * 0.65;
+    horn.rotation.x = -0.35;
+    boneGroup.add(horn);
+  });
+
+  group.add(boneGroup);
+  circles.push({ x: 68, z: -8, r: 3.2 });
+  circles.push({ x: 68, z: -42, r: 3.2 });
+
+  // E. BEN KENOBI'S SECLUDED CLIFFSIDE HUT (Northeast Ridge at x = 58, z = -72)
+  const kenobiGroup = new THREE.Group();
+  const kenobiY = getJundlandHeight(58, -72);
+  kenobiGroup.position.set(58, kenobiY, -72);
+  kenobiGroup.rotation.y = Math.PI * 0.85;
+
+  // Adobe Hermitage Dome Hut
+  const kenobiHut = new THREE.Mesh(new THREE.SphereGeometry(3.6, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), adobeMat);
+  kenobiHut.position.y = 0;
+  kenobiHut.castShadow = true;
+  kenobiGroup.add(kenobiHut);
+
+  const hutDoor = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.8), adobeMat);
+  hutDoor.position.set(0, 1.1, 3.2);
+  kenobiGroup.add(hutDoor);
+
+  const hutCurtain = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.8), new THREE.MeshLambertMaterial({ color: 0x92400e }));
+  hutCurtain.position.set(0, 1.0, 4.12);
+  kenobiGroup.add(hutCurtain);
+
+  // Exterior moisture vaporator & observation meditation bench
+  const hutVap = buildVaporator(tex);
+  hutVap.group.position.set(-4.5, 0, 1.2);
+  kenobiGroup.add(hutVap.group);
+  vaporatorVanes.push(hutVap.vane);
+
+  const stoneBench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.45, 0.65), palaceStoneMat);
+  stoneBench.position.set(3.8, 0.22, 2.5);
+  kenobiGroup.add(stoneBench);
+
+  // Amber interior hut light
+  const hutLight = new THREE.PointLight(0xf59e0b, 3.5, 8, 1.6);
+  hutLight.position.set(0, 1.8, 1.0);
+  kenobiGroup.add(hutLight);
+
+  group.add(kenobiGroup);
+  circles.push({ x: 58, z: -72, r: 4.8 });
+
+  // F. CRASHED FREIGHTER / ESCAPE POD WRECK (Impact Trench at x = 88, z = -55)
+  const wreckGroup = new THREE.Group();
+  const wreckY = getJundlandHeight(88, -55);
+  wreckGroup.position.set(88, wreckY, -55);
+  wreckGroup.rotation.y = Math.PI * 0.35;
+
+  const podMat = new THREE.MeshPhongMaterial({
+    map: tex.metalPlating,
+    color: 0x64748b,
+    shininess: 48,
+  });
+
+  // Cylindrical escape pod embedded at 35 degree angle into the sand
+  const podCylinder = new THREE.Mesh(applyWorldCylinderUVs(new THREE.CylinderGeometry(1.6, 1.8, 5.2, 12), 1.7, 5.2, TILE_METERS.METAL), podMat);
+  podCylinder.position.set(0, 1.4, 0);
+  podCylinder.rotation.x = Math.PI * 0.35;
+  podCylinder.castShadow = true;
+  wreckGroup.add(podCylinder);
+
+  // Blown off hatch door lying in the sand
+  const hatch = new THREE.Mesh(new THREE.CircleGeometry(0.9, 10), ironGateMat);
+  hatch.position.set(2.4, 0.12, 1.8);
+  hatch.rotation.x = -Math.PI / 2;
+  wreckGroup.add(hatch);
+
+  // Flashing red emergency distress beacon
+  const podBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 6), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  podBeacon.position.set(0, 3.1, -1.8);
+  wreckGroup.add(podBeacon);
+
+  const podBeaconLight = new THREE.PointLight(0xef4444, 4.0, 12, 1.8);
+  podBeaconLight.position.set(0, 3.2, -1.8);
+  wreckGroup.add(podBeaconLight);
+
+  group.add(wreckGroup);
+  circles.push({ x: 88, z: -55, r: 3.5 });
+
+  // G. GREAT PIT OF CARKOON — LIVING ANIMATED SARLACC & HUTT STRONGBOX (x = -138, z = -75)
+  const pitGroup = new THREE.Group();
+  const pitY = getJundlandHeight(-138, -75);
+  pitGroup.position.set(-138, pitY, -75);
+
+  const mawMat = new THREE.MeshLambertMaterial({ color: 0x451a03 });
+  const fleshMat = new THREE.MeshPhongMaterial({ color: 0x6b2714, shininess: 32 });
+  const beakMat = new THREE.MeshPhongMaterial({ color: 0x1c1917, shininess: 65 });
+
+  // Concentric sandy funnel steps
+  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(9.2, 2.2, 4.4, 18, 1, true), mawMat);
+  funnel.position.y = 2.1;
+  pitGroup.add(funnel);
+
+  const throatCore = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.4, 1.8, 12), fleshMat);
+  throatCore.position.y = 0.9;
+  pitGroup.add(throatCore);
+
+  // Center toothy snapping beak jaws
+  const sarlaccBeaks: THREE.Mesh[] = [];
+  for (let b = 0; b < 6; b++) {
+    const bAngle = (b * Math.PI) / 3;
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.65, 2.5, 5), beakMat);
+    beak.position.set(Math.cos(bAngle) * 1.75, 1.15, Math.sin(bAngle) * 1.75);
+    beak.rotation.z = Math.cos(bAngle) * 0.42;
+    beak.rotation.x = Math.sin(bAngle) * 0.42;
+    pitGroup.add(beak);
+    sarlaccBeaks.push(beak);
+  }
+
+  // 8 Articulated Writhing Sarlacc Tentacles
+  const sarlaccTentacles: SarlaccTentacle[] = [];
+  for (let t = 0; t < 8; t++) {
+    const angle = (t / 8) * Math.PI * 2;
+    const base = new THREE.Group();
+    base.position.set(Math.cos(angle) * 2.6, 1.1, Math.sin(angle) * 2.6);
+    base.rotation.y = -angle;
+
+    const seg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 2.6, 6), fleshMat);
+    seg1.position.y = 1.3;
+    seg1.castShadow = true;
+    base.add(seg1);
+
+    const mid = new THREE.Group();
+    mid.position.y = 2.5;
+    base.add(mid);
+
+    const seg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 2.2, 6), fleshMat);
+    seg2.position.y = 1.1;
+    mid.add(seg2);
+
+    const tip = new THREE.Group();
+    tip.position.y = 2.15;
+    mid.add(tip);
+
+    const seg3 = new THREE.Mesh(new THREE.ConeGeometry(0.17, 1.6, 5), beakMat);
+    seg3.position.y = 0.8;
+    tip.add(seg3);
+
+    pitGroup.add(base);
+    sarlaccTentacles.push({
+      base,
+      mid,
+      tip,
+      baseYaw: -angle,
+      phase: t * 0.82,
+    });
+  }
+
+  const mawLight = new THREE.PointLight(0xea580c, 5.5, 16, 1.6);
+  mawLight.position.set(0, 2.2, 0);
+  pitGroup.add(mawLight);
+
+  // Warning Skull Cairn on the crater edge
+  const cairn = new THREE.Mesh(new THREE.ConeGeometry(0.8, 1.4, 5), palaceStoneMat);
+  cairn.position.set(0, 4.8, 9.6);
+  pitGroup.add(cairn);
+
+  group.add(pitGroup);
+  // Inner throat collider only (r = 3.2) so players/vehicles can ride onto the crater funnel & trigger tentacle lashes
+  circles.push({ x: -138, z: -75, r: 3.2 });
+
+  const sarlaccRig: SarlaccPitRig = {
+    group: pitGroup,
+    tentacles: sarlaccTentacles,
+    beaks: sarlaccBeaks,
+    mawLight,
+    x: -138,
+    z: -75,
+  };
+
+  // Acid-Scarred Hutt Strongbox on Carkoon Rim (unlocks during Leviathan of Carkoon bounty)
+  const strongboxY = getJundlandHeight(CARKOON_STRONGBOX_POS.x, CARKOON_STRONGBOX_POS.z);
+  const strongboxGroup = new THREE.Group();
+  strongboxGroup.position.set(CARKOON_STRONGBOX_POS.x, strongboxY, CARKOON_STRONGBOX_POS.z);
+
+  const strongboxChest = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(1.5, 0.95, 1.05), 1.5, 0.95, 1.05, TILE_METERS.CARGO),
+    new THREE.MeshPhongMaterial({
+      map: tex.cargoStripe,
+      color: 0xf59e0b,
+      emissive: 0xb45309,
+      emissiveIntensity: 0.4,
+      shininess: 44,
+    })
+  );
+  strongboxChest.position.y = 0.48;
+  strongboxChest.castShadow = true;
+  strongboxGroup.add(strongboxChest);
+  addGroundContactShadow(strongboxGroup, tex.blobShadow, 1.25, 0.95, 0.56, 0.03);
+
+  const strongboxPillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.14, 0.38, 3.8, 8, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  strongboxPillar.position.y = 2.35;
+  strongboxGroup.add(strongboxPillar);
+
+  const strongboxLight = new THREE.PointLight(0xf59e0b, 6.0, 11, 1.6);
+  strongboxLight.position.set(0, 1.7, 0);
+  strongboxGroup.add(strongboxLight);
+  strongboxGroup.visible = false;
+  group.add(strongboxGroup);
+
+  const carkoonStrongbox: CarkoonStrongboxRig = {
+    group: strongboxGroup,
+    beaconPillar: strongboxPillar,
+    light: strongboxLight,
+    x: CARKOON_STRONGBOX_POS.x,
+    z: CARKOON_STRONGBOX_POS.z,
+  };
+
+  // H. RAIDABLE TUSKEN RAIDER CAMP (East Highlands at x = 96, z = 22)
+  const tuskenGroup = new THREE.Group();
+  const tuskenY = getJundlandHeight(96, 22);
+  tuskenGroup.position.set(96, tuskenY, 22);
+
+  const tentMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+
+  // 3 Hide Tents
+  [-4.2, 4.5].forEach((tx, idx) => {
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(2.6, 3.2, 6), tentMat);
+    tent.position.set(tx, 1.6, idx * 3.5 - 1.5);
+    tent.castShadow = true;
+    tuskenGroup.add(tent);
+  });
+
+  // Central Campfire with embers & smoke
+  const firePit = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 1.1, 0.35, 8), palaceStoneMat);
+  firePit.position.set(0, 0.18, 0);
+  tuskenGroup.add(firePit);
+
+  const embers = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+  embers.rotation.x = -Math.PI / 2;
+  embers.position.set(0, 0.36, 0);
+  tuskenGroup.add(embers);
+
+  const fireLight = new THREE.PointLight(0xf97316, 5.0, 10, 1.8);
+  fireLight.position.set(0, 0.85, 0);
+  tuskenGroup.add(fireLight);
+
+  group.add(tuskenGroup);
+  circles.push({ x: 96, z: 22, r: 6.5 });
+
+  // I. WEATHERED DESERT RUINS & TUSKEN SNIPER PERCH (Northeast Gorge at x = 44, z = -34)
+  const ruinsGroup = new THREE.Group();
+  const ruinsY = getJundlandHeight(44, -34);
+  ruinsGroup.position.set(44, ruinsY, -34);
+  [
+    { x: -3.4, z: -2.2, h: 4.6, rot: 0.12 },
+    { x: 3.6, z: -1.8, h: 5.4, rot: -0.08 },
+    { x: -2.8, z: 3.1, h: 3.2, rot: 0.25 },
+  ].forEach((col) => {
+    const pillar = new THREE.Mesh(
+      applyWorldBoxUVs(new THREE.BoxGeometry(1.5, col.h, 1.5), 1.5, col.h, 1.5, TILE_METERS.STONE_WALL),
+      palaceStoneMat
+    );
+    pillar.position.set(col.x, col.h * 0.5, col.z);
+    pillar.rotation.z = col.rot;
+    pillar.castShadow = true;
+    ruinsGroup.add(pillar);
+  });
+  const brokenLintel = new THREE.Mesh(
+    applyWorldBoxUVs(new THREE.BoxGeometry(8.2, 0.95, 1.6), 8.2, 0.95, 1.6, TILE_METERS.STONE_WALL),
+    palaceStoneMat
+  );
+  brokenLintel.position.set(0.1, 4.9, -2.0);
+  brokenLintel.rotation.z = -0.07;
+  brokenLintel.castShadow = true;
+  ruinsGroup.add(brokenLintel);
+  group.add(ruinsGroup);
+  circles.push({ x: 44, z: -34, r: 4.5 });
+
+  // J. INSTANCED DESERT BOULDER & SCREE SCATTER (single draw call across 340m x 360m)
+  const screeGeo = applyTriplanarWorldUVs(new THREE.DodecahedronGeometry(0.95, 0), TILE_METERS.STONE_WALL);
+  const screeMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0xc97036,
+  });
+  const screeCount = 84;
+  const screeInstanced = new THREE.InstancedMesh(screeGeo, screeMat, screeCount);
+  screeInstanced.castShadow = false;
+  screeInstanced.receiveShadow = true;
+  const dummyObj = new THREE.Object3D();
+  const screeColor = new THREE.Color();
+  for (let i = 0; i < screeCount; i++) {
+    const angle = i * 2.39996;
+    const rad = 24 + ((i * 19) % 124);
+    let rx = Math.cos(angle) * rad;
+    let rz = Math.sin(angle) * rad - 28;
+    // Keep clear of central highway roadbed
+    const roadX = Math.sin(rz * 0.055) * 4.2;
+    if (Math.abs(rx - roadX) < 12) rx += rx >= roadX ? 14 : -14;
+    const ry = getJundlandHeight(rx, rz);
+    const sc = 0.7 + ((i * 17) % 100) / 85;
+    dummyObj.position.set(rx, ry + sc * 0.28, rz);
+    dummyObj.rotation.set((i % 5) * 0.2, (i * 1.1) % (Math.PI * 2), (i % 3) * 0.15);
+    dummyObj.scale.set(sc * 1.25, sc * 0.75, sc);
+    dummyObj.updateMatrix();
+    screeInstanced.setMatrixAt(i, dummyObj.matrix);
+    const tint = 0.85 + ((i * 13) % 30) / 100;
+    screeColor.setRGB(tint, tint * 0.94, tint * 0.88);
+    screeInstanced.setColorAt(i, screeColor);
+  }
+  screeInstanced.instanceMatrix.needsUpdate = true;
+  if (screeInstanced.instanceColor) screeInstanced.instanceColor.needsUpdate = true;
+  screeInstanced.computeBoundingSphere();
+  group.add(screeInstanced);
+
+  // ==========================================================================
+  // 4. LOOTABLE CRATES & ENCOUNTER REGISTRIES
+  // ==========================================================================
+  const crateMat = new THREE.MeshPhongMaterial({ map: tex.cargoStripe, shininess: 24 });
+  const jundlandCrateGeo = applyWorldBoxUVs(new THREE.BoxGeometry(1.15, 1.15, 1.15), 1.15, 1.15, 1.15, TILE_METERS.CARGO);
+
+  [
+    { id: 'wastes_crate_1', x: 2.2, z: -9.5, reward: 'credits' as const },
+    { id: 'wastes_crate_2', x: 2.9, z: -13.5, reward: 'bacta' as const },
+    { id: 'wastes_crate_3', x: -8.2, z: -38.0, reward: 'credits' as const },
+    { id: 'wastes_crate_pod_1', x: 89.5, z: -53.5, reward: 'credits' as const },
+    { id: 'wastes_crate_pod_2', x: 86.0, z: -56.5, reward: 'bacta' as const },
+    { id: 'wastes_crate_tusken', x: 95.5, z: 25.5, reward: 'credits' as const },
+    { id: 'wastes_crate_moisture', x: -65.0, z: -14.0, reward: 'bacta' as const },
+    { id: 'wastes_crate_jabba', x: -128.5, z: 65.5, reward: 'credits' as const },
+  ].forEach((c) => {
+    const mesh = new THREE.Mesh(jundlandCrateGeo, crateMat.clone());
+    mesh.position.set(c.x, getJundlandHeight(c.x, c.z) + 0.58, c.z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    addGroundContactShadow(mesh, tex.blobShadow, 0.92, 0.92, 0.56, -0.54);
+    group.add(mesh);
+    circles.push({ x: c.x, z: c.z, r: 0.85 });
+    crates.push({ ...c, mesh, hp: 20, looted: false });
+  });
+
+  // Combat encounters across Canyon, Gorges, Dunes, and Carkoon Rim
   [
     { id: 'wastes_raider_1', name: 'Canyon Marauder', isDroid: false, x: -4.8, z: 3.5, hp: 55, reward: 'bacta' as const },
     { id: 'wastes_droid_1', name: 'Rogue Assassin Droid', isDroid: true, x: 5.2, z: -21.0, hp: 65, reward: 'credits' as const },
     { id: 'wastes_raider_2', name: 'Dune Path Ambusher', isDroid: false, x: -3.8, z: -44.5, hp: 60, reward: 'bacta' as const },
     { id: 'smuggler_guard_1', name: 'Spice Smuggler Enforcer', isDroid: false, x: sx - 2.3, z: sz + 2.2, hp: 52, reward: 'credits' as const },
     { id: 'smuggler_guard_2', name: 'Droid Hijacker', isDroid: false, x: sx + 2.4, z: sz - 1.8, hp: 58, reward: 'bacta' as const },
+    { id: 'tusken_sniper_1', name: 'Tusken Ridge Marksman', isDroid: false, x: 74.0, z: -16.0, hp: 62, reward: 'bacta' as const },
+    { id: 'tusken_chieftain', name: 'Tusken Clan Chieftain', isDroid: false, x: 94.5, z: 23.5, hp: 85, reward: 'credits' as const },
+    { id: 'salvage_droid_pod', name: 'Scavenger Combat Droid', isDroid: true, x: 86.5, z: -53.0, hp: 68, reward: 'credits' as const },
+    { id: 'dune_marauder_west', name: 'Dune Sea Outlaw', isDroid: false, x: -92.0, z: 12.0, hp: 58, reward: 'bacta' as const },
+    { id: 'carkoon_skiffmaster', name: 'Vekkar the Skiffmaster', isDroid: false, x: -126.5, z: -73.0, hp: 115, reward: 'credits' as const },
+    { id: 'carkoon_hijacker_1', name: 'Carkoon Skiff Gunner', isDroid: false, x: -122.0, z: -68.0, hp: 64, reward: 'bacta' as const },
+    { id: 'carkoon_hijacker_2', name: 'Carkoon Deck Bruiser', isDroid: false, x: -129.0, z: -65.0, hp: 68, reward: 'credits' as const },
   ].forEach((e) => {
-    const rig = e.isDroid ? buildRogueDroidModel(tex) : buildRaiderModel(tex, e.id.startsWith('smuggler_guard_2'));
+    const rig = e.isDroid ? buildRogueDroidModel(tex) : buildRaiderModel(tex, e.id.includes('chieftain') || e.id.includes('skiffmaster') || e.id.startsWith('smuggler_guard_2'));
     const ey = getJundlandHeight(e.x, e.z);
     rig.group.position.set(e.x, ey, e.z);
     group.add(rig.group);
@@ -763,7 +1763,29 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     });
   });
 
-  return { group, circles, boxes, vaporatorVanes, crates, enemies, skySkiffs, shipmentBeacon };
+  // ==========================================================================
+  // 5. CANYON SPEEDER TIME TRIAL CIRCUIT & STARTING PYLON
+  // ==========================================================================
+  const timeTrialRig = buildTimeTrialTrackVisuals(tex, getJundlandHeight);
+  group.add(timeTrialRig.group);
+  circles.push({ x: TIME_TRIAL_PYLON_POS.x, z: TIME_TRIAL_PYLON_POS.z, r: 0.95 });
+
+  return {
+    group,
+    circles,
+    boxes,
+    vaporatorVanes,
+    crates,
+    enemies,
+    skySkiffs,
+    shipmentBeacon,
+    garagePads,
+    jawaShopTrigger,
+    sarlaccRig,
+    carkoonStrongbox,
+    timeTrialRig,
+    jabbaDoorRig,
+  };
 }
 
 // ============================================================================
@@ -1793,6 +2815,48 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   ticketNpc.group.position.set(0, 0, -0.05);
   ticketGroup.add(ticketNpc.group);
   circles.push({ x: 4.6, z: 49.5, r: 2.15 });
+
+  // Underground Droid Fighting Pit Entrance Kiosk inside Arena Lobby Center (0, 0, 52.5)
+  const droidPitGroup = new THREE.Group();
+  droidPitGroup.position.set(0, 0, 52.5);
+  droidPitGroup.rotation.y = 0;
+  lobbyInteriorGroup.add(droidPitGroup);
+
+  const pitCounter = new THREE.Mesh(
+    applyWorldBoxUVs(
+      bakeVerticalAO(new THREE.BoxGeometry(4.2, 1.25, 2.0), -0.62, 0.62, 0.58, 1.02),
+      4.2,
+      1.25,
+      2.0,
+      TILE_METERS.STONE_WALL
+    ),
+    sandstoneMat
+  );
+  pitCounter.position.y = 0.62;
+  pitCounter.castShadow = true;
+  droidPitGroup.add(pitCounter);
+  addGroundContactShadow(droidPitGroup, tex.blobShadow, 2.4, 1.45, 0.54, 0.024);
+
+  const pitSign = new THREE.Mesh(
+    new THREE.BoxGeometry(3.8, 1.35, 0.2),
+    new THREE.MeshPhongMaterial({
+      map: tex.aurebeshSignCyan,
+      emissiveMap: tex.aurebeshSignCyan,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.3,
+    })
+  );
+  pitSign.position.set(0, 3.05, -0.45);
+  droidPitGroup.add(pitSign);
+
+  const pitCanopy = buildStreetCanopy(4.8, 3.0, tex, 0x1e3a8a);
+  pitCanopy.position.set(0, 3.9, 0);
+  droidPitGroup.add(pitCanopy);
+
+  const pitNpc = buildCitizenNPC(tex, 'merchant_sand');
+  pitNpc.group.position.set(0, 0, -0.05);
+  droidPitGroup.add(pitNpc.group);
+  circles.push({ x: 0, z: 52.5, r: 2.25 });
 
   // Ground-Floor Mos Espa City District Buildings flanking the Plaza Boulevard (clean open center sightline!)
   [

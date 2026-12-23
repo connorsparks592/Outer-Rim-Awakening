@@ -1,6 +1,6 @@
 export type FactionId = 'guild' | 'syndicate' | 'spacers';
 export type ContractKind = 'hunt' | 'smuggle' | 'escort';
-export type ContractZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino';
+export type ContractZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace';
 
 export interface FactionStanding {
   guild: number;
