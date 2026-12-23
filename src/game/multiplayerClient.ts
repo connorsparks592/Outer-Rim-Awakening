@@ -50,6 +50,8 @@ import type {
   EnemyShotEvent,
 } from './combatTypes';
 
+import type { PublishedHouseLayout } from './playerHousing';
+
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 export type MpHostMode = 'host' | 'client' | 'solo';
 
@@ -67,6 +69,7 @@ export interface MultiplayerCallbacks {
     sabaccOccupancy?: Record<string, number>;
     recentChat?: ChatMessagePayload[];
     combatSnapshot?: CombatSnapshotDTO;
+    houseLayouts?: PublishedHouseLayout[];
   }) => void;
   onPlayerJoined?: (player: RemotePlayerState) => void;
   onPlayerUpdated?: (player: RemotePlayerState) => void;
@@ -112,6 +115,8 @@ export interface MultiplayerCallbacks {
   onCombatRevived?: (event: CombatRevivedEvent) => void;
   onCombatBossRespawned?: () => void;
   onCombatError?: (message: string) => void;
+  onHouseLayoutUpdated?: (layout: PublishedHouseLayout) => void;
+  onHouseRemoved?: (ownerId: string) => void;
   onError?: (message: string) => void;
 }
 
@@ -370,6 +375,7 @@ export class MultiplayerClient {
         sabaccOccupancy: msg.sabaccOccupancy,
         recentChat: msg.recentChat,
         combatSnapshot: msg.combatSnapshot,
+        houseLayouts: msg.houseLayouts,
       });
     } else if (msg.type === 'player:joined') {
       this.callbacks.onPlayerJoined?.(msg.player);
@@ -463,6 +469,10 @@ export class MultiplayerClient {
       this.callbacks.onCombatBossRespawned?.();
     } else if (msg.type === 'combat:error') {
       this.callbacks.onCombatError?.(msg.message);
+    } else if (msg.type === 'house:layoutUpdated') {
+      this.callbacks.onHouseLayoutUpdated?.(msg.layout);
+    } else if (msg.type === 'house:removed') {
+      this.callbacks.onHouseRemoved?.(msg.ownerId);
     } else if (msg.type === 'room:error') {
       this.callbacks.onError?.(msg.message);
     }
@@ -1026,6 +1036,12 @@ export class MultiplayerClient {
   public revivePlayer(targetId: string): boolean {
     if (!this.isConnected()) return false;
     this.sendRaw({ type: 'combat:revive', targetId });
+    return true;
+  }
+
+  public publishHouseLayout(layout: PublishedHouseLayout): boolean {
+    if (!this.isConnected()) return false;
+    this.sendRaw({ type: 'house:publishLayout', layout });
     return true;
   }
 

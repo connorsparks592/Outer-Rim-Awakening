@@ -69,6 +69,15 @@ export interface MenuModalProps {
   cloudLastSavedAt?: string | null;
   cloudAuthBusy?: boolean;
   cloudAuthError?: string | null;
+  isNativeWebView?: boolean;
+  localSaveSavedAt?: string | null;
+  onExportSaveFile?: () => void;
+  onGetSaveCode?: () => string | null;
+  onImportSaveRaw?: (raw: string) => boolean;
+  currentZone?: string;
+  discoveredMosEspa?: boolean;
+  onQuickTravel?: (dest: 'spaceport' | 'jundland' | 'mos_espa') => void;
+  onOpenTaxi?: () => void;
   onSignInCloud?: () => void;
   onSignOutCloud?: () => void;
 }
@@ -121,12 +130,24 @@ export function MenuModal({
   cloudLastSavedAt = null,
   cloudAuthBusy = false,
   cloudAuthError = null,
+  isNativeWebView = false,
+  localSaveSavedAt = null,
+  onExportSaveFile,
+  onGetSaveCode,
+  onImportSaveRaw,
+  currentZone,
+  discoveredMosEspa = false,
+  onQuickTravel,
+  onOpenTaxi,
   onSignInCloud,
   onSignOutCloud,
 }: MenuModalProps) {
   const [joinInput, setJoinInput] = useState('');
   const [nameInput, setNameInput] = useState(playerName);
   const [copiedLabel, setCopiedLabel] = useState<'code' | 'link' | null>(null);
+  const [saveCodeOpen, setSaveCodeOpen] = useState(false);
+  const [saveCodeValue, setSaveCodeValue] = useState('');
+  const [importDraft, setImportDraft] = useState('');
   const scrollTouchProps = useModalTouchScroll(isCssRotatedLandscape);
 
   useEffect(() => {
@@ -337,7 +358,7 @@ export function MenuModal({
               </div>
             </div>
 
-            {/* Cloud Account & Sync Card */}
+            {/* Device Save & Optional Cloud Sync Card */}
             <div className="mb-4 bg-[#1d130d] border border-amber-700/60 p-3 flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0">
                 {cloudUser?.photoURL ? (
@@ -348,19 +369,19 @@ export function MenuModal({
                     className="w-9 h-9 object-cover border border-amber-500/60 shrink-0"
                   />
                 ) : (
-                  <div className="w-9 h-9 flex items-center justify-center bg-[#281b12] border border-amber-600/50 text-xs font-bold text-amber-200 shrink-0">
-                    {cloudUser ? cloudUser.displayName.slice(0, 2).toUpperCase() : 'ID'}
+                  <div className="w-9 h-9 flex items-center justify-center bg-[#281b12] border border-emerald-600/50 text-[10px] font-bold text-emerald-300 shrink-0">
+                    {cloudUser ? cloudUser.displayName.slice(0, 2).toUpperCase() : 'SAV'}
                   </div>
                 )}
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-amber-100 truncate">
-                    {cloudUser ? cloudUser.displayName : 'Local Guest Datapad'}
+                    {cloudUser ? cloudUser.displayName : 'Saved on This Device'}
                   </div>
                   <div className="text-[11px] font-hud-mono text-amber-200/75 truncate">
                     {cloudUser
                       ? `${cloudUser.email} · ${
                           cloudSyncStatus === 'saving'
-                            ? 'Saving to Cloud...'
+                            ? 'Saving...'
                             : cloudSyncStatus === 'loading'
                             ? 'Syncing...'
                             : cloudSyncStatus === 'error'
@@ -369,7 +390,9 @@ export function MenuModal({
                             ? `Cloud Synced (${cloudLastSavedAt})`
                             : 'Cloud Connected'
                         }`
-                      : 'Sign in with Google to persist credits, gear, and quests across devices.'}
+                      : localSaveSavedAt
+                      ? `Auto-save active · Last saved ${localSaveSavedAt}`
+                      : 'Progress auto-saves locally on this device.'}
                   </div>
                 </div>
               </div>
@@ -383,16 +406,16 @@ export function MenuModal({
                   >
                     Sign Out
                   </button>
-                ) : (
+                ) : !isNativeWebView ? (
                   <button
                     type="button"
                     onClick={onSignInCloud}
                     disabled={cloudAuthBusy}
-                    className="min-h-[36px] px-3.5 bg-amber-600 hover:bg-amber-500 border border-amber-300/70 text-xs font-bold text-[#150f08] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    className="min-h-[36px] px-3 bg-[#2a1c13] hover:bg-amber-900/60 border border-amber-600/60 text-xs font-semibold text-amber-100 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
-                    {cloudAuthBusy ? 'Signing In...' : 'Sign in with Google'}
+                    {cloudAuthBusy ? 'Signing In...' : 'Cloud Sign-In'}
                   </button>
-                )}
+                ) : null}
               </div>
               {cloudAuthError && !cloudUser && (
                 <div
@@ -404,6 +427,55 @@ export function MenuModal({
               )}
             </div>
 
+            {onQuickTravel && (
+              <div className="mb-4 bg-[#1d130d] border border-teal-700/60 p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className="text-[11px] uppercase tracking-wider text-teal-300 font-bold">
+                    Quick Travel
+                  </div>
+                  {onOpenTaxi && (
+                    <button
+                      type="button"
+                      onClick={onOpenTaxi}
+                      className="text-[10px] font-hud-mono text-amber-300 hover:text-amber-100 underline cursor-pointer"
+                    >
+                      Taxi Dispatch
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={currentZone === 'jundland'}
+                    onClick={() => onQuickTravel('jundland')}
+                    className="min-h-[34px] px-3 bg-amber-700 hover:bg-amber-600 disabled:opacity-45 border border-amber-400/70 text-xs font-bold text-white cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {currentZone === 'jundland' ? 'In Jundland Wastes' : 'Go to Jundland Wastes'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentZone === 'spaceport'}
+                    onClick={() => onQuickTravel('spaceport')}
+                    className="min-h-[34px] px-3 bg-[#2a1c13] hover:bg-teal-950/70 disabled:opacity-45 border border-amber-700/60 text-xs text-amber-100 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {currentZone === 'spaceport' ? 'In Mos Eisley' : 'Mos Eisley Spaceport'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentZone === 'mos_espa' || !discoveredMosEspa}
+                    onClick={() => onQuickTravel('mos_espa')}
+                    className="min-h-[34px] px-3 bg-[#2a1c13] hover:bg-teal-950/70 disabled:opacity-45 border border-amber-700/60 text-xs text-amber-100 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {currentZone === 'mos_espa'
+                      ? 'In Mos Espa'
+                      : discoveredMosEspa
+                      ? 'Mos Espa Arena'
+                      : 'Mos Espa (Locked)'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-2">
                 <button
@@ -411,7 +483,7 @@ export function MenuModal({
                   onClick={onSaveGame}
                   className="px-3 py-1.5 bg-amber-700 hover:bg-amber-600 text-xs font-bold text-white cursor-pointer"
                 >
-                  {cloudUser ? 'Save to Cloud' : 'Save Progress'}
+                  {cloudUser ? 'Save Device + Cloud' : 'Save to Device'}
                 </button>
                 <button
                   type="button"
@@ -419,8 +491,36 @@ export function MenuModal({
                   disabled={!hasSaveFile}
                   className="px-3 py-1.5 bg-[#2a1c13] hover:bg-amber-900/60 disabled:opacity-40 border border-amber-700/60 text-xs text-amber-100 cursor-pointer"
                 >
-                  {cloudUser ? 'Load Cloud Save' : 'Load Save'}
+                  {cloudUser ? 'Load Save' : 'Load Save'}
                 </button>
+                {onExportSaveFile && (
+                  <button
+                    type="button"
+                    onClick={onExportSaveFile}
+                    className="px-3 py-1.5 bg-[#2a1c13] hover:bg-amber-900/60 border border-amber-700/60 text-xs text-amber-100 cursor-pointer"
+                  >
+                    Export File
+                  </button>
+                )}
+                {(onGetSaveCode || onImportSaveRaw) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !saveCodeOpen;
+                      setSaveCodeOpen(next);
+                      if (next && onGetSaveCode) {
+                        const code = onGetSaveCode() ?? '';
+                        setSaveCodeValue(code);
+                        if (code && navigator.clipboard?.writeText) {
+                          void navigator.clipboard.writeText(code).catch(() => {});
+                        }
+                      }
+                    }}
+                    className="px-3 py-1.5 bg-[#2a1c13] hover:bg-amber-900/60 border border-amber-700/60 text-xs text-amber-100 cursor-pointer"
+                  >
+                    Transfer Code
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onResetGame}
@@ -433,6 +533,66 @@ export function MenuModal({
                 <span className="text-[11px] font-hud-mono text-amber-300">{saveFeedback}</span>
               )}
             </div>
+
+            {saveCodeOpen && (
+              <div className="mt-3 p-2.5 bg-[#150d08] border border-amber-700/60 flex flex-col gap-2">
+                <div className="text-[10px] font-hud-mono text-amber-300/90">
+                  Copy this code (or export file) to move your character between devices, GitHub Pages, and APK:
+                </div>
+                {saveCodeValue && (
+                  <textarea
+                    readOnly
+                    value={saveCodeValue}
+                    rows={2}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full bg-[#0d0805] border border-amber-800/70 p-1.5 text-[10px] font-hud-mono text-amber-100 break-all resize-none"
+                  />
+                )}
+                {onImportSaveRaw && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={importDraft}
+                      onChange={(e) => setImportDraft(e.target.value)}
+                      placeholder="Paste RIM1:... code or JSON to restore"
+                      className="flex-1 min-w-[160px] min-h-[32px] bg-[#0d0805] border border-amber-700/70 px-2 text-[11px] font-hud-mono text-amber-100 placeholder:text-amber-500/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onImportSaveRaw(importDraft)) {
+                          setImportDraft('');
+                          setSaveCodeOpen(false);
+                        }
+                      }}
+                      className="min-h-[32px] px-3 bg-amber-600 hover:bg-amber-500 text-xs font-bold text-[#150f08] cursor-pointer"
+                    >
+                      Restore
+                    </button>
+                    <label className="min-h-[32px] px-2.5 bg-[#2a1c13] hover:bg-amber-900/60 border border-amber-700/60 text-xs text-amber-100 cursor-pointer inline-flex items-center">
+                      Import File
+                      <input
+                        type="file"
+                        accept=".json,application/json,text/plain"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === 'string' && onImportSaveRaw(reader.result)) {
+                              setSaveCodeOpen(false);
+                            }
+                          };
+                          reader.readAsText(file);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )}
 
             {onToggleCrt && (
               <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">

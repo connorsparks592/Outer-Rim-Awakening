@@ -1,13 +1,9 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
-  browserLocalPersistence,
   getAuth,
-  getRedirectResult,
   onAuthStateChanged,
-  setPersistence,
   signInWithPopup,
-  signInWithRedirect,
   signOut,
   type Auth,
   type User,
@@ -113,9 +109,6 @@ function ensureFirebase(): { app: FirebaseApp; auth: Auth; db: Firestore } {
     appInstance = initializeApp(firebaseConfig);
     dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
     authInstance = getAuth(appInstance);
-    void setPersistence(authInstance, browserLocalPersistence).catch(() => {
-      // Ignore storage-restricted environments (private browsing / sandboxed iframes).
-    });
   }
   return { app: appInstance, auth: authInstance!, db: dbInstance! };
 }
@@ -140,15 +133,6 @@ export function isEmbeddedWebView(): boolean {
   if (isCapacitorNativeApp()) return true;
   const ua = navigator.userAgent || '';
   return /; wv\)/i.test(ua);
-}
-
-function isInsideIframe(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.self !== window.top;
-  } catch {
-    return true;
-  }
 }
 
 export function formatFirebaseAuthError(error: unknown): string {
@@ -243,23 +227,11 @@ export function subscribeAuthState(
   return onAuthStateChanged(auth, onChange);
 }
 
-let redirectChecked = false;
-
 export async function consumeRedirectAuthResult(): Promise<{
   user: User | null;
   error: string | null;
 }> {
-  if (redirectChecked || isEmbeddedWebView()) {
-    return { user: null, error: null };
-  }
-  redirectChecked = true;
-  const { auth } = ensureFirebase();
-  try {
-    const result = await getRedirectResult(auth);
-    return { user: result?.user ?? null, error: null };
-  } catch (error) {
-    return { user: null, error: formatFirebaseAuthError(error) };
-  }
+  return { user: null, error: null };
 }
 
 export async function signInWithGoogleAccount(): Promise<User | null> {
@@ -275,16 +247,6 @@ export async function signInWithGoogleAccount(): Promise<User | null> {
     const cred = await signInWithPopup(auth, provider);
     return cred.user;
   } catch (error) {
-    const code = typeof (error as { code?: unknown })?.code === 'string'
-      ? (error as { code: string }).code
-      : '';
-    if (
-      !isInsideIframe() &&
-      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
-    ) {
-      await signInWithRedirect(auth, provider);
-      return null;
-    }
     throw new Error(formatFirebaseAuthError(error));
   }
 }

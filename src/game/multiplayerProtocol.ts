@@ -58,10 +58,12 @@ import type {
   EnemyShotEvent,
 } from './combatTypes.ts';
 
-export type SyncZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace';
+import type { PublishedHouseLayout } from './playerHousing.ts';
+
+export type SyncZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace' | 'player_house';
 export type PartyQuestKey = 'bounty' | 'droid';
 
-const VALID_ZONES = new Set<SyncZoneId>(['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino', 'jabbas_palace']);
+const VALID_ZONES = new Set<SyncZoneId>(['cantina', 'spaceport', 'jundland', 'mos_espa', 'casino', 'jabbas_palace', 'player_house']);
 
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const ROOM_CODE_LENGTH = 6;
@@ -326,6 +328,10 @@ export type ClientMessage =
       type: 'combat:revive';
       targetId: string;
     }
+  | {
+      type: 'house:publishLayout';
+      layout: PublishedHouseLayout;
+    }
   | { type: 'room:leave' }
   | { type: 'ping'; ts: number };
 
@@ -342,6 +348,7 @@ export type ServerMessage =
       sabaccOccupancy?: Record<string, number>;
       recentChat?: ChatMessagePayload[];
       combatSnapshot?: CombatSnapshotDTO;
+      houseLayouts?: PublishedHouseLayout[];
     }
   | {
       type: 'player:joined';
@@ -535,6 +542,16 @@ export type ServerMessage =
       message: string;
     }
   | {
+      type: 'house:layoutUpdated';
+      roomCode: string;
+      layout: PublishedHouseLayout;
+    }
+  | {
+      type: 'house:removed';
+      roomCode: string;
+      ownerId: string;
+    }
+  | {
       type: 'room:error';
       message: string;
     }
@@ -583,6 +600,7 @@ interface RoomRecord {
   lastChatByPlayer: Map<string, number>;
   trades: Map<string, InternalTradeSession>;
   playerToTrade: Map<string, string>;
+  houses: Map<string, PublishedHouseLayout>;
 }
 
 /**
@@ -608,6 +626,7 @@ export class RoomRegistry {
       sabaccOccupancy?: Record<string, number>;
       recentChat?: ChatMessagePayload[];
       combatSnapshot?: CombatSnapshotDTO;
+      houseLayouts?: PublishedHouseLayout[];
       player: RemotePlayerState;
       snapshot: RemotePlayerState[];
       leftRoom?: { roomCode: string; hostId: string };
@@ -649,6 +668,7 @@ export class RoomRegistry {
         lastChatByPlayer: new Map(),
         trades: new Map(),
         playerToTrade: new Map(),
+        houses: new Map(),
       };
       this.rooms.set(roomCode, room);
     } else if (!room.players.has(playerId) && room.players.size >= MAX_PLAYERS_PER_ROOM) {
@@ -705,6 +725,7 @@ export class RoomRegistry {
       sabaccOccupancy: this.getSabaccOccupancy(room),
       recentChat,
       combatSnapshot: room.combat.getSnapshot(now),
+      houseLayouts: Array.from(room.houses.values()),
       player: { ...player },
       snapshot: Array.from(room.players.values(), (p) => ({ ...p })),
       leftRoom,
@@ -1946,6 +1967,7 @@ export class RoomRegistry {
     room.lastChatByPlayer.delete(playerId);
     room.sim.removePlayerBet(playerId);
     room.droidPit.removePlayerBet(playerId);
+    room.houses.delete(playerId);
     room.players.delete(playerId);
     if (room.players.size === 0) {
       room.emptyAt = now;
@@ -1974,6 +1996,69 @@ export class RoomRegistry {
     const room = this.rooms.get(normalizeRoomCode(rawRoomCode));
     if (!room) return [];
     return Array.from(room.players.values(), (p) => ({ ...p }));
+  }
+
+  public publishHouseLayout(
+    playerId: string,
+    raw: PublishedHouseLayout,
+    now = Date.now()
+  ): { roomCode: string; layout: PublishedHouseLayout } | null {
+    const roomCode = this.playerToRoom.get(playerId);
+    const room = roomCode ? this.rooms.get(roomCode) : undefined;
+    const player = room?.players.get(playerId);
+    if (!roomCode || !room || !player || !raw || typeof raw !== 'object') return null;
+
+    const plotId =
+      raw.plotId === 'jundland' || raw.plotId === 'mos_espa' || raw.plotId === 'spaceport'
+        ? raw.plotId
+        : 'spaceport';
+    const jukeboxTrack =
+      raw.jukeboxTrack === 'cantina' ||
+      raw.jukeboxTrack === 'ambient_dunes' ||
+      raw.jukeboxTrack === 'palace_groove' ||
+      raw.jukeboxTrack === 'off'
+        ? raw.jukeboxTrack
+        : 'cantina';
+    const placedItems = Array.isArray(raw.placedItems)
+      ? raw.placedItems
+          .slice(0, 60)
+          .filter(
+            (it) =>
+              it &&
+              typeof it.uid === 'string' &&
+              typeof it.itemId === 'string' &&
+              typeof it.x === 'number' &&
+              Number.isFinite(it.x) &&
+              typeof it.z === 'number' &&
+              Number.isFinite(it.z) &&
+              typeof it.yaw === 'number' &&
+              Number.isFinite(it.yaw)
+          )
+          .map((it) => ({
+            uid: it.uid.slice(0, 48),
+            itemId: it.itemId.slice(0, 48),
+            x: Math.max(-12, Math.min(12, Number(it.x.toFixed(3)))),
+            z: Math.max(-12, Math.min(12, Number(it.z.toFixed(3)))),
+            yaw: Number(it.yaw.toFixed(3)),
+          }))
+      : [];
+
+    const layout: PublishedHouseLayout = {
+      ownerId: playerId,
+      ownerName: player.name,
+      plotId,
+      openToRoom: Boolean(raw.openToRoom),
+      jukeboxTrack,
+      placedItems,
+      updatedAt: now,
+    };
+
+    if (layout.openToRoom) {
+      room.houses.set(playerId, layout);
+    } else {
+      room.houses.delete(playerId);
+    }
+    return { roomCode, layout };
   }
 
   public getRoomCount(): number {
@@ -2041,6 +2126,7 @@ export function routeHostClientMessage(
       sabaccOccupancy: joined.sabaccOccupancy,
       recentChat: joined.recentChat,
       combatSnapshot: joined.combatSnapshot,
+      houseLayouts: joined.houseLayouts,
     });
     broadcastToRoom(
       joined.roomCode,
@@ -2525,6 +2611,25 @@ export function routeHostClientMessage(
     return;
   }
 
+  if (msg.type === 'house:publishLayout') {
+    const res = registry.publishHouseLayout(playerId, msg.layout, now);
+    if (!res) return;
+    if (res.layout.openToRoom) {
+      broadcastToRoom(res.roomCode, {
+        type: 'house:layoutUpdated',
+        roomCode: res.roomCode,
+        layout: res.layout,
+      });
+    } else {
+      broadcastToRoom(res.roomCode, {
+        type: 'house:removed',
+        roomCode: res.roomCode,
+        ownerId: playerId,
+      });
+    }
+    return;
+  }
+
   if (msg.type === 'room:leave') {
     const left = registry.leaveRoom(playerId, now);
     if (left) {
@@ -2542,6 +2647,11 @@ export function routeHostClientMessage(
           }
         }
       }
+      broadcastToRoom(left.roomCode, {
+        type: 'house:removed',
+        roomCode: left.roomCode,
+        ownerId: playerId,
+      });
       broadcastToRoom(left.roomCode, {
         type: 'player:left',
         roomCode: left.roomCode,

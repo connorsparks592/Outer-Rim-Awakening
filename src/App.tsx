@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
 import { createProceduralTextures, type TextureLibrary } from './game/textures';
 import { DroidPitController, DROID_FIGHTER_ROSTER, type DroidPitHudState } from './game/droidPit';
@@ -210,11 +210,50 @@ import type {
   SabaccTableEvent,
 } from './game/sabaccEngine';
 import { MenuModal } from './components/MenuModal';
+import { SatMapModal } from './components/SatMapModal';
+import {
+  ZONE_MAP_BOUNDS,
+  getSatelliteMapCanvas,
+  projectMarkersToRadarBlips,
+  type MapWaypoint,
+  type RadarBlipView,
+  type SatMapGeometryRegistry,
+  type SatMapLivePodracer,
+  type SatMapMarker,
+  type SatMapTrailPoint,
+} from './game/satMap';
 import { DroidPickerModal } from './components/DroidPickerModal';
 import { ChatOverlay } from './components/ChatOverlay';
 import { EmoteWheelModal } from './components/EmoteWheelModal';
 import { PlayerInspectModal } from './components/PlayerInspectModal';
 import { TradeModal } from './components/TradeModal';
+import {
+  HOUSING_PLOTS,
+  HOUSE_ITEM_MAP,
+  PLAYER_HOUSE_EXIT_POS,
+  PLAYER_HOUSE_RADIUS,
+  buildHomesteadExteriorDome,
+  buildHouseItemMesh,
+  buildPlayerHouseInteriorGroup,
+  createDefaultHousingState,
+  isHousePlacementValid,
+  normalizeHousingState,
+  type HousingPlotId,
+  type JukeboxTrackId,
+  type PlacedHouseItem,
+  type PlayerHousingState,
+  type PublishedHouseLayout,
+  FURNITURE_STORES,
+  buildFurnitureStoreStallMesh,
+} from './game/playerHousing';
+import { FurnitureStoreModal } from './components/FurnitureStoreModal';
+import { rollDecorLoot, getItemRarity, RARITY_COLORS } from './game/decorCatalog';
+import {
+  DecorateDock,
+  HomesteadDoorModal,
+  JukeboxModal,
+  StashVaultModal,
+} from './components/HousingModals';
 import { useModalTouchScroll } from './components/modalTouchScroll';
 import { ITEMS, type ItemDef } from './game/items';
 import { buildSpeechBubbleSprite, applyEmotePose, type SpeechBubbleVisual } from './game/social3d';
@@ -237,9 +276,9 @@ import {
   type SeatSlotIndex,
 } from './game/seats';
 import {
-  consumeRedirectAuthResult,
   fetchTimeTrialLeaderboard,
   formatFirebaseAuthError,
+  isEmbeddedWebView,
   loadCloudCharacterProfile,
   saveCloudCharacterProfile,
   signInWithGoogleAccount,
@@ -251,6 +290,13 @@ import {
   type CloudSavePayload,
   type TimeTrialLeaderboardEntry,
 } from './game/firebaseClient';
+import {
+  decodeSaveInput,
+  downloadSaveJsonFile,
+  encodeSaveCode,
+  readLocalSave,
+  writeLocalSave,
+} from './game/localSave';
 
 export { ITEMS, type ItemDef };
 
@@ -258,7 +304,7 @@ export { ITEMS, type ItemDef };
 // 1. REGISTRIES: ZONES, ITEMS, NPCS, QUESTS
 // ============================================================================
 
-export type ZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace';
+export type ZoneId = 'cantina' | 'spaceport' | 'jundland' | 'mos_espa' | 'casino' | 'jabbas_palace' | 'player_house';
 export type SpectatorCamMode = 'stand' | 'trackside' | 'follow';
 
 export interface ZoneDef {
@@ -350,6 +396,18 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     fogType: 'exp2',
     fogColor: 0x140d09,
     fogDensity: 0.011,
+    ambientStepType: 'stone',
+  },
+  player_house: {
+    id: 'player_house',
+    name: 'Personal Homestead',
+    subtitle: 'Tatooine · Private Adobe Dome',
+    spawnPos: [0, 0, 9.2],
+    spawnYaw: Math.PI,
+    skyColor: 0x1c120c,
+    fogType: 'exp2',
+    fogColor: 0x24170f,
+    fogDensity: 0.008,
     ambientStepType: 'stone',
   },
 };
@@ -838,15 +896,8 @@ interface GameSaveState {
   inventory: InventoryEntry[];
   defeatedEnemies: string[];
   lootedCrates: string[];
+  housing?: PlayerHousingState;
   savedAt: string;
-}
-
-interface RadarBlip {
-  x: number; // normalized -1..1 in camera-oriented space
-  z: number;
-  color: string;
-  kind: 'npc' | 'enemy' | 'door' | 'quest' | 'taxi' | 'bookie' | 'seat' | 'ticket' | 'casino' | 'sabacc' | 'landmark' | 'player' | 'droid_vendor' | 'loot' | 'revive' | 'droid_pit' | 'time_trial';
-  clamped?: boolean;
 }
 
 interface HudSnapshot {
@@ -867,6 +918,7 @@ interface HudSnapshot {
   questDist: number;
   discoveredMosEspa: boolean;
   discoveredDistricts: MosEisleyDistrictId[];
+  discoveredJundlandLandmarks: string[];
   districtBanner: { name: string; subtitle: string } | null;
   hasFreeTaxiPass: boolean;
   taxiFare: number;
@@ -883,7 +935,13 @@ interface HudSnapshot {
     radar: boolean;
   };
   inventory: InventoryEntry[];
-  radarBlips: RadarBlip[];
+  radarBlips: RadarBlipView[];
+  mapMarkers: SatMapMarker[];
+  playerPos: [number, number, number];
+  camYaw: number;
+  radarRadius: number;
+  playerTrail: SatMapTrailPoint[];
+  livePodracers: SatMapLivePodracer[];
   vehicle: {
     mounted: boolean;
     kind: VehicleKind;
@@ -1108,7 +1166,7 @@ class RetroAudioEngine {
     this.currentZone = zone;
     if (!this.ctx || !this.cantinaGain || !this.windGain) return;
     const t = this.ctx.currentTime;
-    const isInterior = zone === 'cantina' || zone === 'casino' || zone === 'jabbas_palace';
+    const isInterior = zone === 'cantina' || zone === 'casino' || zone === 'jabbas_palace' || zone === 'player_house';
     this.cantinaGain.gain.setTargetAtTime(isInterior ? 0.18 : 0.001, t, 0.35);
     this.windGain.gain.setTargetAtTime(!isInterior ? 0.24 : 0.001, t, 0.35);
     if (zone !== 'spaceport') {
@@ -1662,7 +1720,7 @@ function getSkyTerraceHeight(x: number, z: number): number {
 }
 
 function getGroundHeight(zone: ZoneId, x: number, z: number, currentY = 0): number {
-  if (zone === 'cantina') return 0;
+  if (zone === 'cantina' || zone === 'player_house') return 0;
   if (zone === 'casino') return getCasinoHeight(x, z, currentY);
   if (zone === 'jabbas_palace') return getPalaceInteriorHeight(x, z, currentY);
   if (zone === 'jundland') return getJundlandHeight(x, z);
@@ -1856,6 +1914,7 @@ export default function App() {
     questDist: 6,
     discoveredMosEspa: false,
     discoveredDistricts: ['cantina_courtyard'],
+    discoveredJundlandLandmarks: [],
     districtBanner: null,
     hasFreeTaxiPass: false,
     taxiFare: 15,
@@ -1872,6 +1931,12 @@ export default function App() {
       { id: 'bacta_vial', qty: 1 },
     ],
     radarBlips: [],
+    mapMarkers: [],
+    playerPos: [0, 0, 10],
+    camYaw: 0,
+    radarRadius: 40,
+    playerTrail: [],
+    livePodracers: [],
     vehicle: null,
     timeTrial: {
       active: false,
@@ -1972,6 +2037,41 @@ export default function App() {
   const [vitalsOpen, setVitalsOpen] = useState(false);
   const [questOpen, setQuestOpen] = useState(false);
   const [radarOpen, setRadarOpen] = useState(false);
+  const [satMapOpen, setSatMapOpen] = useState(false);
+  const [mapWaypoint, setMapWaypoint] = useState<MapWaypoint | null>(null);
+  const [housing, setHousing] = useState<PlayerHousingState>(() => {
+    try {
+      const saved = readLocalSave<GameSaveState>(SAVE_KEY);
+      return normalizeHousingState(saved?.housing);
+    } catch {
+      return createDefaultHousingState();
+    }
+  });
+  const [friendHouses, setFriendHouses] = useState<PublishedHouseLayout[]>([]);
+  const [houseDoorModalPlot, setHouseDoorModalPlot] = useState<HousingPlotId | null>(null);
+  const [visitingOwnerId, setVisitingOwnerId] = useState<string | null>(null);
+  const [decorateOpen, setDecorateOpen] = useState(false);
+  const [placingItemId, setPlacingItemId] = useState<string | null>(null);
+  const [placingMovingUid, setPlacingMovingUid] = useState<string | null>(null);
+  const [placingYaw, setPlacingYaw] = useState(0);
+  const [placingValid, setPlacingValid] = useState(true);
+  const [selectedPlacedUid, setSelectedPlacedUid] = useState<string | null>(null);
+  const [stashOpen, setStashOpen] = useState(false);
+  const [jukeboxOpen, setJukeboxOpen] = useState(false);
+  const [furnitureStoreOpenId, setFurnitureStoreOpenId] = useState<'spaceport' | 'jundland' | 'mos_espa' | null>(null);
+  const radarCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const satMapGeometryRef = useRef<SatMapGeometryRegistry>({});
+  const playerTrailRef = useRef<SatMapTrailPoint[]>([]);
+  const playerTrailZoneRef = useRef<ZoneId>('cantina');
+  const radarLiveStateRef = useRef({
+    zone: 'cantina' as ZoneId,
+    playerPos: [0, 0, 10] as [number, number, number],
+    camYaw: 0,
+    radarRadius: 40,
+    phaseLabel: 'DAY' as 'DAWN' | 'DAY' | 'DUSK' | 'NIGHT',
+    playerTrail: [] as SatMapTrailPoint[],
+    livePodracers: [] as SatMapLivePodracer[],
+  });
   const [standingsOpen, setStandingsOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [quickBarOpen, setQuickBarOpen] = useState(false);
@@ -2023,6 +2123,25 @@ export default function App() {
     inviteToParty?: (targetId: string) => void;
     respondPartyInvite?: (fromId: string, accept: boolean) => void;
     leaveParty?: () => void;
+    claimOrEnterHouse?: (plotId: HousingPlotId) => void;
+    relocateHouse?: (plotId: HousingPlotId) => void;
+    visitFriendHouse?: (ownerId: string) => void;
+    exitHouse?: () => void;
+    toggleHouseOpen?: () => void;
+    selectHouseCatalogItem?: (itemId: string) => void;
+    rotateHouseGhost?: (deltaRad: number) => void;
+    confirmHousePlacement?: () => void;
+    cancelHousePlacement?: () => void;
+    startMoveSelectedHouseItem?: () => void;
+    storeSelectedHouseItem?: () => void;
+    clearSelectedHouseItem?: () => void;
+    resetHouseLayout?: () => void;
+    buyStoreItem?: (itemId: string, cost: number) => void;
+    stashDepositCredits?: (amount: number) => void;
+    stashWithdrawCredits?: (amount: number) => void;
+    stashDepositItem?: (itemId: string) => void;
+    stashWithdrawItem?: (itemId: string) => void;
+    setJukeboxTrack?: (track: JukeboxTrackId) => void;
     selectCompanionDroid?: (cfg: CompanionDroidConfig) => void;
     useCompanionPerk?: () => void;
     sendChat?: (channel: ChatChannel, text: string) => void;
@@ -2065,6 +2184,33 @@ export default function App() {
   const inspectedPlayerIdRef = useRef(inspectedPlayerId);
   const tradeSessionRef = useRef(tradeSession);
   const chatOpenRef = useRef(chatOpen);
+  const satMapOpenRef = useRef(satMapOpen);
+  const mapWaypointRef = useRef<MapWaypoint | null>(mapWaypoint);
+  const housingRef = useRef<PlayerHousingState>(housing);
+  const friendHousesRef = useRef<PublishedHouseLayout[]>(friendHouses);
+  const houseDoorModalPlotRef = useRef<HousingPlotId | null>(houseDoorModalPlot);
+  const visitingOwnerIdRef = useRef<string | null>(visitingOwnerId);
+  const decorateOpenRef = useRef(decorateOpen);
+  const placingItemIdRef = useRef<string | null>(placingItemId);
+  const placingMovingUidRef = useRef<string | null>(placingMovingUid);
+  const placingYawRef = useRef(placingYaw);
+  const placingPosRef = useRef<{ x: number; z: number }>({ x: 0, z: 4 });
+  const placingValidRef = useRef(placingValid);
+  const selectedPlacedUidRef = useRef<string | null>(selectedPlacedUid);
+  const stashOpenRef = useRef(stashOpen);
+  const jukeboxOpenRef = useRef(jukeboxOpen);
+  useEffect(() => { housingRef.current = housing; }, [housing]);
+  useEffect(() => { friendHousesRef.current = friendHouses; }, [friendHouses]);
+  useEffect(() => { houseDoorModalPlotRef.current = houseDoorModalPlot; }, [houseDoorModalPlot]);
+  useEffect(() => { visitingOwnerIdRef.current = visitingOwnerId; }, [visitingOwnerId]);
+  useEffect(() => { decorateOpenRef.current = decorateOpen; }, [decorateOpen]);
+  useEffect(() => { placingItemIdRef.current = placingItemId; }, [placingItemId]);
+  useEffect(() => { placingMovingUidRef.current = placingMovingUid; }, [placingMovingUid]);
+  useEffect(() => { placingYawRef.current = placingYaw; }, [placingYaw]);
+  useEffect(() => { placingValidRef.current = placingValid; }, [placingValid]);
+  useEffect(() => { selectedPlacedUidRef.current = selectedPlacedUid; }, [selectedPlacedUid]);
+  useEffect(() => { stashOpenRef.current = stashOpen; }, [stashOpen]);
+  useEffect(() => { jukeboxOpenRef.current = jukeboxOpen; }, [jukeboxOpen]);
   useEffect(() => {
     startedRef.current = started;
   }, [started]);
@@ -2092,6 +2238,12 @@ export default function App() {
   useEffect(() => {
     chatOpenRef.current = chatOpen;
   }, [chatOpen]);
+  useEffect(() => {
+    satMapOpenRef.current = satMapOpen;
+  }, [satMapOpen]);
+  useEffect(() => {
+    mapWaypointRef.current = mapWaypoint;
+  }, [mapWaypoint]);
 
   // Keep controller focus locked onto a visible element inside the topmost overlay
   // whenever menus, modals, dialogue, or menu tabs open/change.
@@ -2107,8 +2259,12 @@ export default function App() {
       garageModalOpen ||
       jawaModalOpen ||
       timeTrialModalOpen ||
+      satMapOpen ||
       droidPickerOpen ||
       emoteWheelOpen ||
+      Boolean(houseDoorModalPlot) ||
+      stashOpen ||
+      jukeboxOpen ||
       Boolean(inspectedPlayerId) ||
       Boolean(tradeSession);
     if (!anyOverlayOpen || !gamepadConnected) {
@@ -2143,21 +2299,28 @@ export default function App() {
     garageModalOpen,
     jawaModalOpen,
     timeTrialModalOpen,
+    satMapOpen,
     droidPickerOpen,
     emoteWheelOpen,
+    houseDoorModalPlot,
+    stashOpen,
+    jukeboxOpen,
     inspectedPlayerId,
     tradeSession,
     menuTab,
     gamepadConnected,
   ]);
 
-  const [hasSaveFile, setHasSaveFile] = useState<boolean>(() => {
-    try {
-      return Boolean(localStorage.getItem(SAVE_KEY));
-    } catch {
-      return false;
-    }
-  });
+  const [localSaveSummary, setLocalSaveSummary] = useState<GameSaveState | null>(() =>
+    readLocalSave<GameSaveState>(SAVE_KEY)
+  );
+  const [hasSaveFile, setHasSaveFile] = useState<boolean>(() => Boolean(localSaveSummary));
+  const [titleImportOpen, setTitleImportOpen] = useState(false);
+  const [titleImportText, setTitleImportText] = useState('');
+  const [titleImportMsg, setTitleImportMsg] = useState<string | null>(null);
+  const isNativeWebView = useMemo(() => isEmbeddedWebView(), []);
+  const localLastFingerprintRef = useRef<string>('');
+  const lastCloudAutoSaveAtRef = useRef<number>(0);
 
   const [apkMeta, setApkMeta] = useState<{
     available: boolean;
@@ -2200,9 +2363,11 @@ export default function App() {
       p.droidQuestStage ?? 0
     }|${p.carkoonBountyStage ?? 0}|${p.discoveredMosEspa ? 1 : 0}|${p.discoveredDistricts?.length ?? 0}|${
       p.inventory.map((i) => `${i.id}:${i.qty}`).join(',')
-    }|${p.companionDroid ? `${p.companionDroid.type}:${p.companionDroid.colorId}` : 'none'}|${
-      p.defeatedEnemies.length
-    }|${p.lootedCrates.length}`;
+    }|${p.companionDroid ? `${p.companionDroid.type}:${p.companionDroid.colorId}` : 'none'}|${p.defeatedEnemies.length}|${p.lootedCrates.length}|${
+      p.housing
+        ? `${p.housing.claimed ? 1 : 0}:${p.housing.plotId}:${p.housing.openToRoom ? 1 : 0}:${p.housing.jukeboxTrack}:${p.housing.placedItems.map((it) => `${it.uid}@${it.x.toFixed(1)},${it.z.toFixed(1)},${it.yaw.toFixed(1)}`).join(';')}:${p.housing.stashCredits}:${p.housing.stashItems.map((s) => `${s.id}x${s.qty}`).join(',')}`
+        : 'nohouse'
+    }`;
   }, []);
 
   const persistToCloud = useCallback(
@@ -2261,12 +2426,6 @@ export default function App() {
 
   // Subscribe to Firebase Auth & hydrate Cloud Character Profile
   useEffect(() => {
-    void consumeRedirectAuthResult().then(({ error }) => {
-      if (error) {
-        setCloudAuthError(error);
-        setSaveFeedback(error);
-      }
-    });
     const unsub = subscribeAuthState((user) => {
       if (!user) {
         setCloudUser(null);
@@ -2337,23 +2496,111 @@ export default function App() {
     return unsub;
   }, [computeSaveFingerprint, persistToCloud]);
 
-  // Quota-safe periodic background cloud auto-save (every 15s ONLY if character state changed)
+  // Automatic Device Save (always active — works offline, GitHub Pages & APK without login)
+  // Plus optional background Cloud Save every 15s when signed into Google on an authorized host.
   useEffect(() => {
-    if (!started || !cloudUser) return;
-    const timer = window.setInterval(() => {
+    if (!started) return;
+    const flushLocalSave = (allowCloud: boolean) => {
       const snap = engineBridgeRef.current.getSaveSnapshot?.();
-      if (!snap || cloudSavingRef.current) return;
+      if (!snap) return;
       const fp = computeSaveFingerprint(snap);
-      if (fp === cloudLastFingerprintRef.current) return;
-      try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(snap));
-      } catch {
-        // ignore
+      if (fp !== localLastFingerprintRef.current) {
+        if (writeLocalSave(snap, SAVE_KEY)) {
+          localLastFingerprintRef.current = fp;
+          setHasSaveFile(true);
+          setLocalSaveSummary(snap);
+        }
       }
-      void persistToCloud(cloudUser.uid, snap);
-    }, 15000);
-    return () => window.clearInterval(timer);
+      if (
+        allowCloud &&
+        cloudUser &&
+        !cloudSavingRef.current &&
+        fp !== cloudLastFingerprintRef.current &&
+        Date.now() - lastCloudAutoSaveAtRef.current >= 15000
+      ) {
+        lastCloudAutoSaveAtRef.current = Date.now();
+        void persistToCloud(cloudUser.uid, snap);
+      }
+    };
+
+    const timer = window.setInterval(() => flushLocalSave(true), 10000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushLocalSave(false);
+    };
+    const onPageHide = () => flushLocalSave(false);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
   }, [started, cloudUser, computeSaveFingerprint, persistToCloud]);
+
+  const handleGetSaveSnapshot = useCallback((): GameSaveState | null => {
+    const live = engineBridgeRef.current.getSaveSnapshot?.();
+    if (live) {
+      writeLocalSave(live, SAVE_KEY);
+      localLastFingerprintRef.current = computeSaveFingerprint(live);
+      setHasSaveFile(true);
+      setLocalSaveSummary(live);
+      return live;
+    }
+    return readLocalSave<GameSaveState>(SAVE_KEY);
+  }, [computeSaveFingerprint]);
+
+  const handleExportSaveFile = useCallback(() => {
+    const snap = handleGetSaveSnapshot();
+    if (!snap) {
+      setSaveFeedback('No save data to export yet');
+      return;
+    }
+    try {
+      downloadSaveJsonFile(snap, 'outer-rim-save.json');
+      setSaveFeedback(`Exported save (${snap.savedAt})`);
+    } catch {
+      setSaveFeedback('Download unavailable — use Copy Code');
+    }
+  }, [handleGetSaveSnapshot]);
+
+  const handleGetSaveCode = useCallback((): string | null => {
+    const snap = handleGetSaveSnapshot();
+    if (!snap) return null;
+    try {
+      return encodeSaveCode(snap);
+    } catch {
+      return null;
+    }
+  }, [handleGetSaveSnapshot]);
+
+  const handleImportSaveRaw = useCallback(
+    (raw: string, autoStart = false): boolean => {
+      const parsed = decodeSaveInput<GameSaveState>(raw);
+      if (!parsed) {
+        const msg = 'Invalid save file or code';
+        setSaveFeedback(msg);
+        setTitleImportMsg(msg);
+        return false;
+      }
+      writeLocalSave(parsed, SAVE_KEY);
+      localLastFingerprintRef.current = computeSaveFingerprint(parsed);
+      setHasSaveFile(true);
+      setLocalSaveSummary(parsed);
+      engineBridgeRef.current.applyExternalSave?.(parsed);
+      const okMsg = `Imported ${ZONES[parsed.zone]?.name ?? parsed.zone} (${parsed.credits} CR)`;
+      setSaveFeedback(okMsg);
+      setTitleImportMsg(okMsg);
+      setTitleImportOpen(false);
+      setTitleImportText('');
+      if (autoStart) {
+        setStarted(true);
+      } else {
+        setPaused(false);
+      }
+      return true;
+    },
+    [computeSaveFingerprint]
+  );
 
   const handleCloudSignIn = useCallback(async () => {
     setCloudAuthBusy(true);
@@ -2416,8 +2663,12 @@ export default function App() {
         garageModalOpen ||
         jawaModalOpen ||
         timeTrialModalOpen ||
+        satMapOpen ||
         droidPickerOpen ||
         emoteWheelOpen ||
+        Boolean(houseDoorModalPlot) ||
+        stashOpen ||
+        jukeboxOpen ||
         Boolean(inspectedPlayerId) ||
         Boolean(tradeSession)
     );
@@ -2429,11 +2680,148 @@ export default function App() {
     garageModalOpen,
     jawaModalOpen,
     timeTrialModalOpen,
+    satMapOpen,
     droidPickerOpen,
     emoteWheelOpen,
+    houseDoorModalPlot,
+    stashOpen,
+    jukeboxOpen,
     inspectedPlayerId,
     tradeSession,
   ]);
+
+  // Keep live radar animation ref synchronized without restarting rAF
+  radarLiveStateRef.current = {
+    zone: hud.zone,
+    playerPos: hud.playerPos,
+    camYaw: hud.camYaw,
+    radarRadius: hud.radarRadius,
+    phaseLabel: hud.phaseLabel,
+    playerTrail: hud.playerTrail,
+    livePodracers: hud.livePodracers,
+  };
+
+  // Live animated orbital satellite terrain + sweep + trail behind the circular HUD radar
+  useEffect(() => {
+    if (!radarOpen || !started) return;
+    let rafId = 0;
+
+    const renderRadar = (nowMs: number) => {
+      const canvas = radarCanvasRef.current;
+      if (canvas) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const size = 96;
+        if (canvas.width !== size * dpr || canvas.height !== size * dpr) {
+          canvas.width = size * dpr;
+          canvas.height = size * dpr;
+        }
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const s = radarLiveStateRef.current;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = '#090604';
+          ctx.fillRect(0, 0, size, size);
+
+          const floor: 'upper' | 'pit' = s.playerPos[1] < -3.5 ? 'pit' : 'upper';
+          const satCanvas = getSatelliteMapCanvas(
+            s.zone,
+            getDesertHeight,
+            floor,
+            satMapGeometryRef.current
+          );
+          const bounds = ZONE_MAP_BOUNDS[s.zone];
+          const pxPerMeter = (size * 0.46) / Math.max(1, s.radarRadius);
+          const drawW = (bounds.maxX - bounds.minX) * pxPerMeter;
+          const drawH = (bounds.maxZ - bounds.minZ) * pxPerMeter;
+          const drawX = (bounds.minX - s.playerPos[0]) * pxPerMeter;
+          const drawY = (bounds.minZ - s.playerPos[2]) * pxPerMeter;
+
+          ctx.save();
+          ctx.translate(size / 2, size / 2);
+          ctx.rotate(s.camYaw);
+          ctx.imageSmoothingEnabled = true;
+          ctx.globalAlpha = 0.92;
+          ctx.drawImage(satCanvas, drawX, drawY, drawW, drawH);
+
+          // Live player breadcrumb trail drawn in exact rotated world space
+          if (s.playerTrail.length > 1) {
+            ctx.lineCap = 'round';
+            for (let i = 1; i < s.playerTrail.length; i += 1) {
+              const p0 = s.playerTrail[i - 1];
+              const p1 = s.playerTrail[i];
+              const alpha = (i / s.playerTrail.length) * 0.65;
+              ctx.strokeStyle = `rgba(251, 191, 36, ${alpha.toFixed(2)})`;
+              ctx.lineWidth = 1.6;
+              ctx.beginPath();
+              ctx.moveTo((p0.x - s.playerPos[0]) * pxPerMeter, (p0.z - s.playerPos[2]) * pxPerMeter);
+              ctx.lineTo((p1.x - s.playerPos[0]) * pxPerMeter, (p1.z - s.playerPos[2]) * pxPerMeter);
+              ctx.stroke();
+            }
+          }
+
+          // Live podracers zooming near Arena inside circular radar
+          if (s.zone === 'mos_espa' && s.livePodracers.length > 0) {
+            for (const pod of s.livePodracers) {
+              if (pod.dnf) continue;
+              const rx = (pod.x - s.playerPos[0]) * pxPerMeter;
+              const ry = (pod.z - s.playerPos[2]) * pxPerMeter;
+              if (Math.hypot(rx, ry) > size * 0.5) continue;
+              ctx.beginPath();
+              ctx.arc(rx, ry, 2.2, 0, Math.PI * 2);
+              ctx.fillStyle = pod.color;
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+
+          // Live Tatooine day/night tint
+          if (s.phaseLabel === 'NIGHT') {
+            ctx.fillStyle = 'rgba(14, 24, 58, 0.36)';
+            ctx.fillRect(0, 0, size, size);
+          } else if (s.phaseLabel === 'DUSK') {
+            ctx.fillStyle = 'rgba(110, 38, 18, 0.18)';
+            ctx.fillRect(0, 0, size, size);
+          }
+
+          // Rotating orbital radar sweep beam
+          const sweepA = (nowMs * 0.0012) % (Math.PI * 2);
+          ctx.save();
+          ctx.translate(size / 2, size / 2);
+          ctx.fillStyle = 'rgba(34, 211, 238, 0.11)';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.arc(0, 0, size * 0.5, sweepA - 0.55, sweepA);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.32)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(sweepA) * size * 0.5, Math.sin(sweepA) * size * 0.5);
+          ctx.stroke();
+          ctx.restore();
+
+          // Subtle amber edge vignette tying terrain into circular bezel
+          const grad = ctx.createRadialGradient(
+            size / 2,
+            size / 2,
+            size * 0.24,
+            size / 2,
+            size / 2,
+            size * 0.5
+          );
+          grad.addColorStop(0, 'rgba(13, 8, 5, 0.03)');
+          grad.addColorStop(1, 'rgba(13, 8, 5, 0.62)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, size, size);
+        }
+      }
+      rafId = window.requestAnimationFrame(renderRadar);
+    };
+
+    rafId = window.requestAnimationFrame(renderRadar);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [radarOpen, started]);
 
   const mutedRef = useRef(false);
   const toggleMute = useCallback(() => {
@@ -2711,6 +3099,142 @@ export default function App() {
     const palaceGroup = palaceData.group;
     palaceGroup.visible = false;
     scene.add(palaceGroup);
+
+    const houseData = buildPlayerHouseInteriorGroup(tex);
+    const houseGroup = houseData.group;
+    houseGroup.visible = false;
+    scene.add(houseGroup);
+
+    const housePlacedColliders: CircleCollider[] = [];
+    const houseAnimatedProps: THREE.Object3D[] = [];
+    const houseGhostRoot = new THREE.Group();
+    houseGhostRoot.visible = false;
+    const houseGhostMeshHost = new THREE.Group();
+    const houseGhostRingGeo = new THREE.RingGeometry(0.95, 1.18, 28);
+    houseGhostRingGeo.rotateX(-Math.PI / 2);
+    const houseGhostRingMat = new THREE.MeshBasicMaterial({
+      color: 0x22c55e,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const houseGhostRing = new THREE.Mesh(houseGhostRingGeo, houseGhostRingMat);
+    houseGhostRing.position.y = 0.05;
+    houseGhostRoot.add(houseGhostRing);
+    houseGhostRoot.add(houseGhostMeshHost);
+    houseGroup.add(houseGhostRoot);
+    let houseGhostItemId: string | null = null;
+    let houseSelectionRing: THREE.Mesh | null = null;
+    {
+      const srGeo = new THREE.RingGeometry(1.15, 1.38, 28);
+      srGeo.rotateX(-Math.PI / 2);
+      const srMat = new THREE.MeshBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      houseSelectionRing = new THREE.Mesh(srGeo, srMat);
+      houseSelectionRing.position.y = 0.06;
+      houseSelectionRing.visible = false;
+      houseGroup.add(houseSelectionRing);
+    }
+
+    const collectAnimatedProps = (obj: THREE.Object3D) => {
+      obj.traverse((ch) => {
+        if (ch.name === 'spin_part' || ch.name === 'flicker_flame') {
+          houseAnimatedProps.push(ch);
+        }
+      });
+    };
+
+    const getActiveHouseItems = (): PlacedHouseItem[] => {
+      const visitId = visitingOwnerIdRef.current;
+      if (visitId) {
+        const remote = friendHousesRef.current.find((h) => h.ownerId === visitId);
+        if (remote) return remote.placedItems;
+      }
+      return housingRef.current.placedItems;
+    };
+
+    const getActiveHousePlotId = (): HousingPlotId => {
+      const visitId = visitingOwnerIdRef.current;
+      if (visitId) {
+        const remote = friendHousesRef.current.find((h) => h.ownerId === visitId);
+        if (remote) return remote.plotId;
+      }
+      return housingRef.current.plotId;
+    };
+
+    const rebuildHouseItems = () => {
+      while (houseData.itemsLayer.children.length > 0) {
+        houseData.itemsLayer.remove(houseData.itemsLayer.children[0]);
+      }
+      housePlacedColliders.length = 0;
+      houseAnimatedProps.length = 0;
+      const activeItems = getActiveHouseItems();
+      const selUid = selectedPlacedUidRef.current;
+      const movingUid = placingMovingUidRef.current;
+      let selFound = false;
+      for (const it of activeItems) {
+        if (movingUid && it.uid === movingUid) continue;
+        const def = HOUSE_ITEM_MAP[it.itemId];
+        if (!def) continue;
+        const mesh = buildHouseItemMesh(it.itemId, tex);
+        mesh.position.set(it.x, 0, it.z);
+        mesh.rotation.y = it.yaw;
+        mesh.userData.placedUid = it.uid;
+        houseData.itemsLayer.add(mesh);
+        collectAnimatedProps(mesh);
+        if (!def.walkable) {
+          housePlacedColliders.push({ x: it.x, z: it.z, r: Math.max(0.45, def.footprintRadius * 0.72) });
+        }
+        if (selUid && it.uid === selUid && houseSelectionRing) {
+          const s = Math.max(0.85, def.footprintRadius * 0.92);
+          houseSelectionRing.scale.set(s, 1, s);
+          houseSelectionRing.position.set(it.x, 0.07, it.z);
+          houseSelectionRing.visible = true;
+          selFound = true;
+        }
+      }
+      if (!selFound && houseSelectionRing) {
+        houseSelectionRing.visible = false;
+      }
+    };
+
+    const ensureHouseGhostMesh = (itemId: string | null) => {
+      if (itemId === houseGhostItemId) return;
+      while (houseGhostMeshHost.children.length > 0) {
+        houseGhostMeshHost.remove(houseGhostMeshHost.children[0]);
+      }
+      houseGhostItemId = itemId;
+      if (!itemId) {
+        houseGhostRoot.visible = false;
+        return;
+      }
+      const def = HOUSE_ITEM_MAP[itemId];
+      if (!def) return;
+      const mesh = buildHouseItemMesh(itemId, tex);
+      mesh.traverse((ch) => {
+        if ((ch as THREE.Mesh).isMesh) {
+          const m = ch as THREE.Mesh;
+          if (m.material && !Array.isArray(m.material)) {
+            const cloned = m.material.clone();
+            cloned.transparent = true;
+            cloned.opacity = 0.62;
+            m.material = cloned;
+          }
+        }
+      });
+      houseGhostMeshHost.add(mesh);
+      const r = Math.max(0.7, def.footprintRadius);
+      houseGhostRing.scale.set(r, 1, r);
+      houseGhostRoot.visible = true;
+    };
+
+    rebuildHouseItems();
 
     const podraceCtrl = new PodraceController(tex, broadcastRt.texture);
     mosEspaGroup.add(podraceCtrl.group);
@@ -3484,6 +4008,7 @@ export default function App() {
       mos_espa: [],
       jundland: [],
       jabbas_palace: [],
+      player_house: [],
     };
     const zoneAliens: Record<ZoneId, AnimatedAlien[]> = {
       cantina: [],
@@ -3492,6 +4017,7 @@ export default function App() {
       mos_espa: [],
       jundland: [],
       jabbas_palace: [],
+      player_house: [],
     };
 
     // Continuous 340x340 displaced Tatooine desert terrain centered at (2, 0, 26)
@@ -4005,7 +4531,131 @@ export default function App() {
       spaceCircles.push({ x: m.x, z: m.z, r: Math.min(m.sx, m.sz) * 0.85 });
     });
 
-    // Sandstone Boulders / Dune Cover (orange-sand desert strata rocks)
+    // Walkable North Dune Gate leading straight from Mos Eisley Spaceport into Jundland Wastes Dunes
+    const buildTrailGateArch = (beaconHex: number, stripeHex: number): THREE.Group => {
+      const g = new THREE.Group();
+      const stoneMat = new THREE.MeshLambertMaterial({ map: tex.stoneWallArcade, color: 0xc98a55 });
+      const darkTrimMat = new THREE.MeshLambertMaterial({ map: tex.metalPlating, color: 0x3b2f26 });
+      const beaconMat = new THREE.MeshBasicMaterial({
+        color: beaconHex,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const lampMat = new THREE.MeshBasicMaterial({ color: beaconHex });
+      const stripeMat = new THREE.MeshBasicMaterial({ color: stripeHex });
+
+      [-4.8, 4.8].forEach((sx) => {
+        const pylon = new THREE.Mesh(
+          applyWorldBoxUVs(new THREE.BoxGeometry(1.9, 6.4, 2.2), 1.9, 6.4, 2.2, TILE_METERS.STONE_WALL),
+          stoneMat
+        );
+        pylon.position.set(sx, 3.2, 0);
+        pylon.castShadow = true;
+        pylon.receiveShadow = true;
+        g.add(pylon);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.55, 2.65), darkTrimMat);
+        cap.position.set(sx, 6.55, 0);
+        g.add(cap);
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, 0.45), lampMat);
+        lamp.position.set(sx, 4.1, sx < 0 ? 1.15 : -1.15);
+        g.add(lamp);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.0, 2.3), stripeMat);
+        stripe.position.set(sx + (sx < 0 ? 0.92 : -0.92), 2.5, 0);
+        g.add(stripe);
+      });
+
+      const lintel = new THREE.Mesh(
+        applyWorldBoxUVs(new THREE.BoxGeometry(12.2, 1.45, 2.4), 12.2, 1.45, 2.4, TILE_METERS.STONE_WALL),
+        stoneMat
+      );
+      lintel.position.set(0, 6.7, 0);
+      lintel.castShadow = true;
+      g.add(lintel);
+
+      const portalGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.15, 7.6, 10, 1, true), beaconMat);
+      portalGlow.position.set(0, 3.8, 0);
+      g.add(portalGlow);
+
+      const signBar = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.35, 0.25), lampMat);
+      signBar.position.set(0, 5.95, 1.28);
+      g.add(signBar);
+
+      const gateLight = new THREE.PointLight(beaconHex, 10, 18, 1.4);
+      gateLight.position.set(0, 4.4, 1.0);
+      g.add(gateLight);
+
+      addGroundContactShadow(g, tex.blobShadow, 5.8, 2.4, 0.5, 0.03);
+      return g;
+    };
+
+    const makeGateSignMesh = (text: string, bgHex: string, fgHex: string): THREE.Mesh => {
+      const cv = document.createElement('canvas');
+      cv.width = 512;
+      cv.height = 96;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.strokeStyle = fgHex;
+      ctx.lineWidth = 6;
+      ctx.strokeRect(4, 4, cv.width - 8, cv.height - 8);
+      ctx.fillStyle = fgHex;
+      ctx.font = 'bold 42px "Rajdhani", "Arial", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, cv.width / 2, cv.height / 2 + 2);
+      const signTex = new THREE.CanvasTexture(cv);
+      signTex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshBasicMaterial({ map: signTex });
+      return new THREE.Mesh(new THREE.PlaneGeometry(7.2, 1.35), mat);
+    };
+
+    const spaceportDuneGate = buildTrailGateArch(0xf59e0b, 0xd97706);
+    const spGateY = getDesertHeight(0, -64.5);
+    spaceportDuneGate.position.set(0, spGateY - 0.15, -64.5);
+    const northGateSign = makeGateSignMesh('JUNDLAND WASTES ▲', '#1b1109', '#fbbf24');
+    northGateSign.position.set(0, 6.72, 1.24);
+    spaceportDuneGate.add(northGateSign);
+    spaceportGroup.add(spaceportDuneGate);
+    spaceCircles.push({ x: -4.8, z: -64.5, r: 1.35 });
+    spaceCircles.push({ x: 4.8, z: -64.5, r: 1.35 });
+
+    // Lit desert trail & beacon pylons guiding directly from North City Gate (z=-24) to Jundland Wastes Dune Gate (z=-64.5)
+    const wastesPostMat = new THREE.MeshLambertMaterial({ map: tex.metalPlating, color: 0x4b3b2e });
+    const wastesBeaconMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const wastesTrailMat = new THREE.MeshLambertMaterial({ map: tex.cobblestonePaving, color: 0xd99b5e });
+    for (let tz = -27.5; tz >= -61.5; tz -= 4.0) {
+      const ty = getDesertHeight(0, tz);
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.12, 3.6), wastesTrailMat);
+      slab.position.set(0, ty + 0.03, tz);
+      slab.receiveShadow = true;
+      spaceportGroup.add(slab);
+    }
+    [-28, -36, -44, -52, -60].forEach((pz) => {
+      [-4.1, 4.1].forEach((px) => {
+        const py = getDesertHeight(px, pz);
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 2.2, 6), wastesPostMat);
+        post.position.set(px, py + 1.05, pz);
+        post.castShadow = true;
+        spaceportGroup.add(post);
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.32), wastesBeaconMat);
+        lamp.position.set(px, py + 2.3, pz);
+        spaceportGroup.add(lamp);
+        spaceCircles.push({ x: px, z: pz, r: 0.38 });
+      });
+    });
+
+    const jundlandReturnGate = buildTrailGateArch(0x38bdf8, 0x0284c7);
+    const jlGateY = getJundlandHeight(0, 46.5);
+    jundlandReturnGate.position.set(0, jlGateY - 0.15, 46.5);
+    jundlandReturnGate.rotation.y = Math.PI;
+    const returnGateSign = makeGateSignMesh('MOS EISLEY ▲', '#0c1926', '#7dd3fc');
+    returnGateSign.position.set(0, 6.72, 1.24);
+    jundlandReturnGate.add(returnGateSign);
+    jundlandGroup.add(jundlandReturnGate);
+    jundlandData.circles.push({ x: -4.8, z: 46.5, r: 1.35 });
+    jundlandData.circles.push({ x: 4.8, z: 46.5, r: 1.35 });
     const boulderMat = new THREE.MeshLambertMaterial({
       map: tex.stoneWallArcade,
       color: 0xcc6528,
@@ -4130,6 +4780,7 @@ export default function App() {
       shuttle,
       speeder,
       spaceportTaxiStand,
+      spaceportDuneGate,
       extCantina,
     ]);
     // Disable shadow casting on crowd citizens & airborne/secondary props (they already have crisp blob shadows!)
@@ -4241,6 +4892,7 @@ export default function App() {
         { x: 0, z: -13.0, kind: 'huttese', radius: 18, minDelay: 7.0, maxDelay: 14, cooldown: 3.5 },
         { x: -14.5, z: 19.0, kind: 'protocol', radius: 13, minDelay: 6.5, maxDelay: 13, cooldown: 4.5 },
       ],
+      player_house: [],
     };
     const zoneGroupMap: Record<ZoneId, THREE.Group> = {
       cantina: cantinaGroup,
@@ -4249,6 +4901,7 @@ export default function App() {
       mos_espa: mosEspaGroup,
       jundland: jundlandGroup,
       jabbas_palace: palaceGroup,
+      player_house: houseGroup,
     };
 
     const addDroid = (
@@ -4371,6 +5024,7 @@ export default function App() {
       jundlandData.sarlaccRig.group,
       jundlandData.carkoonStrongbox.group,
       jundlandData.timeTrialRig.group,
+      jundlandReturnGate,
       kraytBossRig.group,
       bossTelegraphRing.group,
       localLandspeederRig.group,
@@ -4410,6 +5064,62 @@ export default function App() {
     zoneAliens.mos_espa.forEach((a) => mosEspaExclude.add(a.group));
     batchStaticGroup(mosEspaGroup, mosEspaExclude, 2.6);
     batchStaticGroup(mosEspaData.lobbyInteriorGroup, emptyExclude, 2.4);
+
+    // Exterior Player Homestead Plot Domes (added after batching so doorway lights stay crisp)
+    {
+      const spPlot = HOUSING_PLOTS.spaceport;
+      const spDome = buildHomesteadExteriorDome(tex);
+      spDome.position.set(spPlot.x, getDesertHeight(spPlot.x, spPlot.z), spPlot.z);
+      spDome.rotation.y = spPlot.yaw;
+      spaceportGroup.add(spDome);
+      spaceCircles.push({ x: spPlot.x, z: spPlot.z, r: 4.7 });
+
+      const jlPlot = HOUSING_PLOTS.jundland;
+      const jlDome = buildHomesteadExteriorDome(tex);
+      jlDome.position.set(jlPlot.x, getJundlandHeight(jlPlot.x, jlPlot.z), jlPlot.z);
+      jlDome.rotation.y = jlPlot.yaw;
+      jundlandGroup.add(jlDome);
+      jundlandData.circles.push({ x: jlPlot.x, z: jlPlot.z, r: 4.7 });
+
+      const mePlot = HOUSING_PLOTS.mos_espa;
+      const meDome = buildHomesteadExteriorDome(tex);
+      meDome.position.set(mePlot.x, getMosEspaHeight(mePlot.x, mePlot.z), mePlot.z);
+      meDome.rotation.y = mePlot.yaw;
+      mosEspaGroup.add(meDome);
+      mosEspaData.circles.push({ x: mePlot.x, z: mePlot.z, r: 4.7 });
+    }
+
+    // Furniture Store Stalls in Mos Eisley, Jundland Wastes, and Mos Espa
+    {
+      const spStore = FURNITURE_STORES.spaceport;
+      const spStall = buildFurnitureStoreStallMesh('spaceport', tex);
+      spStall.position.set(spStore.x, getDesertHeight(spStore.x, spStore.z), spStore.z);
+      spaceportGroup.add(spStall);
+      spaceCircles.push({ x: spStore.x, z: spStore.z, r: 2.2 });
+
+      const jlStore = FURNITURE_STORES.jundland;
+      const jlStall = buildFurnitureStoreStallMesh('jundland', tex);
+      jlStall.position.set(jlStore.x, getJundlandHeight(jlStore.x, jlStore.z), jlStore.z);
+      jundlandGroup.add(jlStall);
+      jundlandData.circles.push({ x: jlStore.x, z: jlStore.z, r: 2.2 });
+
+      const meStore = FURNITURE_STORES.mos_espa;
+      const meStall = buildFurnitureStoreStallMesh('mos_espa', tex);
+      meStall.position.set(meStore.x, getMosEspaHeight(meStore.x, meStore.z), meStore.z);
+      mosEspaGroup.add(meStall);
+      mosEspaData.circles.push({ x: meStore.x, z: meStore.z, r: 2.2 });
+    }
+
+    // Expose real 3D zone collider footprints to the 1024x1024 orbital satellite map engine
+    satMapGeometryRef.current = {
+      spaceport: { boxes: spaceBoxes, circles: spaceCircles },
+      jundland: { boxes: jundlandData.boxes, circles: jundlandData.circles },
+      jabbas_palace: { boxes: palaceData.upperBoxes, circles: palaceData.upperCircles },
+      jabbas_palace_pit: { boxes: palaceData.pitBoxes, circles: palaceData.pitCircles },
+      mos_espa: { boxes: mosEspaData.boxes, circles: mosEspaData.circles },
+      cantina: { boxes: cantinaBoxes, circles: cantinaCircles },
+      casino: { boxes: casinoData.floorBoxes[0], circles: casinoData.floorCircles[0] },
+    };
 
     const _vMuzzleTmp = new THREE.Vector3();
     const _vVentTmp = new THREE.Vector3();
@@ -4896,6 +5606,7 @@ export default function App() {
       mosEspaGroup.visible = zoneId === 'mos_espa';
       casinoGroup.visible = zoneId === 'casino';
       palaceGroup.visible = zoneId === 'jabbas_palace';
+      houseGroup.visible = zoneId === 'player_house';
       mosEspaData.lobbyInteriorGroup.visible = zoneId === 'mos_espa' && !game.seatedSeatId;
       const isIndoor = z.fogType === 'exp2';
       dynamicSky.group.visible = !isIndoor;
@@ -4924,6 +5635,14 @@ export default function App() {
           fillLight.intensity = 0.34;
           keySun.color.setHex(0xfbbf77);
           keySun.intensity = 0.68;
+        } else if (zoneId === 'player_house') {
+          hemiLight.color.setHex(0xffe3be);
+          hemiLight.groundColor.setHex(0x6c4223);
+          hemiLight.intensity = 1.1;
+          fillLight.color.setHex(0x88b4cc);
+          fillLight.intensity = 0.42;
+          keySun.color.setHex(0xffe0ad);
+          keySun.intensity = 0.96;
         } else {
           hemiLight.color.setHex(0xf2d0aa);
           hemiLight.groundColor.setHex(0x6e3a1e);
@@ -5082,6 +5801,15 @@ export default function App() {
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
             game.camPitch = 0.28;
             game.fpvPitch = 0;
+          } else if (targetZone === 'player_house') {
+            game.px = ZONES.player_house.spawnPos[0];
+            game.pz = ZONES.player_house.spawnPos[2];
+            game.py = 0;
+            game.playerYaw = ZONES.player_house.spawnYaw;
+            game.camYaw = cameraYawForBodyYaw(game.playerYaw);
+            game.camPitch = 0.24;
+            game.fpvPitch = 0;
+            rebuildHouseItems();
           } else {
             game.px = 0;
             game.pz = -10.8;
@@ -5540,6 +6268,19 @@ export default function App() {
         } else {
           showToast(`${ev.enemyName} Defeated (+${crReward} Cr${scrapNote})`, 2.2);
         }
+        if (ev.kind === 'raid_boss' || ev.bountyStageCredited || ev.lootDrop) {
+          const decorDrop = rollDecorLoot(ev.kind === 'raid_boss' ? 'boss' : 'bounty');
+          if (decorDrop) {
+            setHousing((prev) => {
+              const next = { ...prev, ownedItems: { ...prev.ownedItems } };
+              next.ownedItems[decorDrop.id] = (next.ownedItems[decorDrop.id] || 0) + 1;
+              return next;
+            });
+            const rarity = getItemRarity(decorDrop.id);
+            const rColor = RARITY_COLORS[rarity];
+            showToast(`Loot Drop: [${rColor.label}] ${decorDrop.name} added to Stash!`, 4.0);
+          }
+        }
         game.forceHudFlush = true;
       } else if (ev.kind === 'raid_boss' && ev.zone === game.zone) {
         showToast(`${ev.enemyName} slain by ${ev.killerName}!`, 2.8);
@@ -5728,7 +6469,7 @@ export default function App() {
       onModeChange: (mode) => {
         setMpMode(mode);
       },
-      onInit: ({ roomCode: activeCode, selfId, hostId, players, dayTime, raceSnapshot, sabaccOccupancy: occ, recentChat, combatSnapshot }) => {
+      onInit: ({ roomCode: activeCode, selfId, hostId, players, dayTime, raceSnapshot, sabaccOccupancy: occ, recentChat, combatSnapshot, houseLayouts }) => {
         myPlayerId = selfId;
         roomCodeRef.current = activeCode;
         setRoomCode(activeCode);
@@ -5738,6 +6479,25 @@ export default function App() {
         setPendingTradeInvite(null);
         setTradeSession(null);
         setInspectedPlayerId(null);
+        if (Array.isArray(houseLayouts)) {
+          const others = houseLayouts.filter((h) => h.ownerId !== selfId && h.openToRoom);
+          friendHousesRef.current = others;
+          setFriendHouses(others);
+        } else {
+          friendHousesRef.current = [];
+          setFriendHouses([]);
+        }
+        if (housingRef.current.claimed && housingRef.current.openToRoom) {
+          mpClient.publishHouseLayout({
+            ownerId: selfId,
+            ownerName: playerNameRef.current,
+            plotId: housingRef.current.plotId,
+            openToRoom: housingRef.current.openToRoom,
+            jukeboxTrack: housingRef.current.jukeboxTrack,
+            placedItems: housingRef.current.placedItems,
+            updatedAt: Date.now(),
+          });
+        }
         if (Array.isArray(recentChat)) {
           setChatMessages(recentChat.slice(-80));
         } else {
@@ -6099,6 +6859,29 @@ export default function App() {
         showToast(msg, 2.2);
         audio.playBlip(220);
       },
+      onHouseLayoutUpdated: (layout) => {
+        if (layout.ownerId === myPlayerId) return;
+        setFriendHouses((prev) => {
+          const next = prev.filter((h) => h.ownerId !== layout.ownerId);
+          if (layout.openToRoom) next.push(layout);
+          friendHousesRef.current = next;
+          return next;
+        });
+        if (visitingOwnerIdRef.current === layout.ownerId && game.zone === 'player_house') {
+          rebuildHouseItems();
+        }
+      },
+      onHouseRemoved: (ownerId) => {
+        setFriendHouses((prev) => {
+          const next = prev.filter((h) => h.ownerId !== ownerId);
+          friendHousesRef.current = next;
+          return next;
+        });
+        if (visitingOwnerIdRef.current === ownerId && game.zone === 'player_house') {
+          showToast('Host closed or left their homestead.', 2.6);
+          engineBridgeRef.current.exitHouse?.();
+        }
+      },
       onError: (msg) => {
         setMpFeedback(msg);
         showToast(msg, 2.4);
@@ -6347,6 +7130,7 @@ export default function App() {
         ...jundlandData.crates.filter((c) => c.looted).map((c) => c.id),
         ...(game.palaceCrateLooted ? ['palace_dungeon_crate'] : []),
       ],
+      housing: normalizeHousingState(housingRef.current),
       savedAt: new Date().toLocaleTimeString(),
     });
 
@@ -6509,6 +7293,357 @@ export default function App() {
       palaceData.rancorTelegraphRing.visible = false;
       game.jabbaRewardClaimed = Boolean(save.jabbaRewardClaimed);
       game.ev9d9RewardClaimed = Boolean(save.ev9d9RewardClaimed);
+      if (save.housing) {
+        const nextHouse = normalizeHousingState(save.housing);
+        housingRef.current = nextHouse;
+        setHousing(nextHouse);
+        if (!visitingOwnerIdRef.current) rebuildHouseItems();
+      }
+    };
+
+    // ------------------------------------------------------------------------
+    // PLAYER HOUSING ACTIONS (Plots, Free-Placement, Stash, Jukebox, Visiting)
+    // ------------------------------------------------------------------------
+    const publishMyHouseIfOpen = (state: PlayerHousingState) => {
+      if (!state.claimed) return;
+      mpClient.publishHouseLayout({
+        ownerId: myPlayerId || 'local',
+        ownerName: playerNameRef.current,
+        plotId: state.plotId,
+        openToRoom: state.openToRoom,
+        jukeboxTrack: state.jukeboxTrack,
+        placedItems: state.placedItems,
+        updatedAt: Date.now(),
+      });
+    };
+
+    const commitHousingState = (updater: (prev: PlayerHousingState) => PlayerHousingState) => {
+      const next = updater(housingRef.current);
+      housingRef.current = next;
+      setHousing(next);
+      if (!visitingOwnerIdRef.current) {
+        rebuildHouseItems();
+      }
+      publishMyHouseIfOpen(next);
+      return next;
+    };
+
+    const exitHouseInternal = () => {
+      const plotId = getActiveHousePlotId();
+      const plot = HOUSING_PLOTS[plotId] ?? HOUSING_PLOTS.spaceport;
+      const outOffsetX = Math.sin(plot.yaw) * 2.2;
+      const outOffsetZ = Math.cos(plot.yaw) * 2.2;
+      const outX = plot.doorX + outOffsetX;
+      const outZ = plot.doorZ + outOffsetZ;
+      visitingOwnerIdRef.current = null;
+      setVisitingOwnerId(null);
+      setDecorateOpen(false);
+      setPlacingItemId(null);
+      setPlacingMovingUid(null);
+      setSelectedPlacedUid(null);
+      ensureHouseGhostMesh(null);
+      setStashOpen(false);
+      setJukeboxOpen(false);
+      transitionToZone(plotId, {
+        spawnPos: [outX, getGroundHeight(plotId, outX, outZ), outZ],
+        spawnYaw: plot.yaw,
+        toastMsg: `Exited to ${plot.name}`,
+      });
+    };
+
+    engineBridgeRef.current.claimOrEnterHouse = (plotId) => {
+      setHouseDoorModalPlot(null);
+      const cur = housingRef.current;
+      if (!cur.claimed) {
+        commitHousingState((prev) => ({ ...prev, claimed: true, plotId }));
+        audio.playQuestFanfare();
+        showToast(`Claimed ${HOUSING_PLOTS[plotId].name}!`, 2.6);
+      }
+      visitingOwnerIdRef.current = null;
+      setVisitingOwnerId(null);
+      setSelectedPlacedUid(null);
+      setPlacingItemId(null);
+      setPlacingMovingUid(null);
+      ensureHouseGhostMesh(null);
+      transitionToZone('player_house', {
+        toastMsg: `Entered ${HOUSING_PLOTS[cur.claimed ? cur.plotId : plotId].name}`,
+      });
+    };
+
+    engineBridgeRef.current.buyStoreItem = (itemId, cost) => {
+      if (game.credits < cost) {
+        showToast("Not enough credits!", 2.0);
+        audio.playBlip(220);
+        return;
+      }
+      game.credits -= cost;
+      game.forceHudFlush = true;
+      setHousing((prev) => {
+        const next = { ...prev, ownedItems: { ...prev.ownedItems } };
+        next.ownedItems[itemId] = (next.ownedItems[itemId] || 0) + 1;
+        return next;
+      });
+      const def = HOUSE_ITEM_MAP[itemId];
+      showToast(`Purchased ${def?.name ?? itemId} (+1 to Stash)`, 2.6);
+      audio.playQuestFanfare();
+    };
+
+    engineBridgeRef.current.relocateHouse = (plotId) => {
+      const plot = HOUSING_PLOTS[plotId];
+      if (!plot) return;
+      if (game.credits < plot.relocateCost) {
+        showToast(`Need ${plot.relocateCost} cr to relocate.`, 2.0);
+        audio.playBlip(220);
+        return;
+      }
+      game.credits -= plot.relocateCost;
+      game.forceHudFlush = true;
+      commitHousingState((prev) => ({ ...prev, claimed: true, plotId }));
+      setHouseDoorModalPlot(null);
+      audio.playQuestFanfare();
+      showToast(`Homestead relocated to ${plot.name}!`, 2.6);
+    };
+
+    engineBridgeRef.current.visitFriendHouse = (ownerId) => {
+      const target = friendHousesRef.current.find((h) => h.ownerId === ownerId);
+      if (!target) {
+        showToast('Friend homestead is no longer open.', 2.2);
+        return;
+      }
+      setHouseDoorModalPlot(null);
+      setDecorateOpen(false);
+      setPlacingItemId(null);
+      setPlacingMovingUid(null);
+      setSelectedPlacedUid(null);
+      ensureHouseGhostMesh(null);
+      visitingOwnerIdRef.current = ownerId;
+      setVisitingOwnerId(ownerId);
+      transitionToZone('player_house', {
+        toastMsg: `Visiting ${target.ownerName}'s Homestead`,
+      });
+    };
+
+    engineBridgeRef.current.exitHouse = () => exitHouseInternal();
+
+    engineBridgeRef.current.toggleHouseOpen = () => {
+      const next = commitHousingState((prev) => ({ ...prev, openToRoom: !prev.openToRoom }));
+      showToast(next.openToRoom ? 'Homestead open to room visitors' : 'Homestead set to invite only', 2.0);
+      audio.playBlip(next.openToRoom ? 620 : 380);
+    };
+
+    engineBridgeRef.current.selectHouseCatalogItem = (itemId) => {
+      if (visitingOwnerIdRef.current) return;
+      const def = HOUSE_ITEM_MAP[itemId];
+      if (!def) return;
+      setSelectedPlacedUid(null);
+      setPlacingMovingUid(null);
+      setPlacingItemId(itemId);
+      placingItemIdRef.current = itemId;
+      placingMovingUidRef.current = null;
+      const startYaw = game.playerYaw + Math.PI;
+      setPlacingYaw(startYaw);
+      placingYawRef.current = startYaw;
+      ensureHouseGhostMesh(itemId);
+      audio.playBlip(540);
+    };
+
+    engineBridgeRef.current.rotateHouseGhost = (deltaRad) => {
+      if (placingItemIdRef.current) {
+        const nextYaw = placingYawRef.current + deltaRad;
+        placingYawRef.current = nextYaw;
+        setPlacingYaw(nextYaw);
+      } else if (selectedPlacedUidRef.current) {
+        const uid = selectedPlacedUidRef.current;
+        commitHousingState((prev) => ({
+          ...prev,
+          placedItems: prev.placedItems.map((it) =>
+            it.uid === uid ? { ...it, yaw: it.yaw + deltaRad } : it
+          ),
+        }));
+      }
+    };
+
+    engineBridgeRef.current.cancelHousePlacement = () => {
+      setPlacingItemId(null);
+      setPlacingMovingUid(null);
+      placingItemIdRef.current = null;
+      placingMovingUidRef.current = null;
+      ensureHouseGhostMesh(null);
+      rebuildHouseItems();
+    };
+
+    engineBridgeRef.current.confirmHousePlacement = () => {
+      const itemId = placingItemIdRef.current;
+      if (!itemId || visitingOwnerIdRef.current) return;
+      const def = HOUSE_ITEM_MAP[itemId];
+      if (!def) return;
+      const pos = placingPosRef.current;
+      const movingUid = placingMovingUidRef.current;
+      const valid = isHousePlacementValid(
+        pos.x,
+        pos.z,
+        itemId,
+        housingRef.current.placedItems,
+        movingUid
+      );
+      if (!valid) {
+        showToast('Blocked — move to clear floor space', 1.8);
+        audio.playBlip(220);
+        return;
+      }
+
+      if (movingUid) {
+        commitHousingState((prev) => ({
+          ...prev,
+          placedItems: prev.placedItems.map((it) =>
+            it.uid === movingUid
+              ? { ...it, x: Number(pos.x.toFixed(2)), z: Number(pos.z.toFixed(2)), yaw: Number(placingYawRef.current.toFixed(2)) }
+              : it
+          ),
+        }));
+        setPlacingItemId(null);
+        setPlacingMovingUid(null);
+        placingItemIdRef.current = null;
+        placingMovingUidRef.current = null;
+        ensureHouseGhostMesh(null);
+        showToast(`Moved ${def.name}`, 1.6);
+        audio.playBlip(640);
+        return;
+      }
+
+      const owned = housingRef.current.ownedItems[itemId] ?? 0;
+      const placedCount = housingRef.current.placedItems.filter((p) => p.itemId === itemId).length;
+      const needsPurchase = owned <= placedCount;
+      if (needsPurchase && game.credits < def.cost) {
+        showToast(`Need ${def.cost} cr to buy ${def.name}`, 2.0);
+        audio.playBlip(210);
+        return;
+      }
+      if (needsPurchase) {
+        game.credits -= def.cost;
+        game.forceHudFlush = true;
+      }
+      const newUid = `h_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      commitHousingState((prev) => ({
+        ...prev,
+        ownedItems: needsPurchase
+          ? { ...prev.ownedItems, [itemId]: (prev.ownedItems[itemId] ?? 0) + 1 }
+          : prev.ownedItems,
+        placedItems: [
+          ...prev.placedItems,
+          {
+            uid: newUid,
+            itemId,
+            x: Number(pos.x.toFixed(2)),
+            z: Number(pos.z.toFixed(2)),
+            yaw: Number(placingYawRef.current.toFixed(2)),
+          },
+        ],
+      }));
+      audio.playQuestFanfare();
+      showToast(needsPurchase ? `Bought & placed ${def.name}` : `Placed ${def.name}`, 1.8);
+      if (needsPurchase && game.credits < def.cost) {
+        setPlacingItemId(null);
+        placingItemIdRef.current = null;
+        ensureHouseGhostMesh(null);
+      }
+    };
+
+    engineBridgeRef.current.startMoveSelectedHouseItem = () => {
+      const uid = selectedPlacedUidRef.current;
+      if (!uid || visitingOwnerIdRef.current) return;
+      const existing = housingRef.current.placedItems.find((it) => it.uid === uid);
+      if (!existing) return;
+      setPlacingMovingUid(uid);
+      placingMovingUidRef.current = uid;
+      setPlacingItemId(existing.itemId);
+      placingItemIdRef.current = existing.itemId;
+      setPlacingYaw(existing.yaw);
+      placingYawRef.current = existing.yaw;
+      setSelectedPlacedUid(null);
+      selectedPlacedUidRef.current = null;
+      ensureHouseGhostMesh(existing.itemId);
+      rebuildHouseItems();
+    };
+
+    engineBridgeRef.current.storeSelectedHouseItem = () => {
+      const uid = selectedPlacedUidRef.current;
+      if (!uid || visitingOwnerIdRef.current) return;
+      commitHousingState((prev) => ({
+        ...prev,
+        placedItems: prev.placedItems.filter((it) => it.uid !== uid),
+      }));
+      setSelectedPlacedUid(null);
+      selectedPlacedUidRef.current = null;
+      showToast('Item returned to home storage', 1.6);
+      audio.playBlip(420);
+    };
+
+    engineBridgeRef.current.clearSelectedHouseItem = () => {
+      setSelectedPlacedUid(null);
+      selectedPlacedUidRef.current = null;
+      rebuildHouseItems();
+    };
+
+    engineBridgeRef.current.resetHouseLayout = () => {
+      if (visitingOwnerIdRef.current) return;
+      commitHousingState((prev) => ({
+        ...prev,
+        placedItems: [],
+      }));
+      setSelectedPlacedUid(null);
+      selectedPlacedUidRef.current = null;
+      showToast('Cleared floor — items kept in storage', 2.0);
+      audio.playBlip(360);
+    };
+
+    engineBridgeRef.current.stashDepositCredits = (amount) => {
+      if (amount <= 0 || game.credits < amount) return;
+      game.credits -= amount;
+      game.forceHudFlush = true;
+      commitHousingState((prev) => ({ ...prev, stashCredits: prev.stashCredits + amount }));
+      audio.playBlip(580);
+    };
+
+    engineBridgeRef.current.stashWithdrawCredits = (amount) => {
+      if (amount <= 0 || housingRef.current.stashCredits < amount) return;
+      game.credits += amount;
+      game.forceHudFlush = true;
+      commitHousingState((prev) => ({ ...prev, stashCredits: prev.stashCredits - amount }));
+      audio.playBlip(640);
+    };
+
+    engineBridgeRef.current.stashDepositItem = (itemId) => {
+      if (!removeInventoryItem(itemId, 1)) return;
+      commitHousingState((prev) => {
+        const next = [...prev.stashItems];
+        const idx = next.findIndex((s) => s.id === itemId);
+        if (idx >= 0) next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+        else next.push({ id: itemId, qty: 1 });
+        return { ...prev, stashItems: next };
+      });
+      game.forceHudFlush = true;
+      audio.playBlip(540);
+    };
+
+    engineBridgeRef.current.stashWithdrawItem = (itemId) => {
+      const has = housingRef.current.stashItems.find((s) => s.id === itemId);
+      if (!has || has.qty <= 0) return;
+      addInventoryItem(itemId, 1);
+      commitHousingState((prev) => {
+        const next = prev.stashItems
+          .map((s) => (s.id === itemId ? { ...s, qty: s.qty - 1 } : s))
+          .filter((s) => s.qty > 0);
+        return { ...prev, stashItems: next };
+      });
+      game.forceHudFlush = true;
+      audio.playBlip(620);
+    };
+
+    engineBridgeRef.current.setJukeboxTrack = (track) => {
+      commitHousingState((prev) => ({ ...prev, jukeboxTrack: track }));
+      audio.playBlip(track === 'off' ? 280 : 660);
+      showToast(track === 'off' ? 'Jukebox muted' : `Jukebox: ${track.replace('_', ' ')}`, 1.8);
     };
 
     engineBridgeRef.current.getSaveSnapshot = () => buildSavePayload();
@@ -6516,20 +7651,20 @@ export default function App() {
 
     engineBridgeRef.current.saveGame = () => {
       const payload = buildSavePayload();
-      try {
-        localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+      const localOk = writeLocalSave(payload, SAVE_KEY);
+      if (localOk) {
+        localLastFingerprintRef.current = computeSaveFingerprint(payload);
         setHasSaveFile(true);
-      } catch {
-        // ignore localStorage failure in private browsing
+        setLocalSaveSummary(payload);
       }
       const activeUser = cloudUserRef.current;
       if (activeUser) {
-        setSaveFeedback('Saving to Cloud...');
-        showToast('Syncing Character to Cloud...', 1.8);
-        void persistToCloud(activeUser.uid, payload, `Saved to Cloud at ${payload.savedAt}`);
+        setSaveFeedback('Saving to Device & Cloud...');
+        showToast('Saved to Device · Syncing Cloud...', 1.8);
+        void persistToCloud(activeUser.uid, payload, `Saved to Device & Cloud (${payload.savedAt})`);
       } else {
-        setSaveFeedback(`Saved at ${payload.savedAt}`);
-        showToast('Progress Saved to Datapad', 2.0);
+        setSaveFeedback(localOk ? `Saved to device (${payload.savedAt})` : 'Device storage full');
+        showToast(localOk ? 'Progress Saved to Device' : 'Storage unavailable — export code', 2.0);
       }
     };
 
@@ -7387,7 +8522,10 @@ export default function App() {
         | 'palace_pit_lift'
         | 'palace_gate_switch'
         | 'palace_carbonite'
-        | 'palace_dungeon_crate';
+        | 'palace_dungeon_crate'
+        | 'house_door'
+        | 'house_item'
+        | 'furniture_store';
       id: string;
       pos: THREE.Vector3;
       label: string;
@@ -7568,7 +8706,64 @@ export default function App() {
         dismountLocalVehicle(true);
         return;
       }
+      if (game.zone === 'player_house' && placingItemIdRef.current && !visitingOwnerIdRef.current) {
+        engineBridgeRef.current.confirmHousePlacement?.();
+        return;
+      }
       if (!currentLockTarget) return;
+
+      if (currentLockTarget.kind === 'furniture_store') {
+        const storeId = currentLockTarget.id as 'spaceport' | 'jundland' | 'mos_espa';
+        if (FURNITURE_STORES[storeId]) {
+          audio.playBlip(620);
+          setFurnitureStoreOpenId(storeId);
+        }
+        return;
+      }
+
+      if (currentLockTarget.kind === 'house_door') {
+        const plotId = currentLockTarget.id as HousingPlotId;
+        if (HOUSING_PLOTS[plotId]) {
+          audio.playBlip(560);
+          setHouseDoorModalPlot(plotId);
+        }
+        return;
+      }
+
+      if (currentLockTarget.kind === 'house_item') {
+        if (decorateOpenRef.current && !visitingOwnerIdRef.current) {
+          setSelectedPlacedUid(currentLockTarget.id);
+          selectedPlacedUidRef.current = currentLockTarget.id;
+          rebuildHouseItems();
+          audio.playBlip(560);
+          return;
+        }
+        const placed = getActiveHouseItems().find((it) => it.uid === currentLockTarget?.id);
+        const def = placed ? HOUSE_ITEM_MAP[placed.itemId] : undefined;
+        if (def?.interactive === 'stash') {
+          if (visitingOwnerIdRef.current) {
+            showToast('Stash vault is private to the owner', 2.0);
+          } else {
+            audio.playBlip(580);
+            setStashOpen(true);
+          }
+        } else if (def?.interactive === 'droid_bay') {
+          audio.playBlip(600);
+          setDroidPickerOpen(true);
+        } else if (def?.interactive === 'jukebox') {
+          if (visitingOwnerIdRef.current) {
+            showToast('Only the homeowner can switch jukebox tracks', 2.0);
+          } else {
+            audio.playBlip(620);
+            setJukeboxOpen(true);
+          }
+        } else if (def?.interactive === 'sabacc') {
+          audio.playBlip(640);
+          setActiveSabaccTableId('sabacc_center');
+          setSabaccModalOpen(true);
+        }
+        return;
+      }
 
       if (currentLockTarget.kind === 'revive_player') {
         if (!mpClient.revivePlayer(currentLockTarget.id)) {
@@ -7660,7 +8855,19 @@ export default function App() {
         else if (currentLockTarget.id === 'casino_exit') {
           transitionToZone('spaceport', { spawnPos: [16.2, 0, 10.8], spawnYaw: Math.PI + 0.62 });
         }
-        else if (currentLockTarget.id === 'jundland_mos_espa_gate') transitionToZone('mos_espa');
+        else if (currentLockTarget.id === 'spaceport_wastes_gate') {
+          transitionToZone('jundland', {
+            spawnPos: [0, 0, 38.0],
+            spawnYaw: Math.PI,
+            toastMsg: 'Entered Jundland Wastes Dunes',
+          });
+        } else if (currentLockTarget.id === 'jundland_eisley_gate') {
+          transitionToZone('spaceport', {
+            spawnPos: [0, 0, -59.0],
+            spawnYaw: 0,
+            toastMsg: 'Returned to Mos Eisley Spaceport',
+          });
+        } else if (currentLockTarget.id === 'jundland_mos_espa_gate') transitionToZone('mos_espa');
         else if (currentLockTarget.id === 'jabba_palace_enter') transitionToZone('jabbas_palace');
         else if (currentLockTarget.id === 'jabba_palace_exit') {
           transitionToZone('jundland', {
@@ -7673,6 +8880,8 @@ export default function App() {
             spawnPos: [0, 0, -59.5],
             spawnYaw: 0,
           });
+        } else if (currentLockTarget.id === 'player_house_exit') {
+          exitHouseInternal();
         }
         return;
       }
@@ -7950,6 +9159,7 @@ export default function App() {
           setGarageModalOpen(false);
           setJawaModalOpen(false);
           setTimeTrialModalOpen(false);
+          setSatMapOpen(false);
           setPaused((p) => !p);
           return null;
         });
@@ -7974,6 +9184,22 @@ export default function App() {
             setEmoteWheelOpen(false);
             return;
           }
+          if (satMapOpenRef.current) {
+            setSatMapOpen(false);
+            return;
+          }
+          if (houseDoorModalPlotRef.current) {
+            setHouseDoorModalPlot(null);
+            return;
+          }
+          if (stashOpenRef.current) {
+            setStashOpen(false);
+            return;
+          }
+          if (jukeboxOpenRef.current) {
+            setJukeboxOpen(false);
+            return;
+          }
           setTaxiModalOpen(false);
           setBettingModalOpen(false);
           setTicketModalOpen(false);
@@ -7984,6 +9210,17 @@ export default function App() {
           setTimeTrialModalOpen(false);
           return;
         }
+        if (placingItemIdRef.current) {
+          engineBridgeRef.current.cancelHousePlacement?.();
+          return;
+        }
+        if (decorateOpenRef.current) {
+          setDecorateOpen(false);
+          setSelectedPlacedUid(null);
+          selectedPlacedUidRef.current = null;
+          rebuildHouseItems();
+          return;
+        }
         if (chatOpenRef.current) {
           setChatOpen(false);
           return;
@@ -7991,6 +9228,18 @@ export default function App() {
         setDialogue(null);
         game.activeDialogueNpcId = null;
         setPaused((p) => !p);
+        return;
+      }
+      if (code === 'KeyM' && !game.paused && startedRef.current && !hasDialogueRef.current) {
+        if (!keys[code]) {
+          e.preventDefault();
+          if (satMapOpenRef.current) {
+            setSatMapOpen(false);
+          } else if (!game.modalLocked) {
+            setSatMapOpen(true);
+          }
+        }
+        keys[code] = true;
         return;
       }
       if (game.modalLocked) return;
@@ -8191,6 +9440,17 @@ export default function App() {
           nz = (nz / dist) * maxR;
         }
         [nx, nz] = applyColliderList(nx, nz, playerRadius, cantinaCircles, cantinaBoxes);
+      } else if (zone === 'player_house') {
+        const maxR = PLAYER_HOUSE_RADIUS - 0.72;
+        const dist = Math.hypot(nx, nz);
+        const inDoorPortal = Math.abs(nx) < 1.8 && nz > 10.0;
+        if (dist > maxR && !inDoorPortal) {
+          nx = (nx / dist) * maxR;
+          nz = (nz / dist) * maxR;
+        }
+        if (!placingItemIdRef.current) {
+          [nx, nz] = applyColliderList(nx, nz, playerRadius, housePlacedColliders, []);
+        }
       } else if (zone === 'casino') {
         [nx, nz] = resolveCasinoCollisions(
           nx,
@@ -8509,6 +9769,8 @@ export default function App() {
                 setInspectedPlayerId(null);
               } else if (emoteWheelOpenRef.current) {
                 setEmoteWheelOpen(false);
+              } else if (satMapOpenRef.current) {
+                setSatMapOpen(false);
               } else if (droidPickerOpenRef.current) {
                 setDroidPickerOpen(false);
               } else {
@@ -9336,6 +10598,49 @@ export default function App() {
             palaceData.rancorRig.tail.rotation.y = Math.sin(elapsed * 2.0) * 0.22;
           }
         }
+      } else if (game.zone === 'player_house') {
+        // Animate placed home props (spinning holo-table, flickering fire brazier/lantern)
+        for (let i = 0; i < houseAnimatedProps.length; i++) {
+          const obj = houseAnimatedProps[i];
+          if (obj.name === 'spin_part') {
+            obj.rotation.y += dt * 1.1;
+          } else if (obj.name === 'flicker_flame') {
+            obj.scale.y = 0.88 + Math.sin(elapsed * 9.5 + i * 1.7) * 0.16;
+          }
+        }
+        // Update live translucent free-placement ghost preview
+        const ghostId = placingItemIdRef.current;
+        if (ghostId && !visitingOwnerIdRef.current) {
+          ensureHouseGhostMesh(ghostId);
+          const gx = THREE.MathUtils.clamp(
+            game.px + Math.sin(game.playerYaw) * 3.1,
+            -PLAYER_HOUSE_RADIUS + 1.2,
+            PLAYER_HOUSE_RADIUS - 1.2
+          );
+          const gz = THREE.MathUtils.clamp(
+            game.pz + Math.cos(game.playerYaw) * 3.1,
+            -PLAYER_HOUSE_RADIUS + 1.2,
+            PLAYER_HOUSE_RADIUS - 1.2
+          );
+          placingPosRef.current = { x: gx, z: gz };
+          houseGhostRoot.position.set(gx, 0, gz);
+          houseGhostMeshHost.rotation.y = placingYawRef.current;
+          houseGhostRoot.visible = true;
+          const valid = isHousePlacementValid(
+            gx,
+            gz,
+            ghostId,
+            housingRef.current.placedItems,
+            placingMovingUidRef.current
+          );
+          houseGhostRingMat.color.setHex(valid ? 0x22c55e : 0xef4444);
+          if (valid !== placingValidRef.current) {
+            placingValidRef.current = valid;
+            setPlacingValid(valid);
+          }
+        } else if (houseGhostRoot.visible) {
+          houseGhostRoot.visible = false;
+        }
       } else if (game.zone === 'casino') {
         for (let i = 0; i < casinoData.holoRings.length; i++) {
           const hr = casinoData.holoRings[i];
@@ -9668,8 +10973,19 @@ export default function App() {
             game.fpvPitch = THREE.MathUtils.clamp(game.fpvPitch - gp.lookY * dt * 1.45, -1.12, 0.42);
           }
         } else {
-          if (keys['KeyQ']) game.camYaw += dt * 2.2;
-          if (keys['KeyE']) game.camYaw -= dt * 2.2;
+          if (game.zone === 'player_house' && placingItemIdRef.current && !visitingOwnerIdRef.current) {
+            if (keys['KeyQ']) {
+              placingYawRef.current += dt * 1.9;
+              setPlacingYaw(placingYawRef.current);
+            }
+            if (keys['KeyE']) {
+              placingYawRef.current -= dt * 1.9;
+              setPlacingYaw(placingYawRef.current);
+            }
+          } else {
+            if (keys['KeyQ']) game.camYaw += dt * 2.2;
+            if (keys['KeyE']) game.camYaw -= dt * 2.2;
+          }
           if (gp.connected && (Math.abs(gp.lookX) > 0 || Math.abs(gp.lookY) > 0)) {
             game.camYaw -= gp.lookX * dt * 2.6;
             if (game.firstPerson) {
@@ -10034,6 +11350,18 @@ export default function App() {
             transitionToZone('spaceport', { spawnPos: [16.2, 0, 10.8], spawnYaw: Math.PI + 0.62 });
           } else if (game.zone === 'spaceport' && Math.abs(game.px) < 1.65 && game.pz >= 9.95 && game.pz <= 13.0) {
             transitionToZone('cantina', { spawnPos: [0, 0, -10.8], spawnYaw: 0 });
+          } else if (game.zone === 'spaceport' && Math.abs(game.px) < 4.8 && game.pz <= -63.8) {
+            transitionToZone('jundland', {
+              spawnPos: [0, 0, 38.0],
+              spawnYaw: Math.PI,
+              toastMsg: 'Entered Jundland Wastes Dunes',
+            });
+          } else if (game.zone === 'jundland' && Math.abs(game.px) < 4.4 && game.pz >= 47.0) {
+            transitionToZone('spaceport', {
+              spawnPos: [0, 0, -59.0],
+              spawnYaw: 0,
+              toastMsg: 'Returned to Mos Eisley Spaceport',
+            });
           } else if (game.zone === 'jundland' && Math.abs(game.px) < 3.6 && game.pz <= -63.2) {
             transitionToZone('mos_espa');
           } else if (
@@ -10913,6 +12241,13 @@ export default function App() {
             _vDesiredCam.z = (_vDesiredCam.z / camR) * 10.6;
           }
           _vDesiredCam.y = Math.min(_vDesiredCam.y, 5.2);
+        } else if (game.zone === 'player_house') {
+          const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
+          if (camR > PLAYER_HOUSE_RADIUS - 0.85) {
+            _vDesiredCam.x = (_vDesiredCam.x / camR) * (PLAYER_HOUSE_RADIUS - 0.85);
+            _vDesiredCam.z = (_vDesiredCam.z / camR) * (PLAYER_HOUSE_RADIUS - 0.85);
+          }
+          _vDesiredCam.y = Math.min(_vDesiredCam.y, 5.4);
         } else if (game.zone === 'casino') {
           const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
           if (camR > 31.8) {
@@ -11040,7 +12375,71 @@ export default function App() {
                 prompt: '[SPACE] Exit to Spaceport',
               };
             }
+          } else if (game.zone === 'player_house') {
+            const dExit = Math.hypot(PLAYER_HOUSE_EXIT_POS.x - game.px, PLAYER_HOUSE_EXIT_POS.z - game.pz);
+            if (dExit < 3.6 && dExit < bestScore) {
+              bestScore = dExit;
+              bestTarget = {
+                kind: 'door',
+                id: 'player_house_exit',
+                pos: new THREE.Vector3(PLAYER_HOUSE_EXIT_POS.x, 1.8, PLAYER_HOUSE_EXIT_POS.z),
+                label: 'Homestead Exit',
+                prompt: '[SPACE] Exit Outside',
+              };
+            }
+            if (!placingItemIdRef.current) {
+              for (const it of getActiveHouseItems()) {
+                const def = HOUSE_ITEM_MAP[it.itemId];
+                if (!def) continue;
+                const canSelect = decorateOpenRef.current && !visitingOwnerIdRef.current;
+                if (!canSelect && !def.interactive) continue;
+                const dIt = Math.hypot(it.x - game.px, it.z - game.pz);
+                const reach = Math.max(3.2, def.footprintRadius + 1.8);
+                if (dIt < reach && dIt < bestScore) {
+                  bestScore = dIt;
+                  bestTarget = {
+                    kind: 'house_item',
+                    id: it.uid,
+                    pos: new THREE.Vector3(it.x, 1.4, it.z),
+                    label: def.name,
+                    prompt: canSelect
+                      ? '[SPACE] Select / Edit Item'
+                      : def.interactive === 'stash'
+                      ? '[SPACE] Open Stash Vault'
+                      : def.interactive === 'droid_bay'
+                      ? '[SPACE] Customize Droid'
+                      : def.interactive === 'jukebox'
+                      ? '[SPACE] Open Jukebox'
+                      : '[SPACE] Play Sabacc',
+                  };
+                }
+              }
+            }
           } else if (game.zone === 'spaceport') {
+            const spPlot = HOUSING_PLOTS.spaceport;
+            const dHome = Math.hypot(spPlot.doorX - game.px, spPlot.doorZ - game.pz);
+            if (dHome < 4.5 && dHome < bestScore) {
+              bestScore = dHome;
+              bestTarget = {
+                kind: 'house_door',
+                id: 'spaceport',
+                pos: new THREE.Vector3(spPlot.doorX, 1.9, spPlot.doorZ),
+                label: spPlot.name,
+                prompt: '[SPACE] Homestead Door',
+              };
+            }
+            const spStore = FURNITURE_STORES.spaceport;
+            const dStore = Math.hypot(spStore.x - game.px, spStore.z - game.pz);
+            if (dStore < 4.2 && dStore < bestScore) {
+              bestScore = dStore;
+              bestTarget = {
+                kind: 'furniture_store',
+                id: spStore.id,
+                pos: new THREE.Vector3(spStore.x, 1.8, spStore.z),
+                label: spStore.name,
+                prompt: `[SPACE] Visit ${spStore.name}`,
+              };
+            }
             const dDoor = Math.hypot(0 - game.px, 10.6 - game.pz);
             if (game.pz <= 14.5 && dDoor < 4.2 && dDoor < bestScore) {
               bestScore = dDoor;
@@ -11055,7 +12454,7 @@ export default function App() {
 
             // Spaceport City Gate Speeder Taxi Stand
             const dTaxi = Math.hypot(24.0 - game.px, 10.5 - game.pz);
-            if (dTaxi < 4.3 && dTaxi < bestScore) {
+            if (dTaxi < 5.4 && dTaxi < bestScore) {
               bestScore = dTaxi;
               bestTarget = {
                 kind: 'taxi',
@@ -11063,6 +12462,19 @@ export default function App() {
                 pos: new THREE.Vector3(24.0, 1.7, 10.0),
                 label: 'City Gate Speeder Taxi',
                 prompt: '[SPACE / USE] Dispatch Board',
+              };
+            }
+
+            // North Dune Canyon Gate (Walk directly to Jundland Wastes)
+            const dNorthDunes = Math.hypot(0 - game.px, -64.5 - game.pz);
+            if (dNorthDunes < 5.6 && dNorthDunes < bestScore) {
+              bestScore = dNorthDunes;
+              bestTarget = {
+                kind: 'door',
+                id: 'spaceport_wastes_gate',
+                pos: new THREE.Vector3(0, getDesertHeight(0, -64.5) + 2.2, -64.5),
+                label: 'Jundland Wastes Dune Gate',
+                prompt: '[SPACE / USE] Enter Jundland Dunes',
               };
             }
 
@@ -11140,6 +12552,18 @@ export default function App() {
               }
             }
           } else if (game.zone === 'jundland') {
+            const jlStore = FURNITURE_STORES.jundland;
+            const dStore = Math.hypot(jlStore.x - game.px, jlStore.z - game.pz);
+            if (dStore < 4.2 && dStore < bestScore) {
+              bestScore = dStore;
+              bestTarget = {
+                kind: 'furniture_store',
+                id: jlStore.id,
+                pos: new THREE.Vector3(jlStore.x, getJundlandHeight(jlStore.x, jlStore.z) + 1.8, jlStore.z),
+                label: jlStore.name,
+                prompt: `[SPACE] Visit ${jlStore.name}`,
+              };
+            }
             // South Outpost Taxi Stand
             const dSouthTaxi = Math.hypot(-6.5 - game.px, 40.5 - game.pz);
             if (dSouthTaxi < 4.6 && dSouthTaxi < bestScore) {
@@ -11163,6 +12587,19 @@ export default function App() {
                 pos: new THREE.Vector3(8.2, getJundlandHeight(8.2, -57.5) + 1.8, -57.5),
                 label: 'Desert Skipper Shuttle',
                 prompt: '[SPACE / USE] Dispatch Board',
+              };
+            }
+
+            // South Mos Eisley City Return Gate
+            const dEisleyGate = Math.hypot(0 - game.px, 46.5 - game.pz);
+            if (dEisleyGate < 5.6 && dEisleyGate < bestScore) {
+              bestScore = dEisleyGate;
+              bestTarget = {
+                kind: 'door',
+                id: 'jundland_eisley_gate',
+                pos: new THREE.Vector3(0, getJundlandHeight(0, 46.5) + 2.2, 46.5),
+                label: 'Mos Eisley City Gate',
+                prompt: '[SPACE / USE] Return to Mos Eisley',
               };
             }
 
@@ -11388,6 +12825,18 @@ export default function App() {
               }
             }
           } else if (game.zone === 'mos_espa') {
+            const meStore = FURNITURE_STORES.mos_espa;
+            const dStore = Math.hypot(meStore.x - game.px, meStore.z - game.pz);
+            if (dStore < 4.2 && dStore < bestScore) {
+              bestScore = dStore;
+              bestTarget = {
+                kind: 'furniture_store',
+                id: meStore.id,
+                pos: new THREE.Vector3(meStore.x, getMosEspaHeight(meStore.x, meStore.z) + 1.8, meStore.z),
+                label: meStore.name,
+                prompt: `[SPACE] Visit ${meStore.name}`,
+              };
+            }
             // Ground-Floor Podrace Bookie & Betting Terminal
             const dBookie = Math.hypot(-4.6 - game.px, 49.5 - game.pz);
             if (dBookie < 4.5 && dBookie < bestScore) {
@@ -11437,6 +12886,20 @@ export default function App() {
                 pos: new THREE.Vector3(0, 2.0, 89.5),
                 label: 'Jundland Canyon Gate',
                 prompt: '[SPACE / USE] Return to Wastes',
+              };
+            }
+
+            // Mos Espa Homestead Plot Door
+            const mePlot = HOUSING_PLOTS.mos_espa;
+            const dMeHome = Math.hypot(mePlot.doorX - game.px, mePlot.doorZ - game.pz);
+            if (dMeHome < 4.6 && dMeHome < bestScore) {
+              bestScore = dMeHome;
+              bestTarget = {
+                kind: 'house_door',
+                id: 'mos_espa',
+                pos: new THREE.Vector3(mePlot.doorX, 1.9, mePlot.doorZ),
+                label: mePlot.name,
+                prompt: '[SPACE] Homestead Door',
               };
             }
           }
@@ -11619,216 +13082,792 @@ export default function App() {
 
         const questDist = Math.round(Math.hypot(qx - game.px, qz - game.pz));
 
-        // Build Radar Blips rotated to camera yaw
+        // Build unified satellite map markers (single source of truth for BOTH full map & circular HUD radar)
         const radarRadius = game.zone === 'jundland' ? (game.hasRadarUpgrade ? 120 : 80) : 40;
-        const cosY = Math.cos(-game.camYaw);
-        const sinY = Math.sin(-game.camYaw);
-        const toRadar = (wx: number, wz: number, clampEdge = false): [number, number, boolean] => {
-          const dx = wx - game.px;
-          const dz = wz - game.pz;
-          const rx = (dx * cosY - dz * sinY) / radarRadius;
-          const rz = (dx * sinY + dz * cosY) / radarRadius;
-          const mag = Math.hypot(rx, rz);
-          if (mag > 0.92 && clampEdge) {
-            return [(rx / mag) * 0.9, (rz / mag) * 0.9, true];
-          }
-          return [rx, rz, false];
-        };
+        const mapMarkers: SatMapMarker[] = [];
 
-        const blips: RadarBlip[] = [];
         Object.values(NPCS).forEach((n) => {
           if (n.zone !== game.zone) return;
           if (game.zone === 'jabbas_palace' && Math.abs(n.pos[1] - game.py) > 4.0) return;
           if (n.id === 'droid_vendor') {
-            const [rx, rz, clamped] = toRadar(n.pos[0], n.pos[2], true);
-            blips.push({ x: rx, z: rz, color: '#a855f7', kind: 'droid_vendor', clamped });
+            mapMarkers.push({
+              id: `npc_${n.id}`,
+              zone: game.zone,
+              x: n.pos[0],
+              z: n.pos[2],
+              label: n.name,
+              subtitle: n.title,
+              color: '#a855f7',
+              kind: 'droid_vendor',
+              group: 'npcs',
+              clampOnRadar: true,
+              priority: 5,
+            });
             return;
           }
-          const [rx, rz] = toRadar(n.pos[0], n.pos[2]);
-          if (Math.hypot(rx, rz) <= 0.95) {
-            blips.push({ x: rx, z: rz, color: '#38bdf8', kind: 'npc' });
-          }
+          mapMarkers.push({
+            id: `npc_${n.id}`,
+            zone: game.zone,
+            x: n.pos[0],
+            z: n.pos[2],
+            label: n.name,
+            subtitle: n.title,
+            color: '#38bdf8',
+            kind: 'npc',
+            group: 'npcs',
+            priority: 3,
+          });
         });
 
         if (game.zone === 'spaceport' || game.zone === 'jundland') {
           const activeEnemies = game.zone === 'spaceport' ? enemies : jundlandData.enemies;
           activeEnemies.forEach((e) => {
             if (!e.alive) return;
-            const [rx, rz] = toRadar(e.x, e.z);
-            if (Math.hypot(rx, rz) <= 0.95) {
-              blips.push({ x: rx, z: rz, color: '#ef4444', kind: 'enemy' });
-            }
+            mapMarkers.push({
+              id: `enemy_${e.id}`,
+              zone: game.zone,
+              x: e.x,
+              z: e.z,
+              label: e.name ?? 'Hostile',
+              subtitle: 'Active threat',
+              color: '#ef4444',
+              kind: 'enemy',
+              group: 'threats',
+              priority: 4,
+            });
           });
           if (game.zone === 'jundland' && kraytBossState.alive) {
-            const [bx, bz, bClamped] = toRadar(kraytBossState.x, kraytBossState.z, true);
-            blips.push({ x: bx, z: bz, color: '#f97316', kind: 'enemy', clamped: bClamped });
+            mapMarkers.push({
+              id: 'boss_krayt',
+              zone: 'jundland',
+              x: kraytBossState.x,
+              z: kraytBossState.z,
+              label: kraytBossState.name,
+              subtitle: 'World Boss',
+              color: '#f97316',
+              kind: 'enemy',
+              group: 'threats',
+              clampOnRadar: true,
+              priority: 8,
+            });
           }
           lootDropVisuals.forEach((entry) => {
             if (entry.zone !== game.zone) return;
-            const [lx, lz, lClamped] = toRadar(entry.dto.x, entry.dto.z, true);
-            blips.push({
-              x: lx,
-              z: lz,
+            mapMarkers.push({
+              id: `loot_${entry.dto.id}`,
+              zone: game.zone,
+              x: entry.dto.x,
+              z: entry.dto.z,
+              label: entry.dto.rarity === 'raid' ? 'Raid Loot Crate' : 'Loot Drop',
+              subtitle: 'Collect before expiry',
               color: entry.dto.rarity === 'raid' ? '#fbbf24' : '#34d399',
               kind: 'loot',
-              clamped: lClamped,
+              group: 'loot',
+              clampOnRadar: true,
+              priority: 6,
             });
           });
         }
 
-        // Zone-specific Taxi, Gate, Bookie & Seat Radar Icons
+        // Zone-specific Taxi, Gate, Casino, Palace & Landmark Markers
         if (game.zone === 'cantina') {
-          const [dxDoor, dzDoor] = toRadar(0, -13.5, true);
-          blips.push({ x: dxDoor, z: dzDoor, color: '#f59e0b', kind: 'door' });
+          mapMarkers.push({
+            id: 'cantina_exit',
+            zone: 'cantina',
+            x: 0,
+            z: -13.5,
+            label: 'Exit to Mos Eisley',
+            subtitle: 'Spaceport Courtyard',
+            color: '#f59e0b',
+            kind: 'door',
+            group: 'transit',
+            clampOnRadar: true,
+            priority: 6,
+            quickTravelDest: 'spaceport',
+          });
         } else if (game.zone === 'spaceport') {
-          const [dxDoor, dzDoor] = toRadar(0, 12.4, true);
-          blips.push({ x: dxDoor, z: dzDoor, color: '#f59e0b', kind: 'door' });
-          const [tx, tz, tClamp] = toRadar(24.5, 10.5, true);
-          blips.push({ x: tx, z: tz, color: '#2dd4bf', kind: 'taxi', clamped: tClamp });
-          const [cx, cz, cClamp] = toRadar(eisleyExpansion.casinoPortalPos.x, eisleyExpansion.casinoPortalPos.z, true);
-          blips.push({ x: cx, z: cz, color: '#10b981', kind: 'casino', clamped: cClamp });
-          const [b94x, b94z, b94Clamp] = toRadar(66, 4, true);
-          blips.push({ x: b94x, z: b94z, color: '#f59e0b', kind: 'landmark', clamped: b94Clamp });
-          const [b95x, b95z, b95Clamp] = toRadar(72, 66, true);
-          blips.push({ x: b95x, z: b95z, color: '#fb923c', kind: 'landmark', clamped: b95Clamp });
-          const [fx, fz, fClamp] = toRadar(0, 66, true);
-          blips.push({ x: fx, z: fz, color: '#38bdf8', kind: 'landmark', clamped: fClamp });
-          const [ax, az, aClamp] = toRadar(-64, 35, true);
-          blips.push({ x: ax, z: az, color: '#a855f7', kind: 'landmark', clamped: aClamp });
-          const [gx, gz, gClamp] = toRadar(0, 102, true);
-          blips.push({ x: gx, z: gz, color: '#f87171', kind: 'landmark', clamped: gClamp });
-          const [ux, uz, uClamp] = toRadar(-23.5, 12, true);
-          blips.push({ x: ux, z: uz, color: '#fbbf24', kind: 'landmark', clamped: uClamp });
+          mapMarkers.push(
+            {
+              id: 'sp_cantina_door',
+              zone: 'spaceport',
+              x: 0,
+              z: 12.4,
+              label: "Chalmun's Cantina",
+              subtitle: 'Enter tavern interior',
+              color: '#f59e0b',
+              kind: 'door',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 6,
+            },
+            {
+              id: 'sp_jundland_gate',
+              zone: 'spaceport',
+              x: 0,
+              z: -64.5,
+              label: 'Jundland Wastes Gate',
+              subtitle: 'Follow the amber canyon trail north',
+              color: '#fb923c',
+              kind: 'door',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 9,
+              quickTravelDest: 'jundland',
+            },
+            {
+              id: 'sp_taxi_stand',
+              zone: 'spaceport',
+              x: 24.5,
+              z: 10.5,
+              label: 'Speeder Taxi Stand',
+              subtitle: 'Travel to Wastes or Mos Espa',
+              color: '#2dd4bf',
+              kind: 'taxi',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 7,
+              quickTravelDest: 'jundland',
+            },
+            {
+              id: 'sp_casino_door',
+              zone: 'spaceport',
+              x: eisleyExpansion.casinoPortalPos.x,
+              z: eisleyExpansion.casinoPortalPos.z,
+              label: "Krayt's Luck Casino",
+              subtitle: 'Sabacc tables & slots',
+              color: '#10b981',
+              kind: 'casino',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 6,
+            },
+            {
+              id: 'sp_bay94',
+              zone: 'spaceport',
+              x: 66,
+              z: 4,
+              label: 'Docking Bay 94',
+              subtitle: 'Smuggler freighter pad',
+              color: '#f59e0b',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: true,
+            },
+            {
+              id: 'sp_bay95',
+              zone: 'spaceport',
+              x: 72,
+              z: 66,
+              label: 'Docking Bay 95',
+              subtitle: 'Heavy cargo slip',
+              color: '#fb923c',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: true,
+            },
+            {
+              id: 'sp_fountain',
+              zone: 'spaceport',
+              x: 0,
+              z: 66,
+              label: 'Fountain Square',
+              subtitle: 'Market plaza hub',
+              color: '#38bdf8',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: true,
+            },
+            {
+              id: 'sp_alley',
+              zone: 'spaceport',
+              x: -64,
+              z: 35,
+              label: "Smuggler's Alley",
+              subtitle: 'Shadowed western lanes',
+              color: '#a855f7',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: true,
+            },
+            {
+              id: 'sp_south_gate',
+              zone: 'spaceport',
+              x: 0,
+              z: 102,
+              label: 'South Perimeter Gate',
+              subtitle: 'Town wall checkpoint',
+              color: '#f87171',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: true,
+            },
+            {
+              id: 'sp_upper_terrace',
+              zone: 'spaceport',
+              x: -23.5,
+              z: 12,
+              label: 'Upper Terrace',
+              subtitle: 'Elevated lookout',
+              color: '#fbbf24',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: true,
+            },
+            {
+              id: 'sp_home_plot',
+              zone: 'spaceport',
+              x: HOUSING_PLOTS.spaceport.doorX,
+              z: HOUSING_PLOTS.spaceport.doorZ,
+              label: HOUSING_PLOTS.spaceport.name,
+              subtitle: housingRef.current.claimed && housingRef.current.plotId === 'spaceport' ? 'Your Homestead' : 'Claim / Relocate Plot',
+              color: '#34d399',
+              kind: 'door',
+              group: 'landmarks',
+              clampOnRadar: housingRef.current.claimed && housingRef.current.plotId === 'spaceport',
+              priority: 7,
+            }
+          );
+        } else if (game.zone === 'player_house') {
+          mapMarkers.push({
+            id: 'ph_exit',
+            zone: 'player_house',
+            x: PLAYER_HOUSE_EXIT_POS.x,
+            z: PLAYER_HOUSE_EXIT_POS.z,
+            label: 'Exit Homestead',
+            subtitle: 'Return outside',
+            color: '#f59e0b',
+            kind: 'door',
+            group: 'transit',
+            clampOnRadar: true,
+            priority: 9,
+          });
+          for (const it of getActiveHouseItems()) {
+            const def = HOUSE_ITEM_MAP[it.itemId];
+            if (!def || def.walkable) continue;
+            if (!def.interactive && def.category !== 'trophies') continue;
+            mapMarkers.push({
+              id: `ph_item_${it.uid}`,
+              zone: 'player_house',
+              x: it.x,
+              z: it.z,
+              label: def.name,
+              subtitle: def.interactive ? 'Interactive station' : 'Display trophy',
+              color: def.accentColor,
+              kind: def.interactive === 'sabacc' ? 'sabacc' : 'landmark',
+              group: def.interactive ? 'npcs' : 'landmarks',
+            });
+          }
         } else if (game.zone === 'casino') {
           if (game.py < 2.2) {
-            const [dxDoor, dzDoor] = toRadar(0, -28.0, true);
-            blips.push({ x: dxDoor, z: dzDoor, color: '#f59e0b', kind: 'door' });
+            mapMarkers.push({
+              id: 'casino_exit',
+              zone: 'casino',
+              x: 0,
+              z: -28.0,
+              label: 'Exit to Mos Eisley',
+              subtitle: 'Spaceport avenue',
+              color: '#f59e0b',
+              kind: 'door',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 6,
+            });
           }
-          for (const bar of casinoData.bars) {
-            if (Math.abs(bar.y - game.py) > 2.8) continue;
-            const [bx, bz] = toRadar(bar.x, bar.z, true);
-            blips.push({ x: bx, z: bz, color: '#22d3ee', kind: 'casino' });
-          }
-          for (const tp of casinoData.tablePositions) {
-            if (Math.abs(tp.y - game.py) > 2.8) continue;
-            const [sx, sz] = toRadar(tp.x, tp.z, true);
-            blips.push({ x: sx, z: sz, color: '#10b981', kind: 'sabacc' });
-          }
-          for (const sm of casinoData.slotMachines) {
-            if (Math.abs(sm.pos.y - game.py) > 2.8) continue;
-            const [sx, sz] = toRadar(sm.pos.x, sm.pos.z, true);
-            blips.push({ x: sx, z: sz, color: '#ec4899', kind: 'sabacc' });
-          }
+          casinoData.bars.forEach((bar, i) => {
+            if (Math.abs(bar.y - game.py) > 2.8) return;
+            mapMarkers.push({
+              id: `casino_bar_${i}`,
+              zone: 'casino',
+              x: bar.x,
+              z: bar.z,
+              label: 'Cantina Bar',
+              subtitle: 'Refreshments',
+              color: '#22d3ee',
+              kind: 'casino',
+              group: 'npcs',
+              clampOnRadar: true,
+            });
+          });
+          casinoData.tablePositions.forEach((tp, i) => {
+            if (Math.abs(tp.y - game.py) > 2.8) return;
+            mapMarkers.push({
+              id: `casino_sabacc_${i}`,
+              zone: 'casino',
+              x: tp.x,
+              z: tp.z,
+              label: `Sabacc Table ${i + 1}`,
+              subtitle: 'Play live Sabacc',
+              color: '#10b981',
+              kind: 'sabacc',
+              group: 'landmarks',
+              clampOnRadar: true,
+            });
+          });
+          casinoData.slotMachines.forEach((sm, i) => {
+            if (Math.abs(sm.pos.y - game.py) > 2.8) return;
+            mapMarkers.push({
+              id: `casino_slot_${i}`,
+              zone: 'casino',
+              x: sm.pos.x,
+              z: sm.pos.z,
+              label: 'Slot Machine',
+              subtitle: 'Try your luck',
+              color: '#ec4899',
+              kind: 'sabacc',
+              group: 'landmarks',
+              clampOnRadar: true,
+            });
+          });
         } else if (game.zone === 'jundland') {
-          const [stx, stz] = toRadar(-6.5, 40.5, true);
-          blips.push({ x: stx, z: stz, color: '#2dd4bf', kind: 'taxi' });
-          const [ntx, ntz] = toRadar(8.2, -57.5, true);
-          blips.push({ x: ntx, z: ntz, color: '#2dd4bf', kind: 'taxi' });
-          const [gx, gz] = toRadar(0, -64.0, true);
-          blips.push({ x: gx, z: gz, color: '#f59e0b', kind: 'door' });
-          for (const pad of jundlandData.garagePads) {
-            const [pxR, pzR] = toRadar(pad.x, pad.z);
-            if (Math.hypot(pxR, pzR) <= 0.95) {
-              blips.push({ x: pxR, z: pzR, color: '#38bdf8', kind: 'taxi' });
+          mapMarkers.push(
+            {
+              id: 'jw_south_taxi',
+              zone: 'jundland',
+              x: -6.5,
+              z: 40.5,
+              label: 'South Outpost Taxi',
+              subtitle: 'Travel to Mos Eisley / Mos Espa',
+              color: '#2dd4bf',
+              kind: 'taxi',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 7,
+              quickTravelDest: 'spaceport',
+            },
+            {
+              id: 'jw_eisley_gate',
+              zone: 'jundland',
+              x: 0,
+              z: 46.5,
+              label: 'Mos Eisley Gate',
+              subtitle: 'Return south to Spaceport',
+              color: '#38bdf8',
+              kind: 'door',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 8,
+              quickTravelDest: 'spaceport',
+            },
+            {
+              id: 'jw_north_taxi',
+              zone: 'jundland',
+              x: 8.2,
+              z: -57.5,
+              label: 'North Canyon Taxi',
+              subtitle: 'Fast transit terminal',
+              color: '#2dd4bf',
+              kind: 'taxi',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 6,
+              quickTravelDest: 'mos_espa',
+            },
+            {
+              id: 'jw_mos_espa_gate',
+              zone: 'jundland',
+              x: 0,
+              z: -64.0,
+              label: 'Mos Espa Arena Gate',
+              subtitle: 'Podracing stadium north',
+              color: '#f59e0b',
+              kind: 'door',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 7,
+              quickTravelDest: 'mos_espa',
             }
-          }
+          );
+          jundlandData.garagePads.forEach((pad, i) => {
+            mapMarkers.push({
+              id: `jw_garage_${i}`,
+              zone: 'jundland',
+              x: pad.x,
+              z: pad.z,
+              label: pad.name || 'Speeder Garage Pad',
+              subtitle: 'Summon or swap vehicle',
+              color: '#38bdf8',
+              kind: 'taxi',
+              group: 'transit',
+            });
+          });
           const jt = jundlandData.jawaShopTrigger;
-          const [jx, jz, jClamp] = toRadar(jt.x, jt.z, true);
-          blips.push({ x: jx, z: jz, color: '#facc15', kind: 'landmark', clamped: jClamp });
+          mapMarkers.push({
+            id: 'jw_jawa_shop',
+            zone: 'jundland',
+            x: jt.x,
+            z: jt.z,
+            label: 'Jawa Sandcrawler Shop',
+            subtitle: 'Barter scrap & upgrades',
+            color: '#facc15',
+            kind: 'landmark',
+            group: 'npcs',
+            clampOnRadar: true,
+            priority: 6,
+          });
           for (const lm of JUNDLAND_LANDMARKS) {
             const discovered = game.discoveredJundlandLandmarks.includes(lm.id);
             const alwaysPin = lm.id === 'jabba_palace' || lm.id === 'sandcrawler';
-            const [lx, lz, lClamp] = toRadar(lm.x, lm.z, alwaysPin);
-            if (alwaysPin || Math.hypot(lx, lz) <= 0.95) {
-              blips.push({
-                x: lx,
-                z: lz,
-                color: discovered ? '#fbbf24' : '#94a3b8',
-                kind: 'landmark',
-                clamped: lClamp,
-              });
-            }
+            mapMarkers.push({
+              id: `jw_lm_${lm.id}`,
+              zone: 'jundland',
+              x: lm.x,
+              z: lm.z,
+              label: lm.name,
+              subtitle: discovered ? 'Discovered landmark' : 'Unexplored landmark',
+              color: discovered ? '#fbbf24' : '#94a3b8',
+              kind: 'landmark',
+              group: 'landmarks',
+              clampOnRadar: alwaysPin,
+              discovered,
+              priority: alwaysPin ? 7 : 3,
+            });
           }
           if (game.vehicleParked && !game.vehicleState.mounted) {
-            const [vxR, vzR, vClamp] = toRadar(game.vehicleState.x, game.vehicleState.z, true);
-            blips.push({ x: vxR, z: vzR, color: '#22d3ee', kind: 'landmark', clamped: vClamp });
+            mapMarkers.push({
+              id: 'jw_parked_vehicle',
+              zone: 'jundland',
+              x: game.vehicleState.x,
+              z: game.vehicleState.z,
+              label: `Parked ${VEHICLE_SPECS[game.vehicleKind].name}`,
+              subtitle: 'Press G to summon',
+              color: '#22d3ee',
+              kind: 'landmark',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 6,
+            });
           }
           if (game.droidQuestStage < 2) {
-            const [sx, sz, sClamp] = toRadar(DROID_SHIPMENT_POS.x, DROID_SHIPMENT_POS.z, true);
-            blips.push({ x: sx, z: sz, color: '#a855f7', kind: 'droid_vendor', clamped: sClamp });
+            mapMarkers.push({
+              id: 'jw_droid_shipment',
+              zone: 'jundland',
+              x: DROID_SHIPMENT_POS.x,
+              z: DROID_SHIPMENT_POS.z,
+              label: 'Smuggled Droid Shipment',
+              subtitle: 'Quest objective',
+              color: '#a855f7',
+              kind: 'droid_vendor',
+              group: 'loot',
+              clampOnRadar: true,
+              priority: 7,
+            });
           }
-          const [ptx, ptz, ptClamp] = toRadar(TIME_TRIAL_PYLON_POS.x, TIME_TRIAL_PYLON_POS.z, false);
-          if (Math.hypot(ptx, ptz) <= 0.95) {
-            blips.push({ x: ptx, z: ptz, color: '#22d3ee', kind: 'time_trial', clamped: ptClamp });
-          }
+          mapMarkers.push({
+            id: 'jw_time_trial',
+            zone: 'jundland',
+            x: TIME_TRIAL_PYLON_POS.x,
+            z: TIME_TRIAL_PYLON_POS.z,
+            label: 'Canyon Time Trial Start',
+            subtitle: 'Race speeder or swoop',
+            color: '#22d3ee',
+            kind: 'time_trial',
+            group: 'landmarks',
+            priority: 4,
+          });
           if (game.timeTrial.active) {
             const gDef = TIME_TRIAL_GATES[game.timeTrial.gateIndex];
             if (gDef) {
-              const [gxR, gzR, gClamp] = toRadar(gDef.x, gDef.z, true);
-              blips.push({ x: gxR, z: gzR, color: '#38bdf8', kind: 'quest', clamped: gClamp });
+              mapMarkers.push({
+                id: 'jw_tt_gate',
+                zone: 'jundland',
+                x: gDef.x,
+                z: gDef.z,
+                label: gDef.label,
+                subtitle: `Gate ${game.timeTrial.gateIndex + 1}/${TIME_TRIAL_GATES.length}`,
+                color: '#38bdf8',
+                kind: 'quest',
+                group: 'landmarks',
+                clampOnRadar: true,
+                priority: 10,
+              });
             }
           }
           if (game.carkoonBountyStage === 1) {
-            const [bxR, bzR, bClamp] = toRadar(CARKOON_STRONGBOX_POS.x, CARKOON_STRONGBOX_POS.z, true);
-            blips.push({ x: bxR, z: bzR, color: '#f59e0b', kind: 'loot', clamped: bClamp });
+            mapMarkers.push({
+              id: 'jw_carkoon_box',
+              zone: 'jundland',
+              x: CARKOON_STRONGBOX_POS.x,
+              z: CARKOON_STRONGBOX_POS.z,
+              label: 'Carkoon Strongbox',
+              subtitle: 'Recover bounty ledger',
+              color: '#f59e0b',
+              kind: 'loot',
+              group: 'loot',
+              clampOnRadar: true,
+              priority: 8,
+            });
           } else if (game.carkoonBountyStage === 0 || game.carkoonBountyStage === 2) {
-            const [wxR, wzR, wClamp] = toRadar(JABBA_WARDEN_POS.x, JABBA_WARDEN_POS.z, true);
-            blips.push({ x: wxR, z: wzR, color: '#38bdf8', kind: 'npc', clamped: wClamp });
+            mapMarkers.push({
+              id: 'jw_jabba_warden',
+              zone: 'jundland',
+              x: JABBA_WARDEN_POS.x,
+              z: JABBA_WARDEN_POS.z,
+              label: "Jabba's Warden",
+              subtitle: 'Carkoon bounty contract',
+              color: '#38bdf8',
+              kind: 'npc',
+              group: 'npcs',
+              clampOnRadar: true,
+              priority: 7,
+            });
           }
-          const [pdrx, pdrz, pdClamp] = toRadar(JABBA_PALACE_DOOR_POS.x, JABBA_PALACE_DOOR_POS.z, false);
-          if (Math.hypot(pdrx, pdrz) <= 0.95) {
-            blips.push({ x: pdrx, z: pdrz, color: '#f59e0b', kind: 'door', clamped: pdClamp });
-          }
+          mapMarkers.push({
+            id: 'jw_palace_door',
+            zone: 'jundland',
+            x: JABBA_PALACE_DOOR_POS.x,
+            z: JABBA_PALACE_DOOR_POS.z,
+            label: "Jabba's Palace Gate",
+            subtitle: 'Massive blast door entrance',
+            color: '#f59e0b',
+            kind: 'door',
+            group: 'transit',
+            priority: 7,
+          });
+          mapMarkers.push({
+            id: 'jw_home_plot',
+            zone: 'jundland',
+            x: HOUSING_PLOTS.jundland.doorX,
+            z: HOUSING_PLOTS.jundland.doorZ,
+            label: HOUSING_PLOTS.jundland.name,
+            subtitle: housingRef.current.claimed && housingRef.current.plotId === 'jundland' ? 'Your Homestead' : 'Claim / Relocate Plot',
+            color: '#34d399',
+            kind: 'door',
+            group: 'landmarks',
+            clampOnRadar: housingRef.current.claimed && housingRef.current.plotId === 'jundland',
+            priority: 7,
+          });
         } else if (game.zone === 'jabbas_palace') {
           if (game.py >= -3.5) {
-            const [ex, ez, eClamp] = toRadar(PALACE_EXIT_PORTAL_POS.x, PALACE_EXIT_PORTAL_POS.z, true);
-            blips.push({ x: ex, z: ez, color: '#f59e0b', kind: 'door', clamped: eClamp });
-            const [grx, grz] = toRadar(PALACE_PIT_GRATE_POS.x, PALACE_PIT_GRATE_POS.z);
-            blips.push({ x: grx, z: grz, color: '#ef4444', kind: 'landmark' });
-            const [cbx, cbz] = toRadar(PALACE_HAN_CARBONITE_POS.x, PALACE_HAN_CARBONITE_POS.z);
-            blips.push({ x: cbx, z: cbz, color: '#38bdf8', kind: 'landmark' });
+            mapMarkers.push(
+              {
+                id: 'jp_exit',
+                zone: 'jabbas_palace',
+                x: PALACE_EXIT_PORTAL_POS.x,
+                z: PALACE_EXIT_PORTAL_POS.z,
+                label: 'Exit to Jundland Wastes',
+                subtitle: 'Main blast door',
+                color: '#f59e0b',
+                kind: 'door',
+                group: 'transit',
+                clampOnRadar: true,
+                priority: 8,
+                quickTravelDest: 'jundland',
+              },
+              {
+                id: 'jp_grate',
+                zone: 'jabbas_palace',
+                x: PALACE_PIT_GRATE_POS.x,
+                z: PALACE_PIT_GRATE_POS.z,
+                label: 'Rancor Trapdoor Grate',
+                subtitle: 'Leads to lower pit',
+                color: '#ef4444',
+                kind: 'landmark',
+                group: 'landmarks',
+                priority: 5,
+              },
+              {
+                id: 'jp_han',
+                zone: 'jabbas_palace',
+                x: PALACE_HAN_CARBONITE_POS.x,
+                z: PALACE_HAN_CARBONITE_POS.z,
+                label: 'Han in Carbonite',
+                subtitle: 'Throne room trophy',
+                color: '#38bdf8',
+                kind: 'landmark',
+                group: 'landmarks',
+                priority: 5,
+              }
+            );
             if (!game.palaceCrateLooted) {
-              const [dcx, dcz] = toRadar(PALACE_DUNGEON_CRATE_POS.x, PALACE_DUNGEON_CRATE_POS.z);
-              blips.push({ x: dcx, z: dcz, color: '#34d399', kind: 'loot' });
+              mapMarkers.push({
+                id: 'jp_dungeon_crate',
+                zone: 'jabbas_palace',
+                x: PALACE_DUNGEON_CRATE_POS.x,
+                z: PALACE_DUNGEON_CRATE_POS.z,
+                label: 'Dungeon Supply Crate',
+                subtitle: 'Salvage in EV-9D9 bay',
+                color: '#34d399',
+                kind: 'loot',
+                group: 'loot',
+                priority: 6,
+              });
             }
           } else {
-            const [lx, lz, lClamp] = toRadar(PALACE_PIT_LIFT_POS.x, PALACE_PIT_LIFT_POS.z, true);
-            blips.push({ x: lx, z: lz, color: '#38bdf8', kind: 'door', clamped: lClamp });
-            const [gx, gz] = toRadar(PALACE_GATE_SWITCH_POS.x, PALACE_GATE_SWITCH_POS.z);
-            blips.push({ x: gx, z: gz, color: '#22c55e', kind: 'landmark' });
+            mapMarkers.push(
+              {
+                id: 'jp_lift',
+                zone: 'jabbas_palace',
+                x: PALACE_PIT_LIFT_POS.x,
+                z: PALACE_PIT_LIFT_POS.z,
+                label: 'Pit Escape Lift',
+                subtitle: 'Return to throne room',
+                color: '#38bdf8',
+                kind: 'door',
+                group: 'transit',
+                clampOnRadar: true,
+                priority: 8,
+              },
+              {
+                id: 'jp_gate_switch',
+                zone: 'jabbas_palace',
+                x: PALACE_GATE_SWITCH_POS.x,
+                z: PALACE_GATE_SWITCH_POS.z,
+                label: 'Portcullis Switch',
+                subtitle: 'Drop gate onto Rancor',
+                color: '#22c55e',
+                kind: 'landmark',
+                group: 'landmarks',
+                priority: 7,
+              }
+            );
             if (rancorState.alive) {
-              const [rxR, rzR, rClamp] = toRadar(rancorState.x, rancorState.z, true);
-              blips.push({ x: rxR, z: rzR, color: '#ef4444', kind: 'enemy', clamped: rClamp });
+              mapMarkers.push({
+                id: 'jp_rancor',
+                zone: 'jabbas_palace',
+                x: rancorState.x,
+                z: rancorState.z,
+                label: rancorState.name,
+                subtitle: 'Pit Boss',
+                color: '#ef4444',
+                kind: 'enemy',
+                group: 'threats',
+                clampOnRadar: true,
+                priority: 9,
+              });
             }
           }
         } else if (game.zone === 'mos_espa') {
-          const [bx, bz, bClamp] = toRadar(-4.6, 49.5, true);
-          blips.push({ x: bx, z: bz, color: '#38bdf8', kind: 'bookie', clamped: bClamp });
-          const [kx, kz, kClamp] = toRadar(4.6, 49.5, true);
-          blips.push({ x: kx, z: kz, color: '#c084fc', kind: 'ticket', clamped: kClamp });
-          const [tx, tz, tClamp] = toRadar(10.5, 75.5, true);
-          blips.push({ x: tx, z: tz, color: '#2dd4bf', kind: 'taxi', clamped: tClamp });
-          const [gx, gz, gClamp] = toRadar(0, 89.5, true);
-          blips.push({ x: gx, z: gz, color: '#f59e0b', kind: 'door', clamped: gClamp });
+          mapMarkers.push(
+            {
+              id: 'me_bookie',
+              zone: 'mos_espa',
+              x: -4.6,
+              z: 49.5,
+              label: 'Podrace Bookie',
+              subtitle: 'Place race wagers',
+              color: '#38bdf8',
+              kind: 'bookie',
+              group: 'npcs',
+              clampOnRadar: true,
+              priority: 6,
+            },
+            {
+              id: 'me_tickets',
+              zone: 'mos_espa',
+              x: 4.6,
+              z: 49.5,
+              label: 'Ticket Kiosk',
+              subtitle: 'Spectator box seats',
+              color: '#c084fc',
+              kind: 'ticket',
+              group: 'npcs',
+              clampOnRadar: true,
+              priority: 6,
+            },
+            {
+              id: 'me_taxi',
+              zone: 'mos_espa',
+              x: 10.5,
+              z: 75.5,
+              label: 'Arena Taxi Stand',
+              subtitle: 'Travel to Mos Eisley / Wastes',
+              color: '#2dd4bf',
+              kind: 'taxi',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 7,
+              quickTravelDest: 'spaceport',
+            },
+            {
+              id: 'me_gate',
+              zone: 'mos_espa',
+              x: 0,
+              z: 89.5,
+              label: 'Return Gate',
+              subtitle: 'Back to Jundland Wastes',
+              color: '#f59e0b',
+              kind: 'door',
+              group: 'transit',
+              clampOnRadar: true,
+              priority: 8,
+              quickTravelDest: 'jundland',
+            },
+            {
+              id: 'me_home_plot',
+              zone: 'mos_espa',
+              x: HOUSING_PLOTS.mos_espa.doorX,
+              z: HOUSING_PLOTS.mos_espa.doorZ,
+              label: HOUSING_PLOTS.mos_espa.name,
+              subtitle: housingRef.current.claimed && housingRef.current.plotId === 'mos_espa' ? 'Your Homestead' : 'Claim / Relocate Plot',
+              color: '#34d399',
+              kind: 'door',
+              group: 'landmarks',
+              clampOnRadar: housingRef.current.claimed && housingRef.current.plotId === 'mos_espa',
+              priority: 7,
+            }
+          );
         }
 
-        const [qrx, qrz, qClamped] = toRadar(qx, qz, true);
-        blips.push({ x: qrx, z: qrz, color: '#fde047', kind: 'quest', clamped: qClamped });
+        // Active Quest Objective marker
+        mapMarkers.push({
+          id: 'active_quest',
+          zone: game.zone,
+          x: qx,
+          z: qz,
+          label: questTitle,
+          subtitle: questText,
+          color: '#fde047',
+          kind: 'quest',
+          group: 'landmarks',
+          clampOnRadar: true,
+          priority: 11,
+        });
 
-        // Broadcast local state to WebSocket room & draw remote player radar blips
+        // Player-placed custom Waypoint marker (synced to radar & map)
+        const activeWp = mapWaypointRef.current;
+        if (activeWp && activeWp.zone === game.zone) {
+          mapMarkers.push({
+            id: 'custom_waypoint',
+            zone: activeWp.zone,
+            x: activeWp.x,
+            z: activeWp.z,
+            label: activeWp.label,
+            subtitle: 'Custom Waypoint',
+            color: '#22d3ee',
+            kind: 'waypoint',
+            group: 'landmarks',
+            clampOnRadar: true,
+            priority: 12,
+          });
+        }
+
+        // Broadcast local state to WebSocket room & include remote player markers
         mpClient.sendUpdate(getLocalSyncSnap());
         remoteActors.forEach((entry) => {
           if (entry.state.zone !== game.zone) return;
           const isDown = Boolean(entry.state.downed || entry.state.hp <= 0);
-          const [prx, prz, pClamped] = toRadar(entry.rx, entry.rz, true);
-          blips.push({
-            x: prx,
-            z: prz,
+          mapMarkers.push({
+            id: `player_${entry.state.id}`,
+            zone: game.zone,
+            x: entry.rx,
+            z: entry.rz,
+            label: entry.state.name || 'Spacer',
+            subtitle: isDown ? 'Downed — Revive' : getClassDef(entry.state.classId).name,
             color: isDown ? '#f43f5e' : getClassDef(entry.state.classId).boltColorCss,
             kind: isDown ? 'revive' : 'player',
-            clamped: pClamped,
+            group: 'npcs',
+            clampOnRadar: true,
+            priority: 9,
           });
         });
+
+        const blips = projectMarkersToRadarBlips(
+          mapMarkers,
+          game.px,
+          game.pz,
+          game.camYaw,
+          radarRadius
+        );
 
         const bactaEntry = game.inventory.find((i) => i.id === 'bacta_vial');
 
@@ -11923,6 +13962,7 @@ export default function App() {
           questDist,
           discoveredMosEspa: game.discoveredMosEspa,
           discoveredDistricts: [...game.discoveredDistricts],
+          discoveredJundlandLandmarks: [...game.discoveredJundlandLandmarks],
           districtBanner: game.zone === 'spaceport' ? game.districtBanner : null,
           hasFreeTaxiPass: hasFreeTaxiPass(),
           taxiFare: hasFreeTaxiPass() ? 0 : computeTaxiFare(15, game.companionDroid),
@@ -11940,6 +13980,37 @@ export default function App() {
           },
           inventory: game.inventory.map((i) => ({ ...i })),
           radarBlips: blips,
+          mapMarkers,
+          playerPos: [game.px, game.py, game.pz],
+          camYaw: game.camYaw,
+          radarRadius,
+          playerTrail: (() => {
+            if (playerTrailZoneRef.current !== game.zone) {
+              playerTrailZoneRef.current = game.zone;
+              playerTrailRef.current = [{ x: game.px, z: game.pz }];
+            } else {
+              const tr = playerTrailRef.current;
+              const last = tr[tr.length - 1];
+              if (!last || Math.hypot(game.px - last.x, game.pz - last.z) >= 2.2) {
+                tr.push({ x: game.px, z: game.pz });
+                if (tr.length > 36) tr.shift();
+              }
+            }
+            return [...playerTrailRef.current];
+          })(),
+          livePodracers:
+            game.zone === 'mos_espa'
+              ? podraceCtrl.racers.map((r) => ({
+                  id: r.spec.id,
+                  name: r.spec.name,
+                  x: r.pos.x,
+                  z: r.pos.z,
+                  rank: r.rank,
+                  color: `#${r.spec.primaryHex.toString(16).padStart(6, '0')}`,
+                  dnf: r.dnf,
+                  boosting: r.boostTimer > 0,
+                }))
+              : [],
           vehicle:
             game.zone === 'jundland' && game.vehicleState.mounted
               ? {
@@ -12342,14 +14413,24 @@ export default function App() {
               onPointerDown={(e) => e.stopPropagation()}
             >
               {!radarOpen ? (
-                <button
-                  onClick={() => setRadarOpen(true)}
-                  className="bg-[#120c08]/88 hover:bg-[#1e140e] border border-amber-700/65 px-2.5 py-1 text-[10px] sm:text-[11px] font-hud-mono text-amber-200 flex items-center gap-1.5 shadow-md cursor-pointer"
-                >
-                  <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  <span>Radar</span>
-                  <span className="text-[9px] text-amber-300/80">▾</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setSatMapOpen(true)}
+                    title="Open Satellite Map (M)"
+                    className="bg-[#120c08]/88 hover:bg-[#1e140e] border border-cyan-600/65 px-2 py-1 text-[10px] sm:text-[11px] font-hud-mono text-cyan-200 flex items-center gap-1 shadow-md cursor-pointer"
+                  >
+                    <span>Map</span>
+                    <span className="text-[9px] text-cyan-300/75">[M]</span>
+                  </button>
+                  <button
+                    onClick={() => setRadarOpen(true)}
+                    className="bg-[#120c08]/88 hover:bg-[#1e140e] border border-amber-700/65 px-2.5 py-1 text-[10px] sm:text-[11px] font-hud-mono text-amber-200 flex items-center gap-1.5 shadow-md cursor-pointer"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-amber-400" />
+                    <span>Radar</span>
+                    <span className="text-[9px] text-amber-300/80">▾</span>
+                  </button>
+                </div>
               ) : (
                 <div className="relative w-24 h-24 sm:w-28 sm:h-28 bg-[#120c08]/92 border border-amber-700/75 rounded-full flex items-center justify-center shadow-xl">
                   <button
@@ -12359,16 +14440,35 @@ export default function App() {
                   >
                     ×
                   </button>
-                  <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full border border-amber-600/35 overflow-hidden">
-                    <div className="absolute inset-x-0 top-1/2 h-px bg-amber-600/20" />
-                    <div className="absolute inset-y-0 left-1/2 w-px bg-amber-600/20" />
-                    <div className="absolute inset-3 rounded-full border border-amber-600/20" />
-                    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-b-[9px] border-b-amber-100" />
-                    {hud.radarBlips.map((b, i) => (
+                  <button
+                    type="button"
+                    onClick={() => setSatMapOpen(true)}
+                    title="Open Full Satellite Map (M)"
+                    className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 z-10 px-2 py-0.5 rounded-sm bg-[#0d1c22]/95 hover:bg-cyan-900/90 border border-cyan-500/75 text-[8px] font-hud-mono tracking-wider text-cyan-200 uppercase shadow cursor-pointer"
+                  >
+                    Map · M
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSatMapOpen(true)}
+                    title="Click to expand Satellite Map (M)"
+                    className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full border border-amber-600/50 overflow-hidden cursor-pointer p-0 bg-[#0d0805]"
+                  >
+                    <canvas
+                      ref={radarCanvasRef}
+                      className="absolute inset-0 w-full h-full pointer-events-none"
+                    />
+                    <div className="absolute inset-x-0 top-1/2 h-px bg-amber-300/18 pointer-events-none" />
+                    <div className="absolute inset-y-0 left-1/2 w-px bg-amber-300/18 pointer-events-none" />
+                    <div className="absolute inset-3 rounded-full border border-amber-300/18 pointer-events-none" />
+                    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0 h-0 border-l-[4px] border-l-transparent border-r-[4px] border-r-transparent border-b-[8px] border-b-amber-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] z-10 pointer-events-none" />
+                    {hud.radarBlips.map((b) => (
                       <div
-                        key={i}
-                        className={`absolute -translate-x-1/2 -translate-y-1/2 ${
-                          b.kind === 'quest' || b.kind === 'loot'
+                        key={b.id}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none ${
+                          b.kind === 'waypoint'
+                            ? 'w-2.5 h-2.5 rotate-45 border border-white shadow-[0_0_6px_#22d3ee] z-10'
+                            : b.kind === 'quest' || b.kind === 'loot'
                             ? 'w-2.5 h-2.5 rotate-45 border border-black'
                             : b.kind === 'time_trial'
                             ? 'w-2.5 h-2.5 rotate-45 border border-cyan-950'
@@ -12391,7 +14491,7 @@ export default function App() {
                         }}
                       />
                     ))}
-                  </div>
+                  </button>
                 </div>
               )}
 
@@ -13271,6 +15371,39 @@ export default function App() {
                 >
                   Options {quickBarOpen ? '▾' : '▲'}
                 </button>
+                {hud.zone === 'player_house' && (
+                  <>
+                    {!visitingOwnerId ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDecorateOpen((d) => {
+                            if (d) engineBridgeRef.current.cancelHousePlacement?.();
+                            return !d;
+                          });
+                        }}
+                        className={`px-2 py-1 border text-[10px] sm:text-[11px] font-hud-mono cursor-pointer ${
+                          decorateOpen
+                            ? 'bg-emerald-700/90 border-emerald-300 text-white'
+                            : 'bg-[#160f0a]/90 border-emerald-500/70 text-emerald-200 hover:bg-emerald-900/50'
+                        }`}
+                      >
+                        {decorateOpen ? 'Done' : 'Decorate'}
+                      </button>
+                    ) : (
+                      <div className="px-2 py-1 bg-cyan-950/90 border border-cyan-400/70 text-[10px] font-hud-mono text-cyan-100">
+                        Visiting {friendHouses.find((h) => h.ownerId === visitingOwnerId)?.ownerName ?? 'Friend'}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => engineBridgeRef.current.exitHouse?.()}
+                      className="px-2 py-1 bg-[#160f0a]/90 border border-amber-500/70 text-[10px] sm:text-[11px] font-hud-mono text-amber-200 hover:bg-amber-900/50 cursor-pointer"
+                    >
+                      Exit
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={() => setPaused((p) => !p)}
                   className="px-2.5 py-1 bg-[#160f0a]/90 border border-amber-600/70 text-[10px] sm:text-[11px] font-hud-mono text-amber-100 hover:bg-amber-800/60 cursor-pointer flex items-center gap-1.5"
@@ -13284,7 +15417,7 @@ export default function App() {
             </div>
 
             {/* Room / Zone / Party Chat & Emote Strip */}
-            {!dialogue && !paused && !taxiModalOpen && !bettingModalOpen && !ticketModalOpen && !sabaccModalOpen && !droidPickerOpen && !tradeSession && !garageModalOpen && !jawaModalOpen && !timeTrialModalOpen && (
+            {!dialogue && !paused && !taxiModalOpen && !bettingModalOpen && !ticketModalOpen && !sabaccModalOpen && !droidPickerOpen && !tradeSession && !garageModalOpen && !jawaModalOpen && !timeTrialModalOpen && !satMapOpen && !houseDoorModalPlot && !stashOpen && !jukeboxOpen && !decorateOpen && (
               <ChatOverlay
                 connected={mpStatus === 'connected'}
                 hasParty={Boolean(partyId)}
@@ -13373,7 +15506,7 @@ export default function App() {
                     ]
                   ).map((dest) => {
                     const isCurrent = hud.zone === dest.id;
-                    const fare = hud.hasFreeTaxiPass ? 0 : 15;
+                    const fare = hud.taxiFare;
                     const disabled = isCurrent || dest.locked || hud.credits < fare;
                     return (
                       <button
@@ -13391,7 +15524,7 @@ export default function App() {
                           </div>
                         </div>
                         <span className="shrink-0 text-[10px] font-hud-mono font-bold px-2 py-0.5 bg-[#120b07] border border-amber-700/60 text-teal-300">
-                          {isCurrent ? 'HERE' : dest.locked ? 'LOCKED' : fare === 0 ? 'FREE' : '15 CR'}
+                          {isCurrent ? 'HERE' : dest.locked ? 'LOCKED' : fare === 0 ? 'FREE' : `${fare} CR`}
                         </span>
                       </button>
                     );
@@ -14258,6 +16391,26 @@ export default function App() {
             cloudLastSavedAt={cloudLastSavedAt}
             cloudAuthBusy={cloudAuthBusy}
             cloudAuthError={cloudAuthError}
+            isNativeWebView={isNativeWebView}
+            localSaveSavedAt={localSaveSummary?.savedAt ?? null}
+            onExportSaveFile={handleExportSaveFile}
+            onGetSaveCode={handleGetSaveCode}
+            onImportSaveRaw={(raw) => handleImportSaveRaw(raw, false)}
+            currentZone={hud.zone}
+            discoveredMosEspa={hud.discoveredMosEspa}
+            onQuickTravel={(dest) => {
+              setPaused(false);
+              setDialogue(null);
+              if (dest === 'spaceport') {
+                engineBridgeRef.current.takeTaxiTo?.('spaceport');
+              } else {
+                engineBridgeRef.current.takeTaxiTo?.(dest);
+              }
+            }}
+            onOpenTaxi={() => {
+              setPaused(false);
+              setTaxiModalOpen(true);
+            }}
             onSignInCloud={() => void handleCloudSignIn()}
             onSignOutCloud={() => void handleCloudSignOut()}
           />
@@ -14270,6 +16423,111 @@ export default function App() {
           isCssRotatedLandscape={isCssRotatedLandscape}
           onConfirm={(cfg) => engineBridgeRef.current.selectCompanionDroid?.(cfg)}
           onClose={() => setDroidPickerOpen(false)}
+        />
+
+        {/* Player Homestead Door Modal (Claim / Enter / Relocate / Visit Friends) */}
+        <HomesteadDoorModal
+          open={started && Boolean(houseDoorModalPlot) && !dialogue && !paused}
+          doorPlotId={houseDoorModalPlot ?? 'spaceport'}
+          housing={housing}
+          credits={hud.credits}
+          friendHouses={friendHouses}
+          onClaimOrEnter={(plotId) => engineBridgeRef.current.claimOrEnterHouse?.(plotId)}
+          onRelocate={(plotId) => engineBridgeRef.current.relocateHouse?.(plotId)}
+          onVisitFriend={(ownerId) => engineBridgeRef.current.visitFriendHouse?.(ownerId)}
+          onToggleOpen={() => engineBridgeRef.current.toggleHouseOpen?.()}
+          onClose={() => setHouseDoorModalPlot(null)}
+        />
+
+        {/* Furniture Store Bazaar Modal */}
+        <FurnitureStoreModal
+          open={started && Boolean(furnitureStoreOpenId) && !dialogue && !paused}
+          storeId={furnitureStoreOpenId ?? 'spaceport'}
+          credits={hud.credits}
+          housing={housing}
+          onBuyItem={(itemId, cost) => engineBridgeRef.current.buyStoreItem?.(itemId, cost)}
+          onClose={() => setFurnitureStoreOpenId(null)}
+        />
+
+        {/* Free-Placement Decorate Dock (Open inside your own Homestead) */}
+        <DecorateDock
+          open={started && hud.zone === 'player_house' && !visitingOwnerId && decorateOpen && !dialogue && !paused && !stashOpen && !jukeboxOpen && !droidPickerOpen && !sabaccModalOpen}
+          housing={housing}
+          credits={hud.credits}
+          placingItemId={placingItemId}
+          placingValid={placingValid}
+          placingMovingUid={placingMovingUid}
+          placingYawDeg={Math.round((((placingYaw * 180) / Math.PI) % 360 + 360) % 360)}
+          selectedPlacedUid={selectedPlacedUid}
+          onSelectCatalogItem={(itemId) => engineBridgeRef.current.selectHouseCatalogItem?.(itemId)}
+          onRotate={(delta) => engineBridgeRef.current.rotateHouseGhost?.(delta)}
+          onConfirmPlace={() => engineBridgeRef.current.confirmHousePlacement?.()}
+          onCancelPlace={() => engineBridgeRef.current.cancelHousePlacement?.()}
+          onStartMoveSelected={() => engineBridgeRef.current.startMoveSelectedHouseItem?.()}
+          onStoreSelected={() => engineBridgeRef.current.storeSelectedHouseItem?.()}
+          onClearSelected={() => engineBridgeRef.current.clearSelectedHouseItem?.()}
+          onResetLayout={() => engineBridgeRef.current.resetHouseLayout?.()}
+          onToggleOpen={() => engineBridgeRef.current.toggleHouseOpen?.()}
+          onClose={() => {
+            engineBridgeRef.current.cancelHousePlacement?.();
+            setDecorateOpen(false);
+          }}
+        />
+
+        {/* Homestead Personal Stash Vault Modal */}
+        <StashVaultModal
+          open={started && stashOpen && !dialogue && !paused}
+          credits={hud.credits}
+          inventory={hud.inventory}
+          stashCredits={housing.stashCredits}
+          stashItems={housing.stashItems}
+          itemsCatalog={ITEMS}
+          onDepositCredits={(amt) => engineBridgeRef.current.stashDepositCredits?.(amt)}
+          onWithdrawCredits={(amt) => engineBridgeRef.current.stashWithdrawCredits?.(amt)}
+          onDepositItem={(id) => engineBridgeRef.current.stashDepositItem?.(id)}
+          onWithdrawItem={(id) => engineBridgeRef.current.stashWithdrawItem?.(id)}
+          onClose={() => setStashOpen(false)}
+        />
+
+        {/* Homestead Jukebox Audio Modal */}
+        <JukeboxModal
+          open={started && jukeboxOpen && !dialogue && !paused}
+          currentTrack={housing.jukeboxTrack}
+          onSelectTrack={(track) => engineBridgeRef.current.setJukeboxTrack?.(track)}
+          onClose={() => setJukeboxOpen(false)}
+        />
+
+        {/* Orbital Satellite Map Modal ([M] or tap Radar) */}
+        <SatMapModal
+          open={started && satMapOpen && !dialogue && !paused}
+          onClose={() => setSatMapOpen(false)}
+          currentZone={hud.zone}
+          playerX={hud.playerPos[0]}
+          playerZ={hud.playerPos[2]}
+          playerY={hud.playerPos[1]}
+          camYaw={hud.camYaw}
+          activeMarkers={hud.mapMarkers}
+          waypoint={mapWaypoint}
+          onSetWaypoint={(wp) => {
+            setMapWaypoint(wp);
+            if (wp && wp.zone === hud.zone) {
+              setRadarOpen(true);
+            }
+          }}
+          onQuickTravel={(dest) => {
+            setSatMapOpen(false);
+            setDialogue(null);
+            engineBridgeRef.current.takeTaxiTo?.(dest);
+          }}
+          discoveredDistricts={hud.discoveredDistricts}
+          discoveredJundlandLandmarks={hud.discoveredJundlandLandmarks}
+          discoveredMosEspa={hud.discoveredMosEspa}
+          getSpaceportHeight={getDesertHeight}
+          geometryRegistry={satMapGeometryRef.current}
+          playerTrail={hud.playerTrail}
+          livePodracers={hud.livePodracers}
+          phaseLabel={hud.phaseLabel}
+          timeLabel={hud.timeLabel}
         />
 
         {/* Character Emote Wheel Modal ([B]) */}
@@ -14396,10 +16654,10 @@ export default function App() {
                 Outer Rim: Awakening
               </h1>
               <p className="text-xs sm:text-sm text-amber-200/80 max-w-md mb-3 leading-relaxed">
-                Sign in to save your spacer across the galaxy, join friends by room code, and explore Mos Eisley.
+                Progress auto-saves directly to this device. No sign-in required to play, save, or join rooms.
               </p>
 
-              {/* Cloud Account & Character Locker Strip */}
+              {/* Device Save & Optional Cloud Account Strip */}
               <div className="w-full max-w-[620px] bg-[#160f0a]/92 border border-amber-700/65 p-2.5 sm:p-3 mb-3 text-left flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {cloudUser?.photoURL ? (
@@ -14410,22 +16668,28 @@ export default function App() {
                       className="w-9 h-9 object-cover border border-amber-500/70 shrink-0"
                     />
                   ) : (
-                    <div className="w-9 h-9 flex items-center justify-center bg-[#241710] border border-amber-600/55 text-xs font-bold text-amber-200 shrink-0">
-                      {cloudUser ? cloudUser.displayName.slice(0, 2).toUpperCase() : 'ID'}
+                    <div className="w-9 h-9 flex items-center justify-center bg-[#241710] border border-emerald-600/55 text-[10px] font-bold text-emerald-300 shrink-0">
+                      {cloudUser ? cloudUser.displayName.slice(0, 2).toUpperCase() : 'SAV'}
                     </div>
                   )}
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-amber-100 truncate">
-                      {cloudUser ? cloudUser.displayName : 'Guest Spacer Profile'}
+                      {cloudUser
+                        ? cloudUser.displayName
+                        : localSaveSummary
+                        ? `Device Save · ${localSaveSummary.playerName || playerName}`
+                        : 'Device Save Active'}
                     </div>
                     <div className="text-[11px] font-hud-mono text-amber-200/75 truncate">
                       {cloudUser
                         ? cloudProfile
-                          ? `${ZONES[cloudProfile.zone]?.name ?? 'Mos Eisley'} · ${cloudProfile.credits} CR · Saved ${cloudProfile.savedAt}`
+                          ? `${ZONES[cloudProfile.zone]?.name ?? 'Mos Eisley'} · ${cloudProfile.credits} CR · Cloud ${cloudProfile.savedAt}`
                           : cloudSyncStatus === 'loading'
                           ? 'Loading cloud character...'
-                          : `${cloudUser.email} · Ready for New Character`
-                        : 'Sign in with Google to carry credits, gear, and quests across devices.'}
+                          : `${cloudUser.email} · Ready`
+                        : localSaveSummary
+                        ? `${ZONES[localSaveSummary.zone]?.name ?? 'Mos Eisley'} · ${localSaveSummary.credits} CR · Saved ${localSaveSummary.savedAt}`
+                        : 'Auto-saves credits, gear, and quests on this device.'}
                     </div>
                   </div>
                 </div>
@@ -14444,6 +16708,16 @@ export default function App() {
                     aria-label="Character callsign"
                     className="w-28 sm:w-32 min-h-[36px] bg-[#0f0906] border border-amber-700/70 px-2.5 text-xs text-amber-100 placeholder:text-amber-500/50 focus:outline-none focus:border-amber-400"
                   />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTitleImportOpen((prev) => !prev);
+                      setTitleImportMsg(null);
+                    }}
+                    className="min-h-[36px] px-2.5 bg-[#241710] hover:bg-amber-900/60 border border-amber-700/60 text-xs text-amber-200 cursor-pointer whitespace-nowrap"
+                  >
+                    Import Save
+                  </button>
                   {cloudUser ? (
                     <button
                       type="button"
@@ -14453,17 +16727,62 @@ export default function App() {
                     >
                       Sign Out
                     </button>
-                  ) : (
+                  ) : !isNativeWebView ? (
                     <button
                       type="button"
                       onClick={() => void handleCloudSignIn()}
                       disabled={cloudAuthBusy}
-                      className="min-h-[36px] px-3.5 bg-amber-600 hover:bg-amber-500 border border-amber-300/70 text-xs font-bold text-[#140d07] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      className="min-h-[36px] px-3 bg-[#241710] hover:bg-amber-900/60 border border-amber-600/60 text-xs text-amber-200 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
-                      {cloudAuthBusy ? 'Signing In...' : 'Sign in with Google'}
+                      {cloudAuthBusy ? 'Signing In...' : 'Cloud Sign-In'}
                     </button>
-                  )}
+                  ) : null}
                 </div>
+                {titleImportOpen && (
+                  <div className="w-full mt-1 pt-2 border-t border-amber-800/50 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={titleImportText}
+                        onChange={(e) => setTitleImportText(e.target.value)}
+                        placeholder="Paste RIM1:... save code or JSON"
+                        className="flex-1 min-w-[180px] min-h-[34px] bg-[#0f0906] border border-amber-700/70 px-2.5 text-[11px] font-hud-mono text-amber-100 placeholder:text-amber-500/50 focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleImportSaveRaw(titleImportText, true)}
+                        className="min-h-[34px] px-3 bg-amber-600 hover:bg-amber-500 text-xs font-bold text-[#140d07] cursor-pointer"
+                      >
+                        Load
+                      </button>
+                      <label className="min-h-[34px] px-2.5 bg-[#241710] hover:bg-amber-900/60 border border-amber-700/60 text-xs text-amber-200 cursor-pointer inline-flex items-center">
+                        File
+                        <input
+                          type="file"
+                          accept=".json,application/json,text/plain"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                handleImportSaveRaw(reader.result, true);
+                              }
+                            };
+                            reader.readAsText(file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+                {titleImportMsg && (
+                  <div className="w-full text-[11px] font-hud-mono text-amber-300">
+                    {titleImportMsg}
+                  </div>
+                )}
                 {cloudAuthError && !cloudUser && (
                   <div
                     role="alert"
