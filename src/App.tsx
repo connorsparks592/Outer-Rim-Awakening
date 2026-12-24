@@ -254,6 +254,7 @@ import {
   JukeboxModal,
   StashVaultModal,
 } from './components/HousingModals';
+import { IOSFullscreenModal } from './components/IOSFullscreenModal';
 import { useModalTouchScroll } from './components/modalTouchScroll';
 import { ITEMS, type ItemDef } from './game/items';
 import { buildSpeechBubbleSprite, applyEmotePose, type SpeechBubbleVisual } from './game/social3d';
@@ -1023,8 +1024,14 @@ const TIME_TRIAL_PB_KEY = 'outer_rim_time_trial_pb_v1';
 // Procedural texture library imported from ./game/textures.ts
 
 // ============================================================================
-// 4. PROCEDURAL WEB AUDIO SYNTHESIZER (ZERO EXTERNAL FILES)
+// 4. PROCEDURAL WEB AUDIO SYNTHESIZER & TATOOINE BGM STREAMER
 // ============================================================================
+
+const EXTERIOR_BGM_URL =
+  'https://archive.org/download/13BinarySunsetAlternate/04%20The%20Dune%20Sea%20Of%20Tatooine_Jawa%20Sandcrawler.mp3';
+
+const CANTINA_BGM_URL =
+  'https://archive.org/download/13BinarySunsetAlternate/11%20Cantina%20Band.mp3';
 
 class RetroAudioEngine {
   private ctx: AudioContext | null = null;
@@ -1038,12 +1045,28 @@ class RetroAudioEngine {
   private bassPulseTimer = 0;
   private muted = false;
   private currentZone: ZoneId = 'cantina';
+  private exteriorAudio: HTMLAudioElement | null = null;
+  private exteriorGainNode: GainNode | null = null;
+  private exteriorFadeRaf: number | null = null;
+  private cantinaAudio: HTMLAudioElement | null = null;
+  private cantinaBgmGainNode: GainNode | null = null;
+  private cantinaFadeRaf: number | null = null;
+  private hasAudioInitialized = false;
 
   public init() {
+    this.hasAudioInitialized = true;
     if (this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
       }
+      this.setupExteriorBgm();
+      this.setupCantinaBgm();
+      const isExterior =
+        this.currentZone === 'spaceport' ||
+        this.currentZone === 'jundland' ||
+        this.currentZone === 'mos_espa';
+      this.fadeExteriorMusic(isExterior);
+      this.fadeCantinaMusic(this.currentZone === 'cantina');
       return;
     }
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -1153,6 +1176,243 @@ class RetroAudioEngine {
     bassOsc.connect(bassFilt);
     bassFilt.connect(this.bassPulseGain);
     bassOsc.start();
+
+    this.setupExteriorBgm();
+    this.setupCantinaBgm();
+    const isExterior =
+      this.currentZone === 'spaceport' ||
+      this.currentZone === 'jundland' ||
+      this.currentZone === 'mos_espa';
+    this.fadeExteriorMusic(isExterior);
+    this.fadeCantinaMusic(this.currentZone === 'cantina');
+  }
+
+  private setupExteriorBgm() {
+    if (this.exteriorAudio) {
+      if (this.ctx && this.masterGain && !this.exteriorGainNode) {
+        try {
+          const source = this.ctx.createMediaElementSource(this.exteriorAudio);
+          const gainNode = this.ctx.createGain();
+          gainNode.gain.value = 0.0001;
+          source.connect(gainNode);
+          gainNode.connect(this.masterGain);
+          this.exteriorGainNode = gainNode;
+        } catch {
+          this.exteriorGainNode = null;
+        }
+      }
+      return;
+    }
+
+    try {
+      const audio = new Audio();
+      audio.src = EXTERIOR_BGM_URL;
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.crossOrigin = 'anonymous';
+      this.exteriorAudio = audio;
+
+      if (this.ctx && this.masterGain && !this.exteriorGainNode) {
+        try {
+          const source = this.ctx.createMediaElementSource(audio);
+          const gainNode = this.ctx.createGain();
+          gainNode.gain.value = 0.0001;
+          source.connect(gainNode);
+          gainNode.connect(this.masterGain);
+          this.exteriorGainNode = gainNode;
+        } catch {
+          this.exteriorGainNode = null;
+          audio.volume = 0;
+        }
+      } else {
+        audio.volume = 0;
+      }
+
+      this.attemptPlayExterior();
+    } catch (err) {
+      console.warn('Error setting up exterior Tatooine BGM:', err);
+    }
+  }
+
+  private attemptPlayExterior() {
+    if (!this.exteriorAudio) return;
+    const playPromise = this.exteriorAudio.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {
+        const unlock = () => {
+          if (this.exteriorAudio) {
+            void this.exteriorAudio.play().catch(() => {});
+          }
+          window.removeEventListener('pointerdown', unlock);
+          window.removeEventListener('keydown', unlock);
+          window.removeEventListener('touchstart', unlock);
+        };
+        window.addEventListener('pointerdown', unlock, { once: true });
+        window.addEventListener('keydown', unlock, { once: true });
+        window.addEventListener('touchstart', unlock, { once: true });
+      });
+    }
+  }
+
+  public fadeExteriorMusic(isExterior: boolean) {
+    if (!this.exteriorAudio && this.hasAudioInitialized) {
+      this.setupExteriorBgm();
+    }
+    const audioEl = this.exteriorAudio;
+    if (!audioEl) return;
+
+    const targetGain = !this.muted && isExterior ? 0.32 : 0.0001;
+    const targetElementVol = !this.muted && isExterior ? 0.32 : 0.0;
+
+    // 1. Web Audio Gain Node path
+    if (this.exteriorGainNode && this.ctx) {
+      const t = this.ctx.currentTime;
+      this.exteriorGainNode.gain.cancelScheduledValues(t);
+      this.exteriorGainNode.gain.setTargetAtTime(targetGain, t, 0.45);
+      audioEl.volume = 1;
+    }
+
+    // 2. Direct HTML5 Audio element fallback crossfade
+    if (this.exteriorFadeRaf !== null) {
+      cancelAnimationFrame(this.exteriorFadeRaf);
+      this.exteriorFadeRaf = null;
+    }
+
+    if (!this.exteriorGainNode) {
+      const startVol = audioEl.volume;
+      const startTime = performance.now();
+      const duration = 1200;
+      const step = (now: number) => {
+        const elapsed = now - startTime;
+        const progress = Math.min(1, elapsed / duration);
+        const ease = 0.5 - 0.5 * Math.cos(progress * Math.PI);
+        audioEl.volume = Math.max(0, Math.min(1, startVol + (targetElementVol - startVol) * ease));
+        if (progress < 1) {
+          this.exteriorFadeRaf = requestAnimationFrame(step);
+        } else {
+          this.exteriorFadeRaf = null;
+        }
+      };
+      this.exteriorFadeRaf = requestAnimationFrame(step);
+    }
+
+    if (isExterior && !this.muted && audioEl.paused) {
+      this.attemptPlayExterior();
+    }
+  }
+
+  private setupCantinaBgm() {
+    if (this.cantinaAudio) {
+      if (this.ctx && this.masterGain && !this.cantinaBgmGainNode) {
+        try {
+          const source = this.ctx.createMediaElementSource(this.cantinaAudio);
+          const gainNode = this.ctx.createGain();
+          gainNode.gain.value = 0.0001;
+          source.connect(gainNode);
+          gainNode.connect(this.masterGain);
+          this.cantinaBgmGainNode = gainNode;
+        } catch {
+          this.cantinaBgmGainNode = null;
+        }
+      }
+      return;
+    }
+
+    try {
+      const audio = new Audio();
+      audio.src = CANTINA_BGM_URL;
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.crossOrigin = 'anonymous';
+      this.cantinaAudio = audio;
+
+      if (this.ctx && this.masterGain && !this.cantinaBgmGainNode) {
+        try {
+          const source = this.ctx.createMediaElementSource(audio);
+          const gainNode = this.ctx.createGain();
+          gainNode.gain.value = 0.0001;
+          source.connect(gainNode);
+          gainNode.connect(this.masterGain);
+          this.cantinaBgmGainNode = gainNode;
+        } catch {
+          this.cantinaBgmGainNode = null;
+          audio.volume = 0;
+        }
+      } else {
+        audio.volume = 0;
+      }
+
+      this.attemptPlayCantina();
+    } catch (err) {
+      console.warn('Error setting up Cantina Band BGM:', err);
+    }
+  }
+
+  private attemptPlayCantina() {
+    if (!this.cantinaAudio) return;
+    const playPromise = this.cantinaAudio.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(() => {
+        const unlock = () => {
+          if (this.cantinaAudio) {
+            void this.cantinaAudio.play().catch(() => {});
+          }
+          window.removeEventListener('pointerdown', unlock);
+          window.removeEventListener('keydown', unlock);
+          window.removeEventListener('touchstart', unlock);
+        };
+        window.addEventListener('pointerdown', unlock, { once: true });
+        window.addEventListener('keydown', unlock, { once: true });
+        window.addEventListener('touchstart', unlock, { once: true });
+      });
+    }
+  }
+
+  public fadeCantinaMusic(isCantina: boolean) {
+    if (!this.cantinaAudio && this.hasAudioInitialized) {
+      this.setupCantinaBgm();
+    }
+    const audioEl = this.cantinaAudio;
+    if (!audioEl) return;
+
+    const targetGain = !this.muted && isCantina ? 0.35 : 0.0001;
+    const targetElementVol = !this.muted && isCantina ? 0.35 : 0.0;
+
+    // 1. Web Audio Gain Node path
+    if (this.cantinaBgmGainNode && this.ctx) {
+      const t = this.ctx.currentTime;
+      this.cantinaBgmGainNode.gain.cancelScheduledValues(t);
+      this.cantinaBgmGainNode.gain.setTargetAtTime(targetGain, t, 0.45);
+      audioEl.volume = 1;
+    }
+
+    // 2. Direct HTML5 Audio element fallback crossfade
+    if (this.cantinaFadeRaf !== null) {
+      cancelAnimationFrame(this.cantinaFadeRaf);
+      this.cantinaFadeRaf = null;
+    }
+
+    if (!this.cantinaBgmGainNode) {
+      const startVol = audioEl.volume;
+      const startTime = performance.now();
+      const duration = 1200;
+      const step = (now: number) => {
+        const elapsed = now - startTime;
+        const progress = Math.min(1, elapsed / duration);
+        const ease = 0.5 - 0.5 * Math.cos(progress * Math.PI);
+        audioEl.volume = Math.max(0, Math.min(1, startVol + (targetElementVol - startVol) * ease));
+        if (progress < 1) {
+          this.cantinaFadeRaf = requestAnimationFrame(step);
+        } else {
+          this.cantinaFadeRaf = null;
+        }
+      };
+      this.cantinaFadeRaf = requestAnimationFrame(step);
+    }
+
+    if (isCantina && !this.muted && audioEl.paused) {
+      this.attemptPlayCantina();
+    }
   }
 
   public setMuted(m: boolean) {
@@ -1160,15 +1420,24 @@ class RetroAudioEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(m ? 0 : 0.38, this.ctx.currentTime, 0.04);
     }
+    const isExterior =
+      this.currentZone === 'spaceport' ||
+      this.currentZone === 'jundland' ||
+      this.currentZone === 'mos_espa';
+    this.fadeExteriorMusic(isExterior);
+    this.fadeCantinaMusic(this.currentZone === 'cantina');
   }
 
   public setZone(zone: ZoneId) {
     this.currentZone = zone;
+    const isExterior = zone === 'spaceport' || zone === 'jundland' || zone === 'mos_espa';
+    this.fadeExteriorMusic(isExterior);
+    this.fadeCantinaMusic(zone === 'cantina');
     if (!this.ctx || !this.cantinaGain || !this.windGain) return;
     const t = this.ctx.currentTime;
     const isInterior = zone === 'cantina' || zone === 'casino' || zone === 'jabbas_palace' || zone === 'player_house';
-    this.cantinaGain.gain.setTargetAtTime(isInterior ? 0.18 : 0.001, t, 0.35);
-    this.windGain.gain.setTargetAtTime(!isInterior ? 0.24 : 0.001, t, 0.35);
+    this.cantinaGain.gain.setTargetAtTime(isInterior ? 0.08 : 0.001, t, 0.35);
+    this.windGain.gain.setTargetAtTime(!isInterior ? 0.16 : 0.001, t, 0.35);
     if (zone !== 'spaceport') {
       this.dockHumGain?.gain.setTargetAtTime(0.001, t, 0.35);
       this.crowdGain?.gain.setTargetAtTime(0.001, t, 0.35);
@@ -1680,8 +1949,32 @@ class RetroAudioEngine {
   }
 
   public dispose() {
-    if (this.ctx) {
-      void this.ctx.close();
+    if (this.exteriorFadeRaf !== null) {
+      cancelAnimationFrame(this.exteriorFadeRaf);
+      this.exteriorFadeRaf = null;
+    }
+    if (this.cantinaFadeRaf !== null) {
+      cancelAnimationFrame(this.cantinaFadeRaf);
+      this.cantinaFadeRaf = null;
+    }
+    if (this.exteriorAudio) {
+      try {
+        this.exteriorAudio.pause();
+        this.exteriorAudio.src = '';
+      } catch {}
+      this.exteriorAudio = null;
+    }
+    if (this.cantinaAudio) {
+      try {
+        this.cantinaAudio.pause();
+        this.cantinaAudio.src = '';
+      } catch {}
+      this.cantinaAudio = null;
+    }
+    if (this.ctx && this.ctx.state !== 'closed') {
+      try {
+        void this.ctx.close();
+      } catch {}
       this.ctx = null;
     }
   }
@@ -2059,6 +2352,7 @@ export default function App() {
   const [stashOpen, setStashOpen] = useState(false);
   const [jukeboxOpen, setJukeboxOpen] = useState(false);
   const [furnitureStoreOpenId, setFurnitureStoreOpenId] = useState<'spaceport' | 'jundland' | 'mos_espa' | null>(null);
+  const [iosModalOpen, setIosModalOpen] = useState(false);
   const radarCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const satMapGeometryRef = useRef<SatMapGeometryRegistry>({});
   const playerTrailRef = useRef<SatMapTrailPoint[]>([]);
@@ -2909,6 +3203,19 @@ export default function App() {
       } catch {
         // Fullscreen not permitted in iframe sandbox
       }
+
+      const isIOSDevice =
+        typeof navigator !== 'undefined' &&
+        /iPad|iPhone|iPod/.test(navigator.userAgent || '');
+      const isStandalone =
+        typeof window !== 'undefined' &&
+        (Boolean((navigator as unknown as { standalone?: boolean }).standalone) ||
+          window.matchMedia('(display-mode: standalone)').matches);
+
+      if (isIOSDevice && !isStandalone) {
+        setIosModalOpen(true);
+      }
+
       window.setTimeout(() => {
         setViewportSize({ w: window.innerWidth, h: window.innerHeight });
         setIsPortrait(window.innerHeight > window.innerWidth);
@@ -15331,6 +15638,17 @@ export default function App() {
                   >
                     {muted ? 'Audio: Off' : 'Audio: On'}
                   </button>
+                  {typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent || '') && (
+                    <button
+                      onClick={() => {
+                        setQuickBarOpen(false);
+                        setIosModalOpen(true);
+                      }}
+                      className="w-full text-left px-2 py-1 bg-[#101820] border border-cyan-600/70 text-[10px] sm:text-[11px] font-hud-mono text-cyan-300 hover:bg-cyan-950/60 cursor-pointer"
+                    >
+                      iPhone Full-Screen Tip
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -16495,6 +16813,12 @@ export default function App() {
           currentTrack={housing.jukeboxTrack}
           onSelectTrack={(track) => engineBridgeRef.current.setJukeboxTrack?.(track)}
           onClose={() => setJukeboxOpen(false)}
+        />
+
+        {/* Apple iOS Safari Full-Screen Setup Modal */}
+        <IOSFullscreenModal
+          open={iosModalOpen}
+          onClose={() => setIosModalOpen(false)}
         />
 
         {/* Orbital Satellite Map Modal ([M] or tap Radar) */}

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#241710" />
+      <stop offset="70%" stop-color="#120c08" />
+      <stop offset="100%" stop-color="#070403" />
+    </radialGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" />
+      <stop offset="50%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#b45309" />
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Deep spaceport dark background -->
+  <rect width="512" height="512" rx="108" fill="url(#bgGrad)" />
+
+  <!-- Outer bronze cog border -->
+  <circle cx="256" cy="256" r="210" fill="none" stroke="url(#goldGrad)" stroke-width="8" stroke-dasharray="16 8" />
+  <circle cx="256" cy="256" r="190" fill="none" stroke="#d97706" stroke-width="4" opacity="0.6" />
+
+  <!-- Tatooine Twin Suns -->
+  <circle cx="220" cy="200" r="46" fill="#f59e0b" opacity="0.9" filter="drop-shadow(0 0 16px #f59e0b)" />
+  <circle cx="288" cy="235" r="30" fill="#ef4444" opacity="0.85" filter="drop-shadow(0 0 12px #ef4444)" />
+
+  <!-- Outer Rim Star Wars Crest / Spacer Compass -->
+  <path d="M 256 70 L 272 216 L 418 256 L 272 296 L 256 442 L 240 296 L 94 256 L 240 216 Z" fill="url(#goldGrad)" />
+  <circle cx="256" cy="256" r="28" fill="#1c1917" stroke="url(#cyanGrad)" stroke-width="6" />
+  <circle cx="256" cy="256" r="12" fill="#38bdf8" />
+
+  <!-- Aurebesh styled ring markings -->
+  <circle cx="256" cy="256" r="140" fill="none" stroke="url(#cyanGrad)" stroke-width="3" stroke-dasharray="24 16 8 16" opacity="0.75" />
+</svg>
