@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TextureLibrary } from './textures';
 import { getClothPBR } from './characterTextures';
+import { createBeveledBoxGeo } from './sculptedProps';
 
 let cachedWoodTex: THREE.CanvasTexture | null = null;
 function getWoodGripTexture(): THREE.CanvasTexture {
@@ -306,7 +307,7 @@ export function buildStarWarsBlaster(
 
   // Top metallic rail spine
   const rail = new THREE.Mesh(
-    new THREE.BoxGeometry(0.028, 0.012, recLen * 0.92),
+    createBeveledBoxGeo(0.028, 0.012, recLen * 0.92, 0.004, 0.002, 1),
     isDl18 ? silverMat : bodyMat
   );
   rail.position.set(0, 0.066, recZ + 0.005);
@@ -315,7 +316,7 @@ export function buildStarWarsBlaster(
   // Side radiator vents & greeblies
   const ventOrigins: THREE.Object3D[] = [];
   for (const sx of [-1, 1]) {
-    const ventBlock = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.022, recLen * 0.42), silverMat);
+    const ventBlock = new THREE.Mesh(createBeveledBoxGeo(0.012, 0.022, recLen * 0.42, 0.004, 0.002, 1), silverMat);
     ventBlock.position.set(sx * 0.024, 0.034, recZ + 0.012);
     gunSlide.add(ventBlock);
 
@@ -327,7 +328,7 @@ export function buildStarWarsBlaster(
 
   // Diegetic energy power cell (glows brighter when charged, shifts color in App.tsx!)
   const cellHousing = new THREE.Mesh(
-    new THREE.BoxGeometry(0.044, 0.024, isE11 ? 0.072 : 0.058),
+    createBeveledBoxGeo(0.044, 0.024, isE11 ? 0.072 : 0.058, 0.006, 0.003, 1),
     bodyMat
   );
   if (isE11) {
@@ -339,7 +340,7 @@ export function buildStarWarsBlaster(
   gunSlide.add(cellHousing);
 
   const energyStrip = new THREE.Mesh(
-    new THREE.BoxGeometry(isE11 ? 0.02 : 0.052, 0.01, isE11 ? 0.054 : 0.044),
+    createBeveledBoxGeo(isE11 ? 0.02 : 0.052, 0.01, isE11 ? 0.054 : 0.044, 0.004, 0.002, 1),
     energyBarMat
   );
   energyStrip.name = 'energyBar';
@@ -352,7 +353,7 @@ export function buildStarWarsBlaster(
 
   // Side charge indicator bar (visible right in front of the eye in 1st-person!)
   if (isDl18) {
-    const rearCellGlow = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.007, 0.014), energyBarMat);
+    const rearCellGlow = new THREE.Mesh(createBeveledBoxGeo(0.022, 0.007, 0.014, 0.002, 0.001, 1), energyBarMat);
     rearCellGlow.position.set(0, 0.052, recZ - recLen * 0.56);
     gunSlide.add(rearCellGlow);
   }

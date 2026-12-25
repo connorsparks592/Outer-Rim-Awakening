@@ -9,6 +9,11 @@ import {
   applyWorldCylinderUVs,
   applyWorldPlaneUVs,
 } from './uvTiling';
+import {
+  buildSculptedCargoCrate,
+  createBeveledBoxGeo,
+  createDesertJarGeo,
+} from './sculptedProps';
 
 export const PALACE_EXIT_PORTAL_POS = { x: 0, y: 0, z: 31.0 };
 export const PALACE_PIT_GRATE_POS = { x: 0, y: 0, z: -1.5 };
@@ -666,14 +671,26 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
   group.add(tortureRackGroup);
   excludeFromBatch.push(tortureRackGroup);
 
-  // Captive GNK ("Gonk") Power Droid
+  // Captive GNK ("Gonk") Power Droid (beveled armored hull)
   const gonkGroup = new THREE.Group();
   gonkGroup.position.set(-19.5, 0, 22.0);
-  const gonkBody = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.05, 0.65), ironMat);
+  const gonkBody = new THREE.Mesh(
+    createBeveledBoxGeo(0.75, 1.05, 0.65, 0.08, 0.045, 2, TILE_METERS.METAL),
+    ironMat
+  );
   gonkBody.position.y = 0.92;
   gonkGroup.add(gonkBody);
+  const gonkCollar = new THREE.Mesh(
+    createBeveledBoxGeo(0.8, 0.1, 0.7, 0.07, 0.02, 1, TILE_METERS.METAL),
+    brassMat
+  );
+  gonkCollar.position.y = 0.96;
+  gonkGroup.add(gonkCollar);
   [-0.2, 0.2].forEach((gx) => {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.45, 0.26), ironMat);
+    const leg = new THREE.Mesh(
+      createBeveledBoxGeo(0.18, 0.45, 0.26, 0.03, 0.02, 1, TILE_METERS.METAL),
+      ironMat
+    );
     leg.position.set(gx, 0.22, 0);
     gonkGroup.add(leg);
   });
@@ -682,15 +699,16 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
   excludeFromBatch.push(gonkGroup);
   upperCircles.push({ x: -19.5, z: 22.0, r: 0.7 });
 
-  // Dungeon Salvage Crate
-  const dungeonCrateMesh = new THREE.Group();
-  dungeonCrateMesh.position.set(PALACE_DUNGEON_CRATE_POS.x, 0, PALACE_DUNGEON_CRATE_POS.z);
-  const dCrateBox = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(1.3, 0.95, 1.05), 1.3, 0.95, 1.05, TILE_METERS.CARGO),
-    new THREE.MeshPhongMaterial({ map: tex.cargoStripe, color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.35 })
+  // Dungeon Salvage Crate (sculpted multi-part cargo crate)
+  const dungeonCrateMesh = buildSculptedCargoCrate(
+    1.32,
+    0.96,
+    1.05,
+    new THREE.MeshPhongMaterial({ map: tex.cargoStripe, color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.35 }),
+    ironMat,
+    brassMat
   );
-  dCrateBox.position.y = 0.48;
-  dungeonCrateMesh.add(dCrateBox);
+  dungeonCrateMesh.position.set(PALACE_DUNGEON_CRATE_POS.x, 0, PALACE_DUNGEON_CRATE_POS.z);
   group.add(dungeonCrateMesh);
   excludeFromBatch.push(dungeonCrateMesh);
 
@@ -753,21 +771,24 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
     upperCircles.push({ x: px, z: pz, r: 1.0 });
   });
 
-  // Jabba's Raised Stone Dais & Steps
+  // Jabba's Raised Stone Dais & Steps (beveled stone slabs)
   const daisDeck = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(15.2, 0.9, 7.4), 15.2, 0.9, 7.4, TILE_METERS.STONE_WALL),
+    createBeveledBoxGeo(15.2, 0.9, 7.4, 0.28, 0.09, 2, TILE_METERS.STONE_WALL),
     darkStoneMat
   );
   daisDeck.position.set(0, 0.45, -13.7);
   daisDeck.receiveShadow = true;
   group.add(daisDeck);
 
-  const daisRug = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.08, 4.6), cushionMat);
-  daisRug.position.set(0, 0.94, -13.2);
+  const daisRug = new THREE.Mesh(
+    createBeveledBoxGeo(10.5, 0.1, 4.6, 0.22, 0.03, 1, TILE_METERS.CLOTH),
+    cushionMat
+  );
+  daisRug.position.set(0, 0.93, -13.2);
   group.add(daisRug);
 
   const daisSteps = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(11.0, 0.45, 1.8), 11.0, 0.45, 1.8, TILE_METERS.STONE_WALL),
+    createBeveledBoxGeo(11.0, 0.45, 1.8, 0.16, 0.06, 2, TILE_METERS.STONE_WALL),
     stoneMat
   );
   daisSteps.position.set(0, 0.22, -9.2);
@@ -780,13 +801,13 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
   excludeFromBatch.push(jabbaVisual.bodyGroup);
   upperCircles.push({ x: PALACE_JABBA_NPC_POS.x, z: PALACE_JABBA_NPC_POS.z, r: 2.3 });
 
-  // Hookah Pipe & Frog Chuba Bowl beside Jabba
-  const hookahBase = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 0.65, 10), brassMat);
-  hookahBase.position.set(2.4, 1.25, -11.4);
+  // Hookah Pipe & Frog Chuba Bowl beside Jabba (lathed brass urn)
+  const hookahBase = new THREE.Mesh(createDesertJarGeo(0.5, 0.72), brassMat);
+  hookahBase.position.set(2.4, 0.9, -11.4);
   group.add(hookahBase);
   const hookahTank = new THREE.Mesh(
-    new THREE.SphereGeometry(0.44, 12, 10),
-    new THREE.MeshPhongMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.4, transparent: true, opacity: 0.78 })
+    new THREE.SphereGeometry(0.44, 14, 12),
+    new THREE.MeshPhongMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.45, transparent: true, opacity: 0.78 })
   );
   hookahTank.position.set(2.4, 1.82, -11.4);
   group.add(hookahTank);
@@ -849,26 +870,38 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
     specular: 0xcbd5e1,
     shininess: 78,
   });
-  const carboniteSlab = new THREE.Mesh(new THREE.BoxGeometry(0.55, 3.3, 1.65), carboniteMat);
+  const carboniteSlab = new THREE.Mesh(
+    createBeveledBoxGeo(0.58, 3.3, 1.68, 0.1, 0.05, 2, TILE_METERS.METAL),
+    carboniteMat
+  );
   carboniteSlab.position.set(16.95, 2.05, -3.5);
   carboniteSlab.rotation.z = 0.08;
   group.add(carboniteSlab);
 
   // Sculpted Bas-Relief Solo Figure Frozen in the Slab
-  const reliefHead = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), carboniteMat);
+  const reliefHead = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), carboniteMat);
   reliefHead.position.set(16.65, 2.95, -3.5);
   group.add(reliefHead);
-  const reliefTorso = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.05, 0.62), carboniteMat);
+  const reliefTorso = new THREE.Mesh(
+    createBeveledBoxGeo(0.3, 1.05, 0.62, 0.12, 0.04, 2),
+    carboniteMat
+  );
   reliefTorso.position.set(16.68, 2.2, -3.5);
   group.add(reliefTorso);
   [-0.36, 0.36].forEach((hz) => {
-    const hand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.16), carboniteMat);
+    const hand = new THREE.Mesh(
+      createBeveledBoxGeo(0.24, 0.42, 0.16, 0.06, 0.025, 1),
+      carboniteMat
+    );
     hand.position.set(16.58, 2.75, -3.5 + hz);
     group.add(hand);
   });
 
   // Glowing Carbonite Control Bars & Eerie Red-Amber Spotlight
-  const carbStrip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.2, 0.18), new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+  const carbStrip = new THREE.Mesh(
+    createBeveledBoxGeo(0.1, 1.2, 0.2, 0.03, 0.015, 1),
+    new THREE.MeshBasicMaterial({ color: 0x34d399 })
+  );
   carbStrip.position.set(16.68, 1.85, -4.52);
   group.add(carbStrip);
 
@@ -1076,12 +1109,18 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
   excludeFromBatch.push(pitGateGroup);
 
   // Interactive Cavern Gate Crush Switch Panel (x = 6.4, z = -10.8)
-  const switchPedestal = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.35, 0.8), ironMat);
+  const switchPedestal = new THREE.Mesh(
+    createBeveledBoxGeo(0.95, 1.35, 0.8, 0.12, 0.04, 2, TILE_METERS.METAL),
+    ironMat
+  );
   switchPedestal.position.set(PALACE_GATE_SWITCH_POS.x, -10.32, PALACE_GATE_SWITCH_POS.z);
   group.add(switchPedestal);
 
   const gateSwitchBeaconMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-  const switchBtn = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.36), gateSwitchBeaconMat);
+  const switchBtn = new THREE.Mesh(
+    createBeveledBoxGeo(0.42, 0.24, 0.36, 0.05, 0.02, 1),
+    gateSwitchBeaconMat
+  );
   switchBtn.position.set(PALACE_GATE_SWITCH_POS.x, -9.58, PALACE_GATE_SWITCH_POS.z);
   group.add(switchBtn);
 
@@ -1092,10 +1131,13 @@ export function buildJabbasPalaceInteriorGroup(tex: TextureLibrary): JabbaPalace
   pitCircles.push({ x: PALACE_GATE_SWITCH_POS.x, z: PALACE_GATE_SWITCH_POS.z, r: 0.85 });
 
   // Pit Maintenance Lift Pad back up to Throne Room (x = -14.2, z = 11.2)
-  const liftPad = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 0.22, 12), ironMat);
+  const liftPad = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 0.22, 16), ironMat);
   liftPad.position.set(PALACE_PIT_LIFT_POS.x, -10.9, PALACE_PIT_LIFT_POS.z);
   group.add(liftPad);
-  const liftLever = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.3, 0.6), brassMat);
+  const liftLever = new THREE.Mesh(
+    createBeveledBoxGeo(0.7, 1.3, 0.6, 0.1, 0.035, 2, TILE_METERS.METAL),
+    brassMat
+  );
   liftLever.position.set(PALACE_PIT_LIFT_POS.x - 1.6, -10.35, PALACE_PIT_LIFT_POS.z);
   group.add(liftLever);
   const liftLight = new THREE.PointLight(0x38bdf8, 5.5, 11, 1.5);

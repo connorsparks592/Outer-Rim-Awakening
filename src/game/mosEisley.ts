@@ -9,6 +9,15 @@ import {
   applyWorldCylinderUVs,
 } from './uvTiling';
 import {
+  buildSculptedCargoCrate,
+  createBeveledBoxGeo,
+  createDesertJarGeo,
+  createDrapedAwningGeo,
+  createHollowTroughGeo,
+  createRibbedDrumGeo,
+  createTurnedPostGeo,
+} from './sculptedProps';
+import {
   buildArcadeBuilding,
   buildDockingBayRing,
   buildExteriorBlastDoor,
@@ -672,95 +681,138 @@ function buildCargoStack(tex: TextureLibrary, seed = 0): THREE.Group {
   const crateMatA = new THREE.MeshPhongMaterial({
     map: tex.cargoStripe,
     color: colors[seed % colors.length],
-    shininess: 20,
+    shininess: 28,
+    specular: 0x7a6a58,
   });
   const crateMatB = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
     color: colors[(seed + 1) % colors.length],
-    shininess: 28,
+    shininess: 42,
+    specular: 0x9aa4b0,
+  });
+  const latchMat = new THREE.MeshPhongMaterial({
+    color: 0x3b4048,
+    shininess: 78,
+    specular: 0xcbd5e1,
   });
   const drumMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
     color: seed % 2 === 0 ? 0x7c3e26 : 0x3b635c,
-    shininess: 32,
+    shininess: 46,
+    specular: 0xa0a8b0,
   });
 
-  const c1 = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.92, 1.1), crateMatA);
-  c1.position.set(-0.45, 0.46, 0);
-  c1.castShadow = true;
-  c1.receiveShadow = true;
+  // Low slatted pallet base for grounded shadow & silhouette depth
+  const pallet = new THREE.Mesh(
+    createBeveledBoxGeo(1.52, 0.11, 1.24, 0.04, 0.02, 1, TILE_METERS.CARGO),
+    crateMatB
+  );
+  pallet.position.set(-0.45, 0.055, 0);
+  pallet.castShadow = true;
+  pallet.receiveShadow = true;
+  g.add(pallet);
+
+  const c1 = buildSculptedCargoCrate(1.36, 0.88, 1.08, crateMatA, crateMatB, latchMat);
+  c1.position.set(-0.45, 0.11, 0);
   g.add(c1);
 
-  const c2 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.85), crateMatB);
-  c2.position.set(-0.48, 1.28, -0.04);
-  c2.rotation.y = 0.25;
-  c2.castShadow = true;
+  const c2 = buildSculptedCargoCrate(0.92, 0.66, 0.82, crateMatB, crateMatA, latchMat);
+  c2.position.set(-0.46, 0.99, -0.04);
+  c2.rotation.y = 0.24 * (seed % 2 === 0 ? 1 : -1);
   g.add(c2);
 
   for (const [dx, dz, dh] of [
-    [0.62, 0.28, 1.02],
-    [0.56, -0.42, 0.94],
+    [0.64, 0.28, 1.02],
+    [0.58, -0.42, 0.9],
   ]) {
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.31, dh, 10), drumMat);
-    drum.position.set(dx, dh * 0.5, dz);
+    const drum = new THREE.Mesh(createRibbedDrumGeo(0.3, dh, 14), drumMat);
+    drum.position.set(dx, 0, dz);
     drum.castShadow = true;
+    drum.receiveShadow = true;
     g.add(drum);
-    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.08, 10), crateMatB);
-    rim.position.set(dx, dh * 0.5, dz);
-    g.add(rim);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.05, 8), latchMat);
+    cap.position.set(dx + 0.12, dh * 0.955, dz);
+    g.add(cap);
   }
-  addGroundContactShadow(g, tex.blobShadow, 1.35, 1.15, 0.52);
+  addGroundContactShadow(g, tex.blobShadow, 1.45, 1.22, 0.52);
   return g;
 }
 
 /**
- * Carved sandstone Bantha/Dewback watering trough with shimmering moisture water.
+ * Hollow carved sandstone Bantha/Dewback watering trough with beveled rim, spout, & hitching rail.
  */
 function buildWaterTrough(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
     color: 0xe07b34,
+    vertexColors: true,
   });
-  const base = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(2.6, 0.72, 1.15), 2.6, 0.72, 1.15, TILE_METERS.STONE_WALL),
-    stoneMat
+  const plinthMat = new THREE.MeshLambertMaterial({
+    map: tex.stoneWallArcade,
+    color: 0xb46230,
+  });
+  const metalMat = new THREE.MeshPhongMaterial({
+    color: 0x4b5563,
+    shininess: 72,
+    specular: 0xd1d5db,
+  });
+
+  // Stepped bevel plinth
+  const plinth = new THREE.Mesh(
+    createBeveledBoxGeo(2.85, 0.14, 1.42, 0.18, 0.04, 2, TILE_METERS.STONE_WALL),
+    plinthMat
   );
-  base.position.y = 0.36;
-  base.castShadow = true;
-  base.receiveShadow = true;
-  g.add(base);
+  plinth.position.y = 0.07;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  // Actual hollow extruded trough walls
+  const basin = new THREE.Mesh(createHollowTroughGeo(2.6, 1.2, 0.68, 0.2), stoneMat);
+  basin.position.y = 0.1;
+  basin.castShadow = true;
+  basin.receiveShadow = true;
+  g.add(basin);
 
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.2, 0.78),
+    new THREE.PlaneGeometry(2.14, 0.76),
     new THREE.MeshPhongMaterial({
       color: 0x0e7490,
-      emissive: 0x083344,
-      emissiveIntensity: 0.35,
-      shininess: 95,
-      specular: 0x67e8f9,
+      emissive: 0x0a4457,
+      emissiveIntensity: 0.42,
+      shininess: 110,
+      specular: 0xa5f3fc,
     })
   );
   water.rotation.x = -Math.PI / 2;
-  water.position.y = 0.735;
+  water.position.y = 0.62;
   g.add(water);
 
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 1.35, 6), stoneMat);
-  post.position.set(-1.55, 0.675, 0);
+  // Turned sandstone hitching post + curved spout & iron ring
+  const post = new THREE.Mesh(createTurnedPostGeo(0.11, 1.48, 12), plinthMat);
+  post.position.set(-1.58, 0, 0);
   post.castShadow = true;
   g.add(post);
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.14, 0.03, 6, 10),
-    new THREE.MeshPhongMaterial({ color: 0x52525b, shininess: 40 })
-  );
-  ring.position.set(-1.55, 1.05, 0.1);
+
+  const spoutCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-1.52, 0.96, 0),
+    new THREE.Vector3(-1.25, 0.94, 0),
+    new THREE.Vector3(-1.12, 0.82, 0),
+  ]);
+  const spout = new THREE.Mesh(new THREE.TubeGeometry(spoutCurve, 8, 0.055, 8, false), metalMat);
+  spout.castShadow = true;
+  g.add(spout);
+
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.032, 8, 14), metalMat);
+  ring.position.set(-1.58, 1.08, 0.14);
   g.add(ring);
-  addGroundContactShadow(g, tex.blobShadow, 1.55, 0.85, 0.5);
+
+  addGroundContactShadow(g, tex.blobShadow, 1.65, 0.95, 0.5);
   return g;
 }
 
 /**
- * Low sandstone café table with glowing Corellian bottles, mud-brick stools, & shade parasol.
+ * Low sandstone café table with lathed pedestal, glowing decanters, cushioned stools, & draped parasol.
  */
 function buildCafeTableSet(tex: TextureLibrary, umbrellaColor = 0xa64b2a): THREE.Group {
   const g = new THREE.Group();
@@ -768,130 +820,204 @@ function buildCafeTableSet(tex: TextureLibrary, umbrellaColor = 0xa64b2a): THREE
     map: tex.stoneWallArcade,
     color: 0xf29f54,
   });
-  const poleMat = new THREE.MeshPhongMaterial({ color: 0x4b3f35, shininess: 22 });
+  const poleMat = new THREE.MeshPhongMaterial({ color: 0x4b3f35, shininess: 48, specular: 0x9ca3af });
 
-  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.42, 0.68, 8), stoneMat);
-  ped.position.y = 0.34;
-  ped.castShadow = true;
-  g.add(ped);
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.9, 0.12, 10), stoneMat);
-  top.position.y = 0.72;
-  top.castShadow = true;
-  top.receiveShadow = true;
-  g.add(top);
+  const pedPts = [
+    new THREE.Vector2(0.001, 0),
+    new THREE.Vector2(0.46, 0),
+    new THREE.Vector2(0.44, 0.08),
+    new THREE.Vector2(0.28, 0.2),
+    new THREE.Vector2(0.22, 0.45),
+    new THREE.Vector2(0.36, 0.62),
+    new THREE.Vector2(0.95, 0.68),
+    new THREE.Vector2(0.98, 0.74),
+    new THREE.Vector2(0.92, 0.79),
+    new THREE.Vector2(0.001, 0.79),
+  ];
+  const tableGeo = new THREE.LatheGeometry(pedPts, 16);
+  tableGeo.computeVertexNormals();
+  const table = new THREE.Mesh(tableGeo, stoneMat);
+  table.castShadow = true;
+  table.receiveShadow = true;
+  g.add(table);
 
-  // Glowing spice bottles/cups on table
-  for (const [bx, bz, col] of [
-    [-0.25, 0.12, 0x38bdf8],
-    [0.18, -0.18, 0xfbbf24],
-    [0.22, 0.25, 0xfb7185],
+  // Lathed glowing spice decanters on table
+  for (const [bx, bz, col, sc] of [
+    [-0.28, 0.14, 0x38bdf8, 0.34],
+    [0.2, -0.18, 0xfbbf24, 0.29],
+    [0.22, 0.26, 0xfb7185, 0.26],
   ]) {
     const bottle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.08, 0.28, 6),
-      new THREE.MeshPhongMaterial({ color: col, emissive: col, emissiveIntensity: 0.45, shininess: 70 })
+      createDesertJarGeo(0.075, sc),
+      new THREE.MeshPhongMaterial({
+        color: col,
+        emissive: col,
+        emissiveIntensity: 0.62,
+        shininess: 92,
+        specular: 0xffffff,
+      })
     );
-    bottle.position.set(bx, 0.92, bz);
+    bottle.position.set(bx, 0.79, bz);
     g.add(bottle);
   }
 
-  for (const sx of [-1.25, 1.25]) {
-    const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.46, 8), stoneMat);
-    stool.position.set(sx, 0.23, 0);
-    stool.castShadow = true;
-    g.add(stool);
+  // Turned cushioned desert stools
+  const cushionMat = new THREE.MeshPhongMaterial({ color: 0x7c2d12, shininess: 14 });
+  for (const sx of [-1.28, 1.28]) {
+    const stoolBase = new THREE.Mesh(createTurnedPostGeo(0.2, 0.42, 12), stoneMat);
+    stoolBase.position.set(sx, 0, 0);
+    stoolBase.castShadow = true;
+    g.add(stoolBase);
+    const pad = new THREE.Mesh(createBeveledBoxGeo(0.54, 0.1, 0.54, 0.22, 0.04, 2, TILE_METERS.CLOTH), cushionMat);
+    pad.position.set(sx, 0.44, 0);
+    pad.castShadow = true;
+    g.add(pad);
   }
 
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 2.5, 6), poleMat);
-  pole.position.y = 1.9;
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.056, 2.55, 10), poleMat);
+  pole.position.y = 1.98;
+  pole.castShadow = true;
   g.add(pole);
+
+  // Draped scalloped parasol canopy with wooden ribs
+  const canopyPts = [
+    new THREE.Vector2(0.001, 0.62),
+    new THREE.Vector2(0.5, 0.42),
+    new THREE.Vector2(1.08, 0.15),
+    new THREE.Vector2(1.56, -0.06),
+    new THREE.Vector2(1.62, -0.18),
+  ];
+  const canopyGeo = new THREE.LatheGeometry(canopyPts, 10);
+  canopyGeo.computeVertexNormals();
   const canopy = new THREE.Mesh(
-    applyWorldCylinderUVs(new THREE.ConeGeometry(1.55, 0.65, 8), 1.55, 0.65, TILE_METERS.CANOPY),
+    canopyGeo,
     new THREE.MeshPhongMaterial({
       map: tex.tarpStriped,
       color: umbrellaColor,
       side: THREE.DoubleSide,
-      shininess: 8,
+      shininess: 10,
     })
   );
-  canopy.position.y = 3.1;
+  canopy.position.y = 2.96;
   canopy.castShadow = true;
   g.add(canopy);
-  addGroundContactShadow(g, tex.blobShadow, 1.65, 1.35, 0.5);
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), poleMat);
+  finial.position.y = 3.6;
+  g.add(finial);
+  addGroundContactShadow(g, tex.blobShadow, 1.75, 1.4, 0.5);
   return g;
 }
 
 /**
- * Woven Tatooine rug display & terracotta spice amphorae grounded at y = 0.
+ * Woven Tatooine rug display & lathed terracotta spice amphorae grounded at y = 0.
  */
 function buildCarpetDisplay(tex: TextureLibrary, accent = 0x9b3a22): THREE.Group {
   const g = new THREE.Group();
   const rug = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(2.6, 0.05, 1.8), 2.6, 0.05, 1.8, TILE_METERS.CANOPY),
+    createBeveledBoxGeo(2.6, 0.055, 1.8, 0.12, 0.02, 1, TILE_METERS.CANOPY),
     new THREE.MeshPhongMaterial({ map: tex.tarpStriped, color: accent, shininess: 6 })
   );
-  rug.position.y = 0.025;
+  rug.position.y = 0.028;
   rug.receiveShadow = true;
   g.add(rug);
 
   const potMat = new THREE.MeshPhongMaterial({
     map: tex.stoneWallArcade,
     color: 0xb4623a,
-    shininess: 18,
+    shininess: 22,
   });
-  for (const [px, pz, sc] of [
-    [-0.78, -0.42, 1.0],
-    [-0.32, -0.52, 0.78],
-    [0.65, 0.35, 0.9],
+  for (const [px, pz, r, h] of [
+    [-0.78, -0.38, 0.27, 0.84],
+    [-0.32, -0.5, 0.2, 0.6],
+    [0.68, 0.34, 0.24, 0.72],
   ]) {
-    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.26 * sc, 8, 7), potMat);
-    belly.scale.y = 1.25;
-    belly.position.set(px, 0.31 * sc, pz);
-    belly.castShadow = true;
-    g.add(belly);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1 * sc, 0.14 * sc, 0.24 * sc, 8), potMat);
-    neck.position.set(px, 0.65 * sc, pz);
-    g.add(neck);
+    const amphora = new THREE.Mesh(createDesertJarGeo(r, h), potMat);
+    amphora.position.set(px, 0.05, pz);
+    amphora.castShadow = true;
+    amphora.receiveShadow = true;
+    g.add(amphora);
   }
 
+  // Rolled textile bolt bound with leather straps
   const bolt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.18, 1.35, 8),
-    new THREE.MeshPhongMaterial({ map: tex.tarpStriped, color: 0x3b635c, shininess: 8 })
+    applyWorldCylinderUVs(new THREE.CylinderGeometry(0.18, 0.18, 1.38, 12), 0.18, 1.38, TILE_METERS.CANOPY),
+    new THREE.MeshPhongMaterial({ map: tex.tarpStriped, color: 0x3b635c, shininess: 10 })
   );
   bolt.rotation.z = Math.PI / 2;
-  bolt.position.set(0.55, 0.2, -0.35);
+  bolt.position.set(0.52, 0.22, -0.36);
+  bolt.castShadow = true;
   g.add(bolt);
+  const strapMat = new THREE.MeshPhongMaterial({ color: 0x451a03, shininess: 24 });
+  for (const sx of [-0.36, 0.36]) {
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.186, 0.022, 8, 14), strapMat);
+    strap.rotation.y = Math.PI / 2;
+    strap.position.set(0.52 + sx, 0.22, -0.36);
+    g.add(strap);
+  }
   return g;
 }
 
 /**
- * Corner Bounty / Spaceport Holo-Notice Terminal Kiosk grounded at y = 0.
+ * Corner Bounty / Spaceport Holo-Notice Terminal Kiosk with beveled housing, hood & antenna.
  */
 function buildHoloKiosk(tex: TextureLibrary, glowHex = 0x38bdf8): THREE.Group {
   const g = new THREE.Group();
   const bodyMat = new THREE.MeshPhongMaterial({
     map: tex.metalPlating,
     color: 0x3b424b,
-    shininess: 40,
+    shininess: 60,
+    specular: 0x9ca3af,
   });
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.24, 8), bodyMat);
+  const trimMat = new THREE.MeshPhongMaterial({
+    color: 0x64748b,
+    shininess: 80,
+    specular: 0xe2e8f0,
+  });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.58, 0.24, 12), bodyMat);
   base.position.y = 0.12;
+  base.castShadow = true;
   g.add(base);
-  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.75, 0.32), bodyMat);
-  stand.position.y = 1.0;
+  const stand = new THREE.Mesh(
+    createBeveledBoxGeo(0.62, 1.72, 0.36, 0.1, 0.04, 2, TILE_METERS.METAL),
+    bodyMat
+  );
+  stand.position.y = 1.04;
   stand.castShadow = true;
   g.add(stand);
+
+  // Protective top sun-hood visor
+  const hood = new THREE.Mesh(
+    createBeveledBoxGeo(0.76, 0.12, 0.56, 0.08, 0.03, 2, TILE_METERS.METAL),
+    trimMat
+  );
+  hood.position.set(0, 1.98, 0.09);
+  hood.rotation.x = 0.16;
+  hood.castShadow = true;
+  g.add(hood);
+
+  // Side comms antenna
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.72, 6), trimMat);
+  mast.position.set(0.26, 2.32, -0.05);
+  g.add(mast);
+  const tip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.04, 8, 8),
+    new THREE.MeshBasicMaterial({ color: glowHex })
+  );
+  tip.position.set(0.26, 2.7, -0.05);
+  g.add(tip);
+
   const screen = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.68, 0.92),
+    new THREE.PlaneGeometry(0.56, 0.84),
     new THREE.MeshPhongMaterial({
       map: tex.holoScreen,
       emissive: glowHex,
-      emissiveIntensity: 0.95,
+      emissiveIntensity: 1.05,
       side: THREE.DoubleSide,
     })
   );
-  screen.position.set(0, 1.52, 0.19);
+  screen.position.set(0, 1.48, 0.2);
   g.add(screen);
-  addGroundContactShadow(g, tex.blobShadow, 0.65, 0.58, 0.5);
+  addGroundContactShadow(g, tex.blobShadow, 0.68, 0.6, 0.5);
   return g;
 }
 
@@ -1898,33 +2024,41 @@ export function buildMosEisleyExpansion(
   basinCurb.position.set(0, 0.24, 66);
   spaceportGroup.add(basinCurb);
 
-  // Wall-mounted glowing Aurebesh storefront signs on Spice Souk & Customs buildings
+  // Wall-mounted glowing Aurebesh storefront signs framed in beveled steel
   [
     { x: -33.5, y: 4.3, z: 59.15, rot: 0, mat: tex.aurebeshSignAmber, em: 0xffaa44 },
     { x: 34.2, y: 4.3, z: 71.75, rot: Math.PI, mat: tex.aurebeshSignCyan, em: 0x38bdf8 },
     { x: -11.5, y: 4.2, z: 79.65, rot: Math.PI, mat: tex.aurebeshSignAmber, em: 0xf59e0b },
     { x: 11.5, y: 4.2, z: 79.65, rot: Math.PI, mat: tex.aurebeshSignCyan, em: 0x10b981 },
   ].forEach((sg) => {
-    const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.95, 0.18),
+    const signGroup = new THREE.Group();
+    const frame = new THREE.Mesh(
+      createBeveledBoxGeo(3.62, 1.12, 0.22, 0.12, 0.04, 2, TILE_METERS.METAL),
+      new THREE.MeshPhongMaterial({ color: 0x3b4048, shininess: 68, specular: 0xcbd5e1 })
+    );
+    signGroup.add(frame);
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.28, 0.86),
       new THREE.MeshPhongMaterial({
         map: sg.mat,
         emissiveMap: sg.mat,
         emissive: sg.em,
-        emissiveIntensity: 1.0,
+        emissiveIntensity: 1.08,
       })
     );
-    sign.position.set(sg.x, sg.y, sg.z);
-    sign.rotation.y = sg.rot;
-    spaceportGroup.add(sign);
+    face.position.z = 0.12;
+    signGroup.add(face);
+    signGroup.position.set(sg.x, sg.y, sg.z);
+    signGroup.rotation.y = sg.rot;
+    spaceportGroup.add(signGroup);
   });
 
-  // Lived-In Cargo Crates & Fuel Drum Stacks tucked neatly along walls & docking bays
+  // Decluttered Cargo Crates & Fuel Drum Vignettes spaced cleanly along walls & bays
   [
-    { x: -7.2, z: 50.2, yaw: 0.2, seed: 0 },
-    { x: 20.6, z: 42.0, yaw: -0.35, seed: 1 },
-    { x: -21.0, z: 56.8, yaw: 0.8, seed: 2 },
-    { x: 30.8, z: 59.4, yaw: 0.1, seed: 3 },
+    { x: -7.8, z: 49.6, yaw: 0.2, seed: 0 },
+    { x: 21.4, z: 42.4, yaw: -0.35, seed: 1 },
+    { x: -24.5, z: 54.2, yaw: 0.55, seed: 2 },
+    { x: 32.8, z: 58.6, yaw: 0.1, seed: 3 },
     { x: 59.5, z: -2.0, yaw: 0.5, seed: 0 }, // inside Docking Bay 94
     { x: 73.2, z: 8.5, yaw: -0.4, seed: 2 }, // inside Docking Bay 94
     { x: 77.5, z: 61.5, yaw: 0.3, seed: 1 }, // inside Docking Bay 95
@@ -1939,42 +2073,42 @@ export function buildMosEisleyExpansion(
     stack.position.set(c.x, 0, c.z);
     stack.rotation.y = c.yaw;
     spaceportGroup.add(stack);
-    spaceCircles.push({ x: c.x, z: c.z, r: 0.95 });
+    spaceCircles.push({ x: c.x, z: c.z, r: 0.98 });
   });
 
-  // Bantha / Dewback Stone Watering Troughs along outer plaza aprons
+  // Bantha / Dewback Hollow Sandstone Watering Troughs (clear of market stall entrances)
   [
-    { x: -35.2, z: 48.2, yaw: 0.4 },
-    { x: 22.0, z: 58.0, yaw: -0.2 },
+    { x: -35.8, z: 47.6, yaw: 0.35 },
+    { x: 24.8, z: 63.2, yaw: -0.25 },
     { x: -54.5, z: 60.0, yaw: Math.PI * 0.5 },
   ].forEach((wt) => {
     const trough = buildWaterTrough(tex);
     trough.position.set(wt.x, 0, wt.z);
     trough.rotation.y = wt.yaw;
     spaceportGroup.add(trough);
-    spaceCircles.push({ x: wt.x, z: wt.z, r: 1.1 });
+    spaceCircles.push({ x: wt.x, z: wt.z, r: 1.15 });
   });
 
-  // Outdoor Tatooine Café Table Sets with parasols & glowing Corellian bottles
+  // Outdoor Tatooine Café Table Sets with draped parasols & glowing spice decanters
   [
     { x: 17.6, z: 29.2, col: 0xa64b2a }, // Krayt's Luck Plaza apron
-    { x: -9.5, z: 58.0, col: 0x3b635c }, // Grand Fountain Square NW
-    { x: 9.5, z: 58.0, col: 0xc27d38 },  // Grand Fountain Square NE
-    { x: -9.5, z: 74.0, col: 0x9c5530 }, // Grand Fountain Square SW
-    { x: 9.5, z: 74.0, col: 0x3b635c },  // Grand Fountain Square SE
+    { x: -9.8, z: 57.6, col: 0x3b635c }, // Grand Fountain Square NW
+    { x: 9.8, z: 57.6, col: 0xc27d38 },  // Grand Fountain Square NE
+    { x: -9.8, z: 74.4, col: 0x9c5530 }, // Grand Fountain Square SW
+    { x: 9.8, z: 74.4, col: 0x3b635c },  // Grand Fountain Square SE
   ].forEach((t) => {
     const cafe = buildCafeTableSet(tex, t.col);
     cafe.position.set(t.x, 0, t.z);
     spaceportGroup.add(cafe);
-    spaceCircles.push({ x: t.x, z: t.z, r: 1.1 });
+    spaceCircles.push({ x: t.x, z: t.z, r: 1.15 });
   });
 
-  // Lived-In Tatooine Bazaar Market & Food Stalls (strictly off Freighter Row & diagonal spokes!)
+  // Lived-In Tatooine Bazaar Market & Food Stalls (clean spaced corridors)
   [
-    { x: -19.5, z: 59.5, yaw: 0.0, col: 0xd97706 }, // Spice Souk Stall 1
-    { x: 19.5, z: 59.5, yaw: Math.PI, col: 0x059669 }, // Blue Milk & Food Stall 2
+    { x: -18.8, z: 60.8, yaw: 0.0, col: 0xd97706 }, // Spice Souk Stall 1
+    { x: 19.2, z: 60.4, yaw: Math.PI, col: 0x059669 }, // Blue Milk & Food Stall 2
     { x: -27.5, z: 42.2, yaw: 0.0, col: 0xb91c1c }, // Weapons & Scrap Stall 3
-    { x: 26.2, z: 56.2, yaw: -1.57, col: 0x7c2d12 }, // Cantina Patio Stall 4
+    { x: 27.6, z: 55.2, yaw: -1.57, col: 0x7c2d12 }, // Cantina Patio Stall 4
   ].forEach((st) => {
     const stall = buildMarketStall(tex, st.col);
     stall.position.set(st.x, 0, st.z);
@@ -1983,11 +2117,11 @@ export function buildMosEisleyExpansion(
     spaceCircles.push({ x: st.x, z: st.z, r: 1.25 });
   });
 
-  // Woven Desert Carpet & Pottery Displays in Spice Souk & Customs Row
+  // Woven Desert Carpet & Terracotta Amphora Displays (decluttered off stall edges)
   [
-    { x: -23.0, z: 59.2, yaw: 0.25, col: 0x9b3a22 },
-    { x: -34.0, z: 60.2, yaw: -0.15, col: 0x3b635c },
-    { x: 34.0, z: 60.2, yaw: 0.2, col: 0xc27d38 },
+    { x: -25.4, z: 61.2, yaw: 0.25, col: 0x9b3a22 },
+    { x: -34.2, z: 60.4, yaw: -0.15, col: 0x3b635c },
+    { x: 34.4, z: 62.6, yaw: 0.2, col: 0xc27d38 },
     { x: -25.8, z: 72.2, yaw: 0.0, col: 0x7c3e26 },
   ].forEach((rp) => {
     const disp = buildCarpetDisplay(tex, rp.col);

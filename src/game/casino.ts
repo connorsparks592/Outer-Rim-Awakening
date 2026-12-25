@@ -9,6 +9,11 @@ import {
   applyWorldBoxUVs,
   applyWorldCylinderUVs,
 } from './uvTiling';
+import {
+  createBeveledBoxGeo,
+  createSlotCabinetGeo,
+  createTurnedPostGeo,
+} from './sculptedProps';
 
 // ============================================================================
 // 1. SABACC CARD GAME ENGINE (Corellian / Classic Outer Rim Rules)
@@ -1141,92 +1146,115 @@ function buildSlotMachine(
 
   const trimMat = shared.vip ? shared.goldTrimMat : shared.brassMat;
 
-  // Anodized Obsidian Main Cabinet Chassis
+  // Sculpted Curved Art Deco Obsidian Main Cabinet Chassis
   const chassis = new THREE.Mesh(
-    new THREE.BoxGeometry(1.06, 1.98, 0.94),
+    createSlotCabinetGeo(1.06, 2.02, 0.94),
     shared.darkMetalMat
   );
-  chassis.position.y = 0.99;
+  chassis.position.set(0, 0.14, 0);
+  chassis.castShadow = true;
+  chassis.receiveShadow = true;
   group.add(chassis);
 
-  // Smoked Walnut Side Inlay Panels for warmth
-  for (const sx of [-0.54, 0.54]) {
-    const sidePanel = new THREE.Mesh(new THREE.BoxGeometry(0.03, 1.48, 0.72), shared.walnutMat);
-    sidePanel.position.set(sx, 1.04, 0);
+  // Smoked Walnut Side Inlay Panels for warmth (beveled)
+  for (const sx of [-0.535, 0.535]) {
+    const sidePanel = new THREE.Mesh(
+      createBeveledBoxGeo(0.04, 1.38, 0.66, 0.08, 0.015, 1),
+      shared.walnutMat
+    );
+    sidePanel.position.set(sx, 1.06, -0.02);
     group.add(sidePanel);
   }
 
-  // Stepped Brushed-Brass Plinth Base
-  const base = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.2, 1.06), trimMat);
+  // Stepped Beveled Brushed-Brass Plinth Base
+  const base = new THREE.Mesh(
+    createBeveledBoxGeo(1.2, 0.2, 1.08, 0.12, 0.04, 2, TILE_METERS.METAL),
+    trimMat
+  );
   base.position.y = 0.1;
   group.add(base);
 
-  const plinthStep = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.08, 1.0), shared.darkMetalMat);
+  const plinthStep = new THREE.Mesh(
+    createBeveledBoxGeo(1.12, 0.08, 1.0, 0.1, 0.025, 2, TILE_METERS.METAL),
+    shared.darkMetalMat
+  );
   plinthStep.position.y = 0.24;
   group.add(plinthStep);
 
   // Fluted Brass Corner Pilasters with thin warm accent filament
   const stripMat = new THREE.MeshBasicMaterial({ color: shared.trimColor });
   for (const sx of [-0.51, 0.51]) {
-    const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.72, 0.08), trimMat);
-    pilaster.position.set(sx, 1.08, 0.47);
+    const pilaster = new THREE.Mesh(
+      createBeveledBoxGeo(0.08, 1.62, 0.08, 0.025, 0.015, 1),
+      trimMat
+    );
+    pilaster.position.set(sx, 1.08, 0.42);
     group.add(pilaster);
 
-    const filament = new THREE.Mesh(new THREE.BoxGeometry(0.022, 1.54, 0.024), stripMat);
-    filament.position.set(sx, 1.08, 0.515);
+    const filament = new THREE.Mesh(
+      createBeveledBoxGeo(0.024, 1.44, 0.026, 0.01, 0.005, 1),
+      stripMat
+    );
+    filament.position.set(sx, 1.08, 0.465);
     group.add(filament);
   }
 
   // Arched Art Deco Brass Marquee Crown & Illuminated Plaque
-  const crown = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.09, 0.36), trimMat);
-  crown.position.set(0, 2.08, 0.36);
+  const crown = new THREE.Mesh(
+    createBeveledBoxGeo(1.12, 0.09, 0.36, 0.08, 0.02, 2),
+    trimMat
+  );
+  crown.position.set(0, 2.1, 0.3);
   group.add(crown);
 
-  const archCap = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.24, 14, 1, false, 0, Math.PI), trimMat);
+  const archCap = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.24, 16, 1, false, 0, Math.PI), trimMat);
   archCap.rotation.z = Math.PI / 2;
   archCap.rotation.y = Math.PI / 2;
-  archCap.position.set(0, 2.1, 0.36);
+  archCap.position.set(0, 2.12, 0.3);
   archCap.scale.set(1, 0.32, 1);
   group.add(archCap);
 
-  const marquee = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.42, 0.22), shared.marqueeMat);
-  marquee.position.set(0, 1.82, 0.41);
+  const marquee = new THREE.Mesh(
+    createBeveledBoxGeo(0.92, 0.42, 0.22, 0.06, 0.02, 1),
+    shared.marqueeMat
+  );
+  marquee.position.set(0, 1.84, 0.35);
   group.add(marquee);
 
   // Refined Frosted Champagne Beacon Finial
   const beaconMat = new THREE.MeshBasicMaterial({ color: shared.trimColor });
-  const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.07, 10), trimMat);
-  beaconBase.position.set(0, 2.15, 0.22);
+  const beaconBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.07, 12), trimMat);
+  beaconBase.position.set(0, 2.17, 0.18);
   group.add(beaconBase);
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.18, 10), beaconMat);
-  beacon.position.set(0, 2.26, 0.22);
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.095, 0.18, 12), beaconMat);
+  beacon.position.set(0, 2.28, 0.18);
   group.add(beacon);
 
   // Brass Bezel Frame & Smoked Glass Reel Window
-  const bezelTop = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.08), trimMat);
-  bezelTop.position.set(0, 1.5, 0.49);
+  const bezelTop = new THREE.Mesh(createBeveledBoxGeo(0.94, 0.055, 0.09, 0.02, 0.01, 1), trimMat);
+  bezelTop.position.set(0, 1.5, 0.45);
   group.add(bezelTop);
-  const bezelBot = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.05, 0.08), trimMat);
-  bezelBot.position.set(0, 1.0, 0.49);
+  const bezelBot = new THREE.Mesh(createBeveledBoxGeo(0.94, 0.055, 0.09, 0.02, 0.01, 1), trimMat);
+  bezelBot.position.set(0, 1.0, 0.45);
   group.add(bezelBot);
 
   const glass = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.46, 0.04), shared.glassMat);
-  glass.position.set(0, 1.25, 0.485);
+  glass.position.set(0, 1.25, 0.455);
   group.add(glass);
 
   // 3 Mechanical Cylindrical Reels (shared geometry + single cached CanvasTexture!)
   const reels: THREE.Mesh[] = [];
   [-0.26, 0, 0.26].forEach((rx) => {
     const reel = new THREE.Mesh(shared.reelGeo, shared.reelMat);
-    reel.position.set(rx, 1.25, 0.37);
+    reel.position.set(rx, 1.25, 0.34);
     group.add(reel);
     reels.push(reel);
   });
 
   // Brass Divider Fins between Reels
   for (const dx of [-0.13, 0.13]) {
-    const div = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.44, 0.12), trimMat);
-    div.position.set(dx, 1.25, 0.44);
+    const div = new THREE.Mesh(createBeveledBoxGeo(0.02, 0.44, 0.12, 0.006, 0.004, 1), trimMat);
+    div.position.set(dx, 1.25, 0.41);
     group.add(div);
   }
 
@@ -1287,16 +1315,16 @@ function buildSabaccTable(
 ): { group: THREE.Group; holoRing: THREE.Mesh } {
   const group = new THREE.Group();
 
-  // Fluted walnut & brass pedestal base
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.48, 0.14, 16), brassMat);
+  // Turned sculpted walnut & brass pedestal base
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.48, 0.14, 20), brassMat);
   plinth.position.y = 0.07;
   group.add(plinth);
 
-  const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.24, 0.78, 12), walnutMat);
-  ped.position.y = 0.5;
+  const ped = new THREE.Mesh(createTurnedPostGeo(0.86, 0.78, 16), walnutMat);
+  ped.position.y = 0.12;
   group.add(ped);
 
-  const pedCollar = new THREE.Mesh(new THREE.CylinderGeometry(1.02, 1.02, 0.1, 12), brassMat);
+  const pedCollar = new THREE.Mesh(new THREE.CylinderGeometry(1.06, 1.02, 0.12, 18), brassMat);
   pedCollar.position.y = 0.78;
   group.add(pedCollar);
 
@@ -1588,36 +1616,47 @@ function buildNeonBarUnit(
   g.position.set(x, y, z);
   g.rotation.y = yaw;
 
-  // Smoked walnut main counter body
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(length, 1.24, 1.62), woodMat);
+  // Beveled smoked walnut main counter body
+  const counter = new THREE.Mesh(
+    createBeveledBoxGeo(length, 1.24, 1.62, 0.18, 0.05, 2, TILE_METERS.METAL),
+    woodMat
+  );
   counter.position.set(0, 0.62, 0);
+  counter.castShadow = true;
+  counter.receiveShadow = true;
   g.add(counter);
 
   // Vertical fluted brass Art Deco slats along the front apron
   const slatCount = Math.max(8, Math.floor(length * 1.4));
   for (let i = 0; i < slatCount; i++) {
     const sx = -length * 0.46 + (i / Math.max(1, slatCount - 1)) * length * 0.92;
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.94, 0.06), brassMat);
+    const slat = new THREE.Mesh(
+      createBeveledBoxGeo(0.06, 0.94, 0.07, 0.015, 0.01, 1),
+      brassMat
+    );
     slat.position.set(sx, 0.64, 0.82);
     g.add(slat);
   }
 
   // Brass footrail running along the bar front
-  const footRail = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, length * 0.94, 8), brassMat);
+  const footRail = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, length * 0.94, 10), brassMat);
   footRail.rotation.z = Math.PI / 2;
   footRail.position.set(0, 0.22, 1.02);
   g.add(footRail);
 
-  // Honed Nero Marquina marble counter top with brass overhang edge
+  // Beveled honed Nero Marquina marble counter top with brass overhang edge
   const counterTop = new THREE.Mesh(
-    new THREE.BoxGeometry(length + 0.22, 0.12, 1.94),
+    createBeveledBoxGeo(length + 0.24, 0.14, 1.98, 0.22, 0.04, 2, TILE_METERS.METAL),
     marbleTopMat
   );
   counterTop.position.set(0, 1.26, 0);
   g.add(counterTop);
 
-  const lipBrass = new THREE.Mesh(new THREE.BoxGeometry(length + 0.24, 0.04, 0.05), brassMat);
-  lipBrass.position.set(0, 1.25, 0.97);
+  const lipBrass = new THREE.Mesh(
+    createBeveledBoxGeo(length + 0.26, 0.045, 0.06, 0.02, 0.01, 1),
+    brassMat
+  );
+  lipBrass.position.set(0, 1.25, 0.98);
   g.add(lipBrass);
 
   // Warm recessed under-lip & kick-plate glow strip

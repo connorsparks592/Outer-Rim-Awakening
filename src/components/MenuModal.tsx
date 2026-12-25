@@ -63,6 +63,12 @@ export interface MenuModalProps {
   onTradePlayer?: (targetId: string) => void;
   crtEnabled?: boolean;
   onToggleCrt?: () => void;
+  xbox360LightingEnabled?: boolean;
+  onToggleXbox360Lighting?: () => void;
+  muted?: boolean;
+  onToggleMute?: () => void;
+  musicVolume?: number;
+  onChangeMusicVolume?: (vol: number) => void;
   apkMeta?: { available: boolean; filename: string; sizeBytes?: number } | null;
   cloudUser?: CloudAccountSummary | null;
   cloudSyncStatus?: 'idle' | 'loading' | 'saving' | 'synced' | 'offline' | 'error';
@@ -124,6 +130,12 @@ export function MenuModal({
   onTradePlayer,
   crtEnabled = false,
   onToggleCrt,
+  xbox360LightingEnabled = true,
+  onToggleXbox360Lighting,
+  muted = false,
+  onToggleMute,
+  musicVolume = 1,
+  onChangeMusicVolume,
   apkMeta = null,
   cloudUser = null,
   cloudSyncStatus = 'offline',
@@ -594,28 +606,96 @@ export function MenuModal({
               </div>
             )}
 
-            {onToggleCrt && (
-              <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-[11px] uppercase tracking-wider text-amber-400 font-bold">
-                    Display Settings
-                  </div>
-                  <p className="text-[11px] text-amber-100/70">
-                    Off by default for crisp native 4K output with sand haze.
-                  </p>
+            {(onToggleCrt || onToggleXbox360Lighting) && (
+              <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-col gap-2.5">
+                <div className="text-[11px] uppercase tracking-wider text-amber-400 font-bold">
+                  Display Settings
                 </div>
-                <button
-                  type="button"
-                  onClick={onToggleCrt}
-                  aria-pressed={crtEnabled}
-                  className={`px-3 py-1.5 text-xs font-bold border cursor-pointer transition-colors ${
-                    crtEnabled
-                      ? 'bg-amber-700 border-amber-400 text-white'
-                      : 'bg-[#2a1c13] hover:bg-amber-900/60 border-amber-700/60 text-amber-100'
-                  }`}
-                >
-                  CRT Filter: {crtEnabled ? 'ON' : 'OFF'}
-                </button>
+                {onToggleXbox360Lighting && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-amber-100">Golden Hour Lighting</div>
+                      <p className="text-[11px] text-amber-100/70">
+                        Warm natural sunlight, rust-sand bounce, gentle haze, and soft shadows with no halos.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onToggleXbox360Lighting}
+                      aria-pressed={xbox360LightingEnabled}
+                      className={`px-3 py-1.5 text-xs font-bold border cursor-pointer transition-colors ${
+                        xbox360LightingEnabled
+                          ? 'bg-amber-700 border-amber-400 text-white'
+                          : 'bg-[#2a1c13] hover:bg-amber-900/60 border-amber-700/60 text-amber-100'
+                      }`}
+                    >
+                      Golden Hour: {xbox360LightingEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )}
+                {onToggleCrt && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-amber-100">CRT Filter</div>
+                      <p className="text-[11px] text-amber-100/70">
+                        Off by default for crisp native output with sand haze.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onToggleCrt}
+                      aria-pressed={crtEnabled}
+                      className={`px-3 py-1.5 text-xs font-bold border cursor-pointer transition-colors ${
+                        crtEnabled
+                          ? 'bg-amber-700 border-amber-400 text-white'
+                          : 'bg-[#2a1c13] hover:bg-amber-900/60 border-amber-700/60 text-amber-100'
+                      }`}
+                    >
+                      CRT Filter: {crtEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(onToggleMute || onChangeMusicVolume) && (
+              <div className="mt-3 border-t border-amber-800/60 pt-3 flex flex-col gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] uppercase tracking-wider text-amber-400 font-bold">
+                    Audio Options
+                  </div>
+                  {onToggleMute && (
+                    <button
+                      type="button"
+                      onClick={onToggleMute}
+                      aria-pressed={!muted}
+                      className={`px-3 py-1 text-xs font-bold border cursor-pointer transition-colors ${
+                        !muted
+                          ? 'bg-amber-700 border-amber-400 text-white'
+                          : 'bg-[#2a1c13] hover:bg-amber-900/60 border-amber-700/60 text-amber-100'
+                      }`}
+                    >
+                      Audio: {muted ? 'OFF' : 'ON'}
+                    </button>
+                  )}
+                </div>
+                {onChangeMusicVolume && (
+                  <label className="flex flex-col gap-1 text-xs text-amber-100/90">
+                    <span className="flex items-center justify-between">
+                      <span>Music Volume</span>
+                      <span className="font-mono text-amber-300">{Math.round(musicVolume * 100)}%</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(musicVolume * 100)}
+                      onChange={(e) => onChangeMusicVolume(Number(e.target.value) / 100)}
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </label>
+                )}
               </div>
             )}
 

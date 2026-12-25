@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TextureLibrary } from './textures';
 import { bakeVerticalAO } from './vertexAO';
+import { createRustCanyonSandMaterial, type RustSandMaterialHandle } from './desertSand';
 import {
   TILE_METERS,
   addGroundContactShadow,
@@ -33,6 +34,14 @@ import { buildCitizenNPC, buildRaiderModel, type CitizenActor, type JointedActor
 import { buildStarWarsAircraft } from './starWarsAircraft';
 import { buildSpeederGaragePad } from './vehicles';
 import { buildTimeTrialTrackVisuals, TIME_TRIAL_PYLON_POS, type TimeTrialWorldRig } from './timeTrial';
+import {
+  createBeveledBoxGeo,
+  createDrapedAwningGeo,
+  createSculptedArchGeo,
+  createSkiffHullGeo,
+  createStratifiedRockGeo,
+  createTurnedPostGeo,
+} from './sculptedProps';
 
 export { MOS_ESPA_SEATS, type SeatAnchorDef };
 
@@ -246,25 +255,19 @@ export function buildTaxiStand(
   });
   const beaconHex = opts?.beaconHex ?? 0x38bdf8;
 
-  // Stone platform pad
+  // Beveled sandstone platform pad
   const pad = new THREE.Mesh(
-    applyWorldBoxUVs(
-      bakeVerticalAO(new THREE.BoxGeometry(6.8, 0.22, 5.4), -0.11, 0.11, 0.65, 1.0),
-      6.8,
-      0.22,
-      5.4,
-      TILE_METERS.STONE_WALL
-    ),
+    createBeveledBoxGeo(6.8, 0.24, 5.4, 0.35, 0.08, 2, TILE_METERS.STONE_WALL),
     stoneMat
   );
-  pad.position.y = 0.11;
+  pad.position.y = 0.12;
   pad.receiveShadow = true;
   g.add(pad);
 
   // Parked Speeder Taxi on right side of pad
   const taxi = buildSpeederModel(tex);
   taxi.scale.setScalar(0.95);
-  taxi.position.set(1.25, 0.22, 0.2);
+  taxi.position.set(1.25, 0.24, 0.2);
   taxi.rotation.y = Math.PI * 0.08;
   g.add(taxi);
 
@@ -273,21 +276,29 @@ export function buildTaxiStand(
   awning.position.set(-1.3, 3.6, 0);
   g.add(awning);
 
-  // Dispatch Terminal Console (left front of pad)
-  const kioskBase = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 1.15, 6), metalMat);
-  kioskBase.position.set(-1.6, 0.78, -0.7);
+  // Turned Dispatch Terminal Console (left front of pad)
+  const kioskBase = new THREE.Mesh(createTurnedPostGeo(0.42, 1.18, 12), metalMat);
+  kioskBase.position.set(-1.6, 0.22, -0.7);
   kioskBase.castShadow = true;
   g.add(kioskBase);
 
+  const screenFrame = new THREE.Mesh(
+    createBeveledBoxGeo(0.86, 0.56, 0.16, 0.08, 0.03, 2, TILE_METERS.METAL),
+    metalMat
+  );
+  screenFrame.position.set(-1.6, 1.48, -0.66);
+  screenFrame.rotation.x = -0.35;
+  g.add(screenFrame);
+
   const screen = new THREE.Mesh(
-    new THREE.BoxGeometry(0.75, 0.45, 0.12),
+    new THREE.PlaneGeometry(0.72, 0.42),
     new THREE.MeshPhongMaterial({
       map: tex.holoScreen,
       emissive: beaconHex,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.95,
     })
   );
-  screen.position.set(-1.6, 1.48, -0.65);
+  screen.position.set(-1.6, 1.48, -0.57);
   screen.rotation.x = -0.35;
   g.add(screen);
 
@@ -358,62 +369,26 @@ function buildRockArch(spanWidth: number, height: number, tex: TextureLibrary): 
     vertexColors: true,
   });
 
-  const hw = spanWidth / 2;
-  for (const sx of [-1, 1]) {
-    const leg = new THREE.Mesh(
-      bakeVerticalAO(new THREE.CylinderGeometry(2.0, 3.4, height * 0.78, 7), -height * 0.39, height * 0.39, 0.55, 1.02),
-      stoneMat
-    );
-    leg.position.set(sx * hw, height * 0.39, 0);
-    leg.castShadow = true;
-    leg.receiveShadow = true;
-    g.add(leg);
-
-    // Angled sandstone haunch bridging pillar into arch span
-    const haunch = new THREE.Mesh(
-      bakeVerticalAO(new THREE.CylinderGeometry(1.5, 2.2, height * 0.36, 7), -height * 0.18, height * 0.18, 0.62, 1.04),
-      stoneMat
-    );
-    haunch.position.set(sx * (hw * 0.66), height * 0.72, 0);
-    haunch.rotation.z = sx * 0.55;
-    haunch.castShadow = true;
-    g.add(haunch);
-  }
-
-  const bridgeGeo = applyWorldBoxUVs(
-    bakeVerticalAO(
-      new THREE.BoxGeometry(spanWidth * 0.86, height * 0.24, 3.8),
-      -height * 0.12,
-      height * 0.12,
-      0.72,
-      1.06
-    ),
-    spanWidth * 0.86,
-    height * 0.24,
-    3.8,
-    TILE_METERS.STONE_WALL * 1.5
+  // Single continuous parabolic sculpted canyon arch with beveled erosion & strata
+  const archMesh = new THREE.Mesh(
+    createSculptedArchGeo(spanWidth, height, 4.4, Math.max(1.8, height * 0.22)),
+    stoneMat
   );
-  const bridge = new THREE.Mesh(bridgeGeo, stoneMat);
-  bridge.position.set(0, height * 0.88, 0);
-  bridge.castShadow = true;
-  bridge.receiveShadow = true;
-  g.add(bridge);
+  archMesh.castShadow = true;
+  archMesh.receiveShadow = true;
+  g.add(archMesh);
 
-  for (const [cx, cy, sx, sy, sz] of [
-    [-spanWidth * 0.22, height * 0.98, 2.6, 0.9, 1.3],
-    [0.5, height * 1.03, 3.0, 1.05, 1.35],
-    [spanWidth * 0.24, height * 0.97, 2.4, 0.85, 1.25],
+  // Wind-carved stratified sandstone crest outcrops seated along arch shoulders
+  for (const [cx, cy, r, sy, seed] of [
+    [-spanWidth * 0.36, height * 0.78, 1.9, 0.85, 2],
+    [spanWidth * 0.34, height * 0.8, 1.75, 0.9, 5],
+    [0.4, height * 1.04, 1.55, 0.55, 8],
   ] as [number, number, number, number, number][]) {
-    const crest = new THREE.Mesh(
-      applyTriplanarWorldUVs(
-        bakeVerticalAO(new THREE.DodecahedronGeometry(1.6, 0), -1.6, 1.6, 0.76, 1.05),
-        TILE_METERS.STONE_WALL * 1.5
-      ),
-      stoneMat
-    );
-    crest.scale.set(sx, sy, sz);
-    crest.position.set(cx, cy, 0);
-    g.add(crest);
+    const outcrop = new THREE.Mesh(createStratifiedRockGeo(r, sy, seed, 2), stoneMat);
+    outcrop.position.set(cx, cy, 0);
+    outcrop.castShadow = true;
+    outcrop.receiveShadow = true;
+    g.add(outcrop);
   }
 
   return g;
@@ -435,30 +410,68 @@ function buildWreckedSkiff(tex: TextureLibrary): THREE.Group {
     color: 0x9a3412,
     shininess: 18,
   });
+  const railMat = new THREE.MeshPhongMaterial({ color: 0x3f3f46, shininess: 48, specular: 0x94a3b8 });
 
-  const hull = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(3.2, 1.1, 6.8), 3.2, 1.1, 6.8, TILE_METERS.METAL),
-    hullMat
-  );
-  hull.rotation.set(0.18, 0.25, -0.32);
-  hull.position.y = 0.65;
+  // Tilted curved hull wrapper
+  const hullWrap = new THREE.Group();
+  hullWrap.rotation.set(0.18, 0.25, -0.32);
+  hullWrap.position.y = 0.65;
+
+  const hull = new THREE.Mesh(createSkiffHullGeo(3.2, 6.8, 1.08), hullMat);
   hull.castShadow = true;
   hull.receiveShadow = true;
-  g.add(hull);
+  hullWrap.add(hull);
 
-  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.5, 2.4), rustMat);
-  fin.position.set(-1.1, 1.35, -1.6);
+  // Recessed deck plank inset & beveled steering vane
+  const deck = new THREE.Mesh(
+    createBeveledBoxGeo(2.35, 0.14, 4.9, 0.28, 0.04, 2, TILE_METERS.METAL),
+    rustMat
+  );
+  deck.position.set(0, 0.56, 0.2);
+  hullWrap.add(deck);
+
+  // Bent tubular side deck railing
+  for (const sx of [-1, 1]) {
+    const railCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 1.18, 0.62, -2.0),
+      new THREE.Vector3(sx * 1.24, 1.22, -1.6),
+      new THREE.Vector3(sx * 1.28, 1.15, 0.4),
+      new THREE.Vector3(sx * 1.12, 1.2, 2.3),
+      new THREE.Vector3(sx * 1.02, 0.62, 2.65),
+    ]);
+    const rail = new THREE.Mesh(new THREE.TubeGeometry(railCurve, 12, 0.055, 6, false), railMat);
+    hullWrap.add(rail);
+  }
+
+  // Beveled rudder fin on port stern
+  const fin = new THREE.Mesh(
+    createBeveledBoxGeo(0.18, 1.55, 2.2, 0.06, 0.04, 2, TILE_METERS.METAL),
+    rustMat
+  );
+  fin.position.set(-1.18, 0.85, 1.9);
   fin.rotation.z = 0.45;
-  g.add(fin);
+  fin.castShadow = true;
+  hullWrap.add(fin);
+
+  // Exposed curved bow ribs where hull armor peeled off
+  for (const rz of [-1.4, -0.8, -0.2]) {
+    const rib = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.06, 6, 12, Math.PI),
+      railMat
+    );
+    rib.position.set(0, 0.42, rz);
+    rib.rotation.x = Math.PI * 0.1;
+    hullWrap.add(rib);
+  }
 
   const emberPanel = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.9, 0.55),
+    createBeveledBoxGeo(0.12, 0.48, 0.82, 0.04, 0.02, 1),
     new THREE.MeshBasicMaterial({ color: 0xf97316 })
   );
-  emberPanel.position.set(0.95, 0.9, 1.4);
-  emberPanel.rotation.y = Math.PI / 2;
-  g.add(emberPanel);
+  emberPanel.position.set(1.22, 0.25, -0.9);
+  hullWrap.add(emberPanel);
 
+  g.add(hullWrap);
   addGroundContactShadow(g, tex.blobShadow, 2.25, 3.85, 0.58);
   return g;
 }
@@ -559,7 +572,14 @@ export function getJundlandHeight(x: number, z: number): number {
   let westDunes = 0;
   if (x < -14) {
     const westBlend = THREE.MathUtils.smoothstep(-x, 14, 34);
-    const rollingDunes = Math.sin(x * 0.038 + z * 0.028) * 2.5 + Math.cos(x * 0.024 - z * 0.032) * 2.2 + 2.0;
+    const warpW = Math.sin(z * 0.042 + x * 0.018) * 6.5;
+    const ridgePhase = (x * 0.88 + (z + warpW) * 0.47) * 0.055;
+    const knifeRidge = Math.pow(Math.max(0, 1.0 - Math.abs(Math.sin(ridgePhase))), 1.45) * 3.1;
+    const rollingDunes =
+      Math.sin(x * 0.038 + z * 0.028) * 1.9 +
+      Math.cos(x * 0.024 - z * 0.032) * 1.7 +
+      knifeRidge +
+      1.35;
 
     // Sunken Moisture Farm basin at (-68, -12)
     const dFarm = Math.hypot(x - (-68), z - (-12));
@@ -633,6 +653,7 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   carkoonStrongbox: CarkoonStrongboxRig;
   timeTrialRig: TimeTrialWorldRig;
   jabbaDoorRig: JabbaBlastDoorRig;
+  sandMaterial: RustSandMaterialHandle;
 } {
   const group = new THREE.Group();
   const circles: CircleCollider[] = [];
@@ -675,12 +696,13 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   terrainGeo.computeVertexNormals();
 
-  const terrainMat = new THREE.MeshLambertMaterial({
-    map: tex.desertSand,
-    color: 0xdf7c38,
-    vertexColors: true,
+  const sandMaterial = createRustCanyonSandMaterial(tex.desertSand, {
+    baseColor: 0xffffff,
+    vertexColorStrength: 0.68,
+    rippleStrength: 1.15,
+    sparkleStrength: 1.0,
   });
-  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+  const terrain = new THREE.Mesh(terrainGeo, sandMaterial.material);
   terrain.receiveShadow = true;
   group.add(terrain);
 
@@ -1785,6 +1807,7 @@ export function buildJundlandWastesGroup(tex: TextureLibrary): {
     carkoonStrongbox,
     timeTrialRig,
     jabbaDoorRig,
+    sandMaterial,
   };
 }
 
@@ -1898,18 +1921,18 @@ function buildCliffSpire(width: number, height: number, depth: number, tex: Text
     vertexColors: true,
   });
 
-  const lobes: [number, number, number, number, number, number, number][] = [
-    [0, height * 0.42, 0, width * 0.52, height * 0.55, depth * 0.52, 0.12],
-    [-width * 0.24, height * 0.28, depth * 0.18, width * 0.36, height * 0.42, depth * 0.4, -0.25],
-    [width * 0.22, height * 0.31, -depth * 0.14, width * 0.38, height * 0.45, depth * 0.38, 0.22],
-    [0, height * 0.76, -depth * 0.08, width * 0.34, height * 0.3, depth * 0.34, -0.18],
+  const lobes: [number, number, number, number, number, number, number, number][] = [
+    [0, height * 0.42, 0, width * 0.5, height * 0.55, depth * 0.5, 0.12, 1],
+    [-width * 0.24, height * 0.28, depth * 0.18, width * 0.36, height * 0.42, depth * 0.4, -0.25, 3],
+    [width * 0.22, height * 0.31, -depth * 0.14, width * 0.38, height * 0.45, depth * 0.38, 0.22, 5],
+    [0, height * 0.76, -depth * 0.08, width * 0.34, height * 0.3, depth * 0.34, -0.18, 7],
   ];
-  lobes.forEach(([lx, ly, lz, sx, sy, sz, rot]) => {
-    const geo = bakeVerticalAO(new THREE.DodecahedronGeometry(1, 1), -1, 1, 0.5, 1.04);
+  lobes.forEach(([lx, ly, lz, sx, sy, sz, rot, seed]) => {
+    const geo = createStratifiedRockGeo(1.0, 1.1, seed, 2);
     const mesh = new THREE.Mesh(geo, cliffMat);
     mesh.position.set(lx, ly, lz);
     mesh.scale.set(sx, sy, sz);
-    mesh.rotation.set(rot * 0.4, rot * 1.4, rot);
+    mesh.rotation.set(rot * 0.3, rot * 1.4, rot * 0.5);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     g.add(mesh);
@@ -1930,35 +1953,27 @@ function buildSailCanopy(spanW: number, spanD: number, tex: TextureLibrary, tint
   });
   const mastMat = new THREE.MeshPhongMaterial({ map: tex.metalPlating, color: 0x5c5349, shininess: 35 });
 
-  // Double-curved triangular/diamond tarp canopy with subtle sag & world-space cloth UVs
-  const geo = applyWorldPlaneUVs(
-    new THREE.PlaneGeometry(spanW, spanD, 6, 4),
-    spanW,
-    spanD,
-    TILE_METERS.CLOTH
-  );
-  geo.rotateX(-Math.PI / 2);
+  // Double-curved draped cloth sail canopy with scalloped overhangs
+  const geo = createDrapedAwningGeo(spanW, spanD, 0.72, 0.28, 14, 8);
   const pos = geo.attributes.position;
+  const uvs = geo.attributes.uv;
   for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i) / (spanW * 0.5);
-    const vz = pos.getZ(i) / (spanD * 0.5);
-    const sag = -(1 - vx * vx) * (1 - vz * vz) * 0.85;
-    pos.setY(i, sag);
+    uvs.setXY(i, (pos.getX(i) + spanW * 0.5) / TILE_METERS.CLOTH, (pos.getZ(i) + spanD * 0.5) / TILE_METERS.CLOTH);
   }
-  geo.computeVertexNormals();
+  uvs.needsUpdate = true;
   const sail = new THREE.Mesh(geo, sailMat);
   sail.castShadow = true;
+  sail.receiveShadow = true;
   g.add(sail);
 
-  // Corner mast poles with finial caps (long enough to seat into sloped tiers)
+  // Turned mast poles with finials (long enough to seat into sloped tiers)
+  const mastGeo = createTurnedPostGeo(0.18, 7.6, 10);
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 7.6, 6), mastMat);
-      mast.position.set(sx * spanW * 0.48, -3.2, sz * spanD * 0.48);
+      const mast = new THREE.Mesh(mastGeo, mastMat);
+      mast.position.set(sx * spanW * 0.48, -7.0, sz * spanD * 0.48);
+      mast.castShadow = true;
       g.add(mast);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.45, 8), mastMat);
-      cap.position.set(sx * spanW * 0.48, 0.65, sz * spanD * 0.48);
-      g.add(cap);
     }
   }
   return g;
@@ -2257,6 +2272,7 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   circles: CircleCollider[];
   boxes: BoxCollider[];
   citizens: CitizenActor[];
+  sandMaterial: RustSandMaterialHandle;
 } {
   const group = new THREE.Group();
   const lobbyInteriorGroup = new THREE.Group();
@@ -2399,14 +2415,13 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
   }
   floorGeo.setAttribute('color', new THREE.BufferAttribute(fCol, 3));
   floorGeo.computeVertexNormals();
-  const arenaFloor = new THREE.Mesh(
-    floorGeo,
-    new THREE.MeshLambertMaterial({
-      map: tex.desertSand,
-      color: 0xffffff,
-      vertexColors: true,
-    })
-  );
+  const arenaSandMaterial = createRustCanyonSandMaterial(tex.desertSand, {
+    baseColor: 0xffffff,
+    vertexColorStrength: 0.88,
+    rippleStrength: 0.92,
+    sparkleStrength: 0.82,
+  });
+  const arenaFloor = new THREE.Mesh(floorGeo, arenaSandMaterial.material);
   arenaFloor.receiveShadow = true;
   group.add(arenaFloor);
 
@@ -3392,5 +3407,5 @@ export function buildMosEspaArenaGroup(tex: TextureLibrary): {
     group.add(bulb);
   }
 
-  return { group, lobbyInteriorGroup, circles, boxes, citizens };
+  return { group, lobbyInteriorGroup, circles, boxes, citizens, sandMaterial: arenaSandMaterial };
 }

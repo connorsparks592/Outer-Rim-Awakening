@@ -9,6 +9,12 @@ import {
   applyWorldCylinderUVs,
   applyWorldPlaneUVs,
 } from './uvTiling';
+import {
+  createBeveledBoxGeo,
+  createBrassLanternGeo,
+  createDrapedAwningGeo,
+  createTurnedPostGeo,
+} from './sculptedProps';
 
 function makeSandstoneMat(tex: TextureLibrary, tint = 0xf29f54) {
   return new THREE.MeshLambertMaterial({
@@ -591,39 +597,43 @@ export function buildStreetCanopy(
   const poleMat = makeMetalMat(tex, 0x5c4a38);
   const plinthMat = makeSandstoneMat(tex, 0xcc6528);
 
-  const geo = applyWorldPlaneUVs(
-    new THREE.PlaneGeometry(width, length, 6, 4),
-    width,
-    length,
-    TILE_METERS.CANOPY
-  );
-  geo.rotateX(-Math.PI / 2);
-  // Gentle desert cloth sag in the middle
+  const geo = createDrapedAwningGeo(width, length, 0.38, 0.14, 14, 8);
   const pos = geo.attributes.position;
+  const uvs = geo.attributes.uv;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const sag = (1 - Math.pow(x / (width * 0.5), 2)) * -0.45 + Math.sin(z * 0.8) * 0.06;
-    pos.setY(i, sag);
+    uvs.setXY(i, (pos.getX(i) + width * 0.5) / TILE_METERS.CANOPY, (pos.getZ(i) + length * 0.5) / TILE_METERS.CANOPY);
   }
-  geo.computeVertexNormals();
+  uvs.needsUpdate = true;
   const tarp = new THREE.Mesh(geo, tarpMat);
   tarp.castShadow = true;
+  tarp.receiveShadow = true;
   g.add(tarp);
 
   if (!omitPoles) {
+    const postGeo = createTurnedPostGeo(0.085, poleHeight, 10);
     for (const px of [-width / 2, width / 2]) {
       for (const pz of [-length / 2 + 0.2, length / 2 - 0.2]) {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, poleHeight, 6), poleMat);
-        pole.position.set(px, -poleHeight * 0.5, pz);
+        const pole = new THREE.Mesh(postGeo, poleMat);
+        pole.position.set(px, -poleHeight, pz);
         pole.castShadow = true;
+        pole.receiveShadow = true;
         g.add(pole);
 
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.28, 6), plinthMat);
-        base.position.set(px, -poleHeight + 0.14, pz);
-        base.receiveShadow = true;
-        g.add(base);
+        const collar = new THREE.Mesh(
+          createBeveledBoxGeo(0.32, 0.14, 0.32, 0.06, 0.025, 1, TILE_METERS.STONE_WALL),
+          plinthMat
+        );
+        collar.position.set(px, -poleHeight + 0.07, pz);
+        collar.receiveShadow = true;
+        g.add(collar);
       }
+    }
+    // Cross-beams tying front and back posts together under tarp edges
+    for (const px of [-width / 2, width / 2]) {
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, length - 0.2, 8), poleMat);
+      beam.rotation.x = Math.PI * 0.5;
+      beam.position.set(px, -0.06, 0);
+      g.add(beam);
     }
   }
   return g;
@@ -1026,53 +1036,92 @@ export function buildGonkDroid(tex: TextureLibrary): THREE.Group {
   const housingMat = new THREE.MeshPhongMaterial({ color: 0x1e252e, specular: 0x64748b, shininess: 36 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
 
-  // Lower chassis box + waist seam collar + upper power housing
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.52, 0.54), shellMat);
+  // Lower chassis (beveled armored hull) + waist seam collar + chamfered upper power housing
+  const body = new THREE.Mesh(
+    createBeveledBoxGeo(0.64, 0.52, 0.54, 0.07, 0.04, 2, TILE_METERS.METAL),
+    shellMat
+  );
   body.position.y = 0.68;
   body.castShadow = true;
   body.receiveShadow = true;
   g.add(body);
 
-  const seamCollar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.58), trimMat);
+  const seamCollar = new THREE.Mesh(
+    createBeveledBoxGeo(0.69, 0.09, 0.59, 0.06, 0.02, 2, TILE_METERS.METAL),
+    trimMat
+  );
   seamCollar.position.y = 0.96;
   seamCollar.castShadow = true;
   g.add(seamCollar);
 
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.32, 0.48), shellMat);
+  const top = new THREE.Mesh(
+    createBeveledBoxGeo(0.58, 0.32, 0.48, 0.07, 0.035, 2, TILE_METERS.METAL),
+    shellMat
+  );
   top.position.y = 1.16;
   top.castShadow = true;
   g.add(top);
 
-  const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.34), trimMat);
+  const topCap = new THREE.Mesh(
+    createBeveledBoxGeo(0.44, 0.07, 0.34, 0.05, 0.02, 1, TILE_METERS.METAL),
+    trimMat
+  );
   topCap.position.y = 1.35;
   g.add(topCap);
 
-  // Side battery packs & copper power conduits
-  for (const sx of [-0.35, 0.35]) {
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.28), trimMat);
-    pack.position.set(sx, 0.72, -0.04);
+  // Dorsal vent & comms stub
+  const stub = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.18, 8), copperMat);
+  stub.position.set(0.14, 1.44, -0.06);
+  g.add(stub);
+
+  // Side battery packs & curved copper power conduits
+  for (const sx of [-1, 1]) {
+    const pack = new THREE.Mesh(
+      createBeveledBoxGeo(0.09, 0.36, 0.28, 0.025, 0.015, 1, TILE_METERS.METAL),
+      trimMat
+    );
+    pack.position.set(sx * 0.35, 0.72, -0.04);
     pack.castShadow = true;
     g.add(pack);
-    const hose = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.26, 6), copperMat);
-    hose.position.set(sx * 1.03, 1.04, 0.1);
+    const hoseCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(sx * 0.36, 0.88, 0.06),
+      new THREE.Vector3(sx * 0.41, 1.0, 0.1),
+      new THREE.Vector3(sx * 0.32, 1.16, 0.08),
+    ]);
+    const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 8, 0.024, 6, false), copperMat);
     g.add(hose);
   }
 
-  // Recessed front viewport bezel + glowing amber slit + small control vents
-  const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.15, 0.04), housingMat);
-  bezel.position.set(0, 0.8, 0.27);
+  // Recessed front viewport bezel + glowing amber slit
+  const bezel = new THREE.Mesh(
+    createBeveledBoxGeo(0.38, 0.15, 0.05, 0.025, 0.01, 1),
+    housingMat
+  );
+  bezel.position.set(0, 0.8, 0.265);
   g.add(bezel);
-  const slit = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.065, 0.025), eyeMat);
-  slit.position.set(0, 0.8, 0.292);
+  const slit = new THREE.Mesh(
+    createBeveledBoxGeo(0.28, 0.065, 0.028, 0.015, 0.008, 1),
+    eyeMat
+  );
+  slit.position.set(0, 0.8, 0.29);
   g.add(slit);
 
-  // Articulated piston legs & flanged feet
+  // Articulated piston legs & flanged beveled feet
   for (const sx of [-0.19, 0.19]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 0.2), trimMat);
+    const leg = new THREE.Mesh(
+      createBeveledBoxGeo(0.14, 0.36, 0.2, 0.03, 0.018, 1, TILE_METERS.METAL),
+      trimMat
+    );
     leg.position.set(sx, 0.24, 0);
     leg.castShadow = true;
     g.add(leg);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.1, 0.28), housingMat);
+    const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 8), copperMat);
+    piston.position.set(sx, 0.28, -0.07);
+    g.add(piston);
+    const foot = new THREE.Mesh(
+      createBeveledBoxGeo(0.2, 0.1, 0.3, 0.04, 0.02, 2, TILE_METERS.METAL),
+      housingMat
+    );
     foot.position.set(sx, 0.05, 0.02);
     foot.castShadow = true;
     g.add(foot);
@@ -1198,37 +1247,77 @@ export function buildMarketStall(tex: TextureLibrary, awningTint: number): THREE
   });
   const counterMat = makeSandstoneMat(tex, 0xe07b34);
 
-  const counter = new THREE.Mesh(
-    applyWorldBoxUVs(
-      bakeVerticalAO(new THREE.BoxGeometry(3.2, 0.94, 1.35), -0.47, 0.47, 0.58, 1.0),
-      3.2,
-      0.94,
-      1.35,
-      TILE_METERS.STONE_WALL
-    ),
-    counterMat
+  // Beveled sandstone counter with recessed kick plinth and overhanging polished counter slab
+  const plinth = new THREE.Mesh(
+    createBeveledBoxGeo(3.05, 0.14, 1.22, 0.08, 0.03, 1, TILE_METERS.STONE_WALL),
+    makeSandstoneMat(tex, 0xb25420)
   );
-  counter.position.y = 0.47;
+  plinth.position.y = 0.07;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const counterGeo = createBeveledBoxGeo(3.16, 0.78, 1.28, 0.1, 0.045, 2, TILE_METERS.STONE_WALL);
+  bakeVerticalAO(counterGeo, -0.39, 0.39, 0.62, 1.02);
+  const counter = new THREE.Mesh(counterGeo, counterMat);
+  counter.position.y = 0.5;
   counter.castShadow = true;
   counter.receiveShadow = true;
   g.add(counter);
 
+  const slab = new THREE.Mesh(
+    createBeveledBoxGeo(3.32, 0.09, 1.44, 0.08, 0.025, 2, TILE_METERS.METAL),
+    makeMetalMat(tex, 0x7c5c42, 0.5, 0.45)
+  );
+  slab.position.y = 0.91;
+  slab.castShadow = true;
+  slab.receiveShadow = true;
+  g.add(slab);
+
+  const postGeo = createTurnedPostGeo(0.068, 2.75, 10);
   for (const px of [-1.48, 1.48]) {
     for (const pz of [-0.58, 0.58]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 2.75, 6), woodMat);
-      post.position.set(px, 1.38, pz);
+      const post = new THREE.Mesh(postGeo, woodMat);
+      post.position.set(px, 0, pz);
+      post.castShadow = true;
       g.add(post);
     }
   }
+  // Horizontal canopy ridge poles
+  for (const pz of [-0.58, 0.58]) {
+    const ridge = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.16, 8), woodMat);
+    ridge.rotation.z = Math.PI * 0.5;
+    ridge.position.set(0, 2.72 + (pz < 0 ? 0.1 : -0.14), pz);
+    g.add(ridge);
+  }
 
-  const canopy = new THREE.Mesh(
-    applyWorldBoxUVs(new THREE.BoxGeometry(3.6, 0.1, 2.2), 3.6, 0.1, 2.2, TILE_METERS.CANOPY),
-    awningMat
-  );
-  canopy.position.set(0, 2.72, 0.15);
-  canopy.rotation.x = 0.24;
+  // Draped catenary scalloped cloth awning
+  const canopyGeo = createDrapedAwningGeo(3.68, 2.32, 0.18, 0.11, 12, 8);
+  const cPos = canopyGeo.attributes.position;
+  const cUvs = canopyGeo.attributes.uv;
+  for (let i = 0; i < cPos.count; i++) {
+    cUvs.setXY(i, (cPos.getX(i) + 1.84) / TILE_METERS.CANOPY, (cPos.getZ(i) + 1.16) / TILE_METERS.CANOPY);
+  }
+  cUvs.needsUpdate = true;
+  const canopy = new THREE.Mesh(canopyGeo, awningMat);
+  canopy.position.set(0, 2.86, 0.15);
+  canopy.rotation.x = 0.22;
   canopy.castShadow = true;
+  canopy.receiveShadow = true;
   g.add(canopy);
+
+  // Hanging brass desert lantern on the front right corner post
+  const lantern = new THREE.Mesh(
+    createBrassLanternGeo(0.11, 0.28),
+    new THREE.MeshPhongMaterial({
+      color: 0xd97706,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.72,
+      specular: 0xfef08a,
+      shininess: 85,
+    })
+  );
+  lantern.position.set(1.48, 2.32, 0.76);
+  g.add(lantern);
 
   const stopperMat = new THREE.MeshLambertMaterial({ color: 0x5c3c24 });
   const amphoraPts = [

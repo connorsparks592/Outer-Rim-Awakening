@@ -4,6 +4,7 @@ import { createProceduralTextures, type TextureLibrary } from './game/textures';
 import { DroidPitController, DROID_FIGHTER_ROSTER, type DroidPitHudState } from './game/droidPit';
 import type { ServerDroidPitSnapshotDTO, ServerDroidPitActiveBet, ServerDroidPitSettlement } from './game/serverDroidPitSim';
 import { bakeGroundAO, bakeVerticalAO } from './game/vertexAO';
+import { createXbox360LightingRig } from './game/xbox360Lighting';
 import {
   DAY_NIGHT_DURATION_SEC,
   DEFAULT_DAY_TIME,
@@ -11,6 +12,12 @@ import {
   computeDayNightState,
   createDynamicSkyDome,
 } from './game/dayNight';
+import {
+  createLivingDesertSandFX,
+  createRustCanyonSandMaterial,
+  resolveSandQualityTier,
+  type SandQualityTier,
+} from './game/desertSand';
 import { batchStaticGroup } from './game/staticBatcher';
 import {
   TILE_METERS,
@@ -80,6 +87,11 @@ import {
   type CompanionDroidConfig,
 } from './game/droids';
 import { buildFpvBlasterViewmodel } from './game/weapons';
+import {
+  createBeveledBoxGeo,
+  createBrassLanternGeo,
+  createRoundedBenchCushionGeo,
+} from './game/sculptedProps';
 import {
   buildCustomCompanionDroid,
   buildStarWarsDroid,
@@ -210,6 +222,36 @@ import type {
   SabaccTableEvent,
 } from './game/sabaccEngine';
 import { MenuModal } from './components/MenuModal';
+import { ModelManagerModal, type ModelUploadWireTarget } from './components/ModelManagerModal';
+import {
+  deleteGlbAsset,
+  encodeExternalClipRef,
+  fetchPermanentModels,
+  loadGlbManifest,
+  makeGlbId,
+  saveGlbManifest,
+  updateGlbAssetCategory,
+  uploadPermanentGlbAsset,
+  type GlbAssetMeta,
+  type GlbCategory,
+  type GlbCharacterSlot,
+  type GlbClipRole,
+  type GlbManifest,
+  type GlbSlotAssignment,
+  type GlbZonePlacement,
+  type PermanentModelsPayload,
+} from './game/glbStore';
+import {
+  clearGlbCache,
+  createGlbCharacterRigInstance,
+  createGlbStaticInstance,
+  inspectGlbArrayBuffer,
+  loadE11BlasterInstance,
+  type GlbBlasterInstance,
+  type GlbCharacterInstance,
+  type GlbStaticInstance,
+} from './game/glbLoader';
+import { extractModelFilesFromZip, isZipArchiveFile } from './game/modelPackUnzip';
 import { SatMapModal } from './components/SatMapModal';
 import {
   ZONE_MAP_BOUNDS,
@@ -970,6 +1012,7 @@ interface HudSnapshot {
     } | null;
   };
   gunDrawn: boolean;
+  ads: boolean;
   lockReticle: {
     visible: boolean;
     x: number; // 0..100 %
@@ -1044,6 +1087,7 @@ class RetroAudioEngine {
   private bassPulseGain: GainNode | null = null;
   private bassPulseTimer = 0;
   private muted = false;
+  private musicVolume = 1.0;
   private currentZone: ZoneId = 'cantina';
   private exteriorAudio: HTMLAudioElement | null = null;
   private exteriorGainNode: GainNode | null = null;
@@ -1254,21 +1298,22 @@ class RetroAudioEngine {
     }
   }
 
-  public fadeExteriorMusic(isExterior: boolean) {
+  public fadeExteriorMusic(isExterior: boolean, fast = false) {
     if (!this.exteriorAudio && this.hasAudioInitialized) {
       this.setupExteriorBgm();
     }
     const audioEl = this.exteriorAudio;
     if (!audioEl) return;
 
-    const targetGain = !this.muted && isExterior ? 0.32 : 0.0001;
-    const targetElementVol = !this.muted && isExterior ? 0.32 : 0.0;
+    const scaledVol = 0.32 * this.musicVolume;
+    const targetGain = !this.muted && isExterior && scaledVol > 0.0001 ? scaledVol : 0.0001;
+    const targetElementVol = !this.muted && isExterior ? scaledVol : 0.0;
 
     // 1. Web Audio Gain Node path
     if (this.exteriorGainNode && this.ctx) {
       const t = this.ctx.currentTime;
       this.exteriorGainNode.gain.cancelScheduledValues(t);
-      this.exteriorGainNode.gain.setTargetAtTime(targetGain, t, 0.45);
+      this.exteriorGainNode.gain.setTargetAtTime(targetGain, t, fast ? 0.05 : 0.45);
       audioEl.volume = 1;
     }
 
@@ -1281,7 +1326,7 @@ class RetroAudioEngine {
     if (!this.exteriorGainNode) {
       const startVol = audioEl.volume;
       const startTime = performance.now();
-      const duration = 1200;
+      const duration = fast ? 120 : 1200;
       const step = (now: number) => {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / duration);
@@ -1296,7 +1341,7 @@ class RetroAudioEngine {
       this.exteriorFadeRaf = requestAnimationFrame(step);
     }
 
-    if (isExterior && !this.muted && audioEl.paused) {
+    if (isExterior && !this.muted && this.musicVolume > 0 && audioEl.paused) {
       this.attemptPlayExterior();
     }
   }
@@ -1368,21 +1413,22 @@ class RetroAudioEngine {
     }
   }
 
-  public fadeCantinaMusic(isCantina: boolean) {
+  public fadeCantinaMusic(isCantina: boolean, fast = false) {
     if (!this.cantinaAudio && this.hasAudioInitialized) {
       this.setupCantinaBgm();
     }
     const audioEl = this.cantinaAudio;
     if (!audioEl) return;
 
-    const targetGain = !this.muted && isCantina ? 0.35 : 0.0001;
-    const targetElementVol = !this.muted && isCantina ? 0.35 : 0.0;
+    const scaledVol = 0.35 * this.musicVolume;
+    const targetGain = !this.muted && isCantina && scaledVol > 0.0001 ? scaledVol : 0.0001;
+    const targetElementVol = !this.muted && isCantina ? scaledVol : 0.0;
 
     // 1. Web Audio Gain Node path
     if (this.cantinaBgmGainNode && this.ctx) {
       const t = this.ctx.currentTime;
       this.cantinaBgmGainNode.gain.cancelScheduledValues(t);
-      this.cantinaBgmGainNode.gain.setTargetAtTime(targetGain, t, 0.45);
+      this.cantinaBgmGainNode.gain.setTargetAtTime(targetGain, t, fast ? 0.05 : 0.45);
       audioEl.volume = 1;
     }
 
@@ -1395,7 +1441,7 @@ class RetroAudioEngine {
     if (!this.cantinaBgmGainNode) {
       const startVol = audioEl.volume;
       const startTime = performance.now();
-      const duration = 1200;
+      const duration = fast ? 120 : 1200;
       const step = (now: number) => {
         const elapsed = now - startTime;
         const progress = Math.min(1, elapsed / duration);
@@ -1410,9 +1456,19 @@ class RetroAudioEngine {
       this.cantinaFadeRaf = requestAnimationFrame(step);
     }
 
-    if (isCantina && !this.muted && audioEl.paused) {
+    if (isCantina && !this.muted && this.musicVolume > 0 && audioEl.paused) {
       this.attemptPlayCantina();
     }
+  }
+
+  public setMusicVolume(v: number) {
+    this.musicVolume = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+    const isExterior =
+      this.currentZone === 'spaceport' ||
+      this.currentZone === 'jundland' ||
+      this.currentZone === 'mos_espa';
+    this.fadeExteriorMusic(isExterior, true);
+    this.fadeCantinaMusic(this.currentZone === 'cantina', true);
   }
 
   public setMuted(m: boolean) {
@@ -1424,8 +1480,8 @@ class RetroAudioEngine {
       this.currentZone === 'spaceport' ||
       this.currentZone === 'jundland' ||
       this.currentZone === 'mos_espa';
-    this.fadeExteriorMusic(isExterior);
-    this.fadeCantinaMusic(this.currentZone === 'cantina');
+    this.fadeExteriorMusic(isExterior, true);
+    this.fadeCantinaMusic(this.currentZone === 'cantina', true);
   }
 
   public setZone(zone: ZoneId) {
@@ -2042,6 +2098,19 @@ export default function App() {
   });
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [musicVolume, setMusicVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('outer_rim_music_vol_v1');
+      if (raw !== null) {
+        const parsed = parseFloat(raw);
+        if (Number.isFinite(parsed)) return Math.max(0, Math.min(1, parsed));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 1.0;
+  });
+  const musicVolumeRef = useRef(musicVolume);
   const [menuTab, setMenuTab] = useState<'gear' | 'class' | 'multiplayer'>('gear');
   const [selectedClass, setSelectedClass] = useState<ClassId>(() => {
     try {
@@ -2175,6 +2244,22 @@ export default function App() {
       return false;
     }
   });
+  const [xbox360LightingEnabled, setXbox360LightingEnabled] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem('outer_rim_x360_lighting_v1');
+      return stored === null ? true : stored === '1';
+    } catch {
+      return true;
+    }
+  });
+  const xbox360LightingRef = useRef(xbox360LightingEnabled);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [glbAssets, setGlbAssets] = useState<GlbAssetMeta[]>([]);
+  const [glbManifest, setGlbManifest] = useState<GlbManifest>(() => loadGlbManifest());
+  const glbManifestRef = useRef(glbManifest);
+  const [glbUploading, setGlbUploading] = useState(false);
+  const [glbUploadStatus, setGlbUploadStatus] = useState<string | null>(null);
+  const [glbError, setGlbError] = useState<string | null>(null);
   const firstPersonRef = useRef(firstPerson);
   const [touchKnob, setTouchKnob] = useState<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -2244,6 +2329,7 @@ export default function App() {
       lastRun: null,
     },
     gunDrawn: false,
+    ads: false,
     lockReticle: {
       visible: false,
       x: 50,
@@ -2369,6 +2455,7 @@ export default function App() {
   const [standingsOpen, setStandingsOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [quickBarOpen, setQuickBarOpen] = useState(false);
+  const [audioOptionsOpen, setAudioOptionsOpen] = useState(false);
   const [spectatorBarOpen, setSpectatorBarOpen] = useState(false);
 
   // Mutable ref bridge between React HUD and Three.js loop
@@ -2384,6 +2471,11 @@ export default function App() {
     setModalLockFlag?: (m: boolean) => void;
     setFirstPersonFlag?: (fp: boolean) => void;
     restoreFirstPersonPreference?: (fp: boolean) => void;
+    setXbox360Lighting?: (enabled: boolean) => void;
+    syncGlbPlayer?: (cfg: GlbSlotAssignment | null) => void;
+    syncGlbNpcRole?: (slot: GlbCharacterSlot, cfg: GlbSlotAssignment | null) => void;
+    syncGlbPlacements?: (placements: GlbZonePlacement[]) => void;
+    getPlayerFrontSpawn?: () => { x: number; y: number; z: number; yawDeg: number; zone: ZoneId };
     takeTaxiTo?: (dest: 'spaceport' | 'jundland' | 'mos_espa') => void;
     fastHopDistrict?: (id: MosEisleyDistrictId) => void;
     mountVehicle?: (kind?: VehicleKind) => void;
@@ -2743,7 +2835,11 @@ export default function App() {
 
       void (async () => {
         try {
-          await syncPrivateAccountRecord(user);
+          try {
+            await syncPrivateAccountRecord(user);
+          } catch {
+            // Non-blocking: still hydrate character profile so cloudExistsRef stays accurate
+          }
           const remote = await loadCloudCharacterProfile(user.uid);
           if (remote) {
             cloudExistsRef.current = true;
@@ -3127,6 +3223,18 @@ export default function App() {
     });
   }, []);
 
+  const handleMusicVolumeChange = useCallback((nextRaw: number) => {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(nextRaw) ? nextRaw : 1));
+    musicVolumeRef.current = clamped;
+    setMusicVolume(clamped);
+    audioRef.current?.setMusicVolume(clamped);
+    try {
+      localStorage.setItem('outer_rim_music_vol_v1', clamped.toFixed(2));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const toggleTouchControls = useCallback(() => {
     setTouchEnabled((prev) => {
       const next = !prev;
@@ -3172,6 +3280,382 @@ export default function App() {
       return next;
     });
   }, []);
+
+  const toggleXbox360Lighting = useCallback(() => {
+    setXbox360LightingEnabled((prev) => {
+      const next = !prev;
+      xbox360LightingRef.current = next;
+      try {
+        localStorage.setItem('outer_rim_x360_lighting_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      engineBridgeRef.current.setXbox360Lighting?.(next);
+      return next;
+    });
+  }, []);
+
+  // Load permanent project GLB models & manifest (public/models/manifest.json) on mount
+  useEffect(() => {
+    let active = true;
+    void fetchPermanentModels().then((payload) => {
+      if (!active) return;
+      setGlbAssets(payload.assets);
+      const nextManifest: GlbManifest = {
+        slots: payload.slots,
+        placements: payload.placements,
+      };
+      glbManifestRef.current = nextManifest;
+      setGlbManifest(nextManifest);
+      engineBridgeRef.current.syncGlbPlayer?.(nextManifest.slots.player ?? null);
+      (Object.keys(nextManifest.slots) as GlbCharacterSlot[]).forEach((slot) => {
+        if (slot !== 'player') {
+          engineBridgeRef.current.syncGlbNpcRole?.(slot, nextManifest.slots[slot] ?? null);
+        }
+      });
+      engineBridgeRef.current.syncGlbPlacements?.(nextManifest.placements);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Lock camera/gameplay inputs while GLB Model Manager modal is open
+  useEffect(() => {
+    engineBridgeRef.current.setModalLockFlag?.(modelsOpen);
+  }, [modelsOpen]);
+
+  const commitGlbManifest = useCallback((next: GlbManifest) => {
+    glbManifestRef.current = next;
+    setGlbManifest(next);
+    saveGlbManifest(next);
+  }, []);
+
+  const handleGlbUpload = useCallback(
+    async (inputFiles: File | File[], category: GlbCategory, wireTarget?: ModelUploadWireTarget) => {
+      const files = Array.isArray(inputFiles) ? inputFiles : [inputFiles];
+      if (files.length === 0) return;
+
+      setGlbError(null);
+      setGlbUploadStatus('Reading selected files...');
+      setGlbUploading(true);
+      try {
+        const items: Array<{ name: string; buffer: ArrayBuffer }> = [];
+        const notes: string[] = [];
+
+        for (const file of files) {
+          const buffer = await file.arrayBuffer();
+          const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+          if (isZipArchiveFile(file, head)) {
+            setGlbUploadStatus(`Unzipping ${file.name}...`);
+            const extracted = await extractModelFilesFromZip(buffer);
+            for (const entry of extracted.entries) {
+              items.push({ name: entry.name, buffer: entry.buffer });
+            }
+            if (extracted.entries.length === 0) {
+              notes.push(`No .fbx or .glb files found in ${file.name}`);
+            } else if (extracted.skippedTooLargeCount > 0) {
+              notes.push(
+                `${extracted.skippedTooLargeCount} oversized entry skipped in ${file.name}`
+              );
+            }
+          } else if (/\.(glb|fbx)$/i.test(file.name)) {
+            items.push({ name: file.name, buffer });
+          } else {
+            notes.push(`Skipped unsupported file ${file.name}`);
+          }
+        }
+
+        if (items.length === 0) {
+          setGlbError(
+            notes[0] || 'Please choose .glb, .fbx, or a .zip archive containing .fbx/.glb files.'
+          );
+          setGlbUploadStatus(null);
+          return;
+        }
+
+        const uploadedAssets: Array<{ asset: GlbAssetMeta; filename: string }> = [];
+        let latestPayload: PermanentModelsPayload | null = null;
+        const failedItems: string[] = [];
+
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          setGlbUploadStatus(`Importing ${i + 1} / ${items.length}: ${item.name}`);
+          try {
+            const info = await inspectGlbArrayBuffer(item.buffer, item.name);
+            const effectiveCategory: GlbCategory =
+              category === 'animation'
+                ? 'animation'
+                : info.format === 'fbx' && info.triangles === 0 && info.clipNames.length > 0
+                ? 'animation'
+                : category;
+            const res = await uploadPermanentGlbAsset(
+              {
+                name: item.name.replace(/\.(glb|fbx)$/i, ''),
+                category: effectiveCategory,
+                format: info.format,
+                sizeBytes: item.buffer.byteLength,
+                triangles: info.triangles,
+                dimensions: info.dimensions,
+                boneNames: info.boneNames,
+                clipNames: info.clipNames,
+              },
+              item.name,
+              item.buffer
+            );
+            clearGlbCache(res.asset.id);
+            latestPayload = res.payload;
+            uploadedAssets.push({ asset: res.asset, filename: item.name });
+          } catch (itemErr) {
+            failedItems.push(
+              `${item.name} (${itemErr instanceof Error ? itemErr.message : 'invalid file'})`
+            );
+          }
+        }
+
+        if (latestPayload) {
+          setGlbAssets(latestPayload.assets);
+          const nextManifest: GlbManifest = {
+            slots: { ...latestPayload.slots },
+            placements: latestPayload.placements,
+          };
+
+          // Optional one-tap auto-wire for mobile .fbx / .zip animation packs uploaded from Characters & NPCs
+          if (wireTarget && uploadedAssets.length > 0) {
+            const curSlot = nextManifest.slots[wireTarget.slot];
+            if (curSlot) {
+              const nextClipMap = { ...(curSlot.clipMap || {}) };
+              const rolePatterns: Array<[GlbClipRole, RegExp]> = [
+                ['start_run', /start[_\s-]*run/i],
+                ['walk_to_stop', /walk[_\s-]*to[_\s-]*stop/i],
+                ['aim_to_down', /aim[_\s-]*to[_\s-]*down/i],
+                ['crouch_aim', /crouch(?:ing)?[_\s-]*aim(?:ing)?/i],
+                ['crouch_walk', /(?:walk|move)[_\s-]*crouch(?:ing)?|crouch(?:ing)?[_\s-]*(?:walk|move)/i],
+                ['crouch_idle', /(?:idle[_\s-]*crouch(?:ing)?|crouch(?:ing)?[_\s-]*idle|^crouch(?:ing)?$)/i],
+                ['run_left', /(?:run|sprint)[_\s-]*left/i],
+                ['run_right', /(?:run|sprint)[_\s-]*right/i],
+                ['walk_left', /walk[_\s-]*left/i],
+                ['walk_right', /walk[_\s-]*right/i],
+                ['walk_back', /(?:walk|run|jog)[_\s-]*back(?:ward|wards)?/i],
+                ['jump', /jump|leap|airborne/i],
+                ['death', /death|die|downed|knockout|collapse/i],
+                ['aim', /not[_\s-]*moving|stationary|idle[_\s-]*aim|aim(?:ing)?/i],
+                ['fire', /firing|fire|shoot/i],
+                ['run', /run|sprint|jog|dash/i],
+                ['walk', /walk|stroll|stride|move/i],
+                ['talk', /talk|speak|wave|greet|gesture/i],
+                ['idle', /idle|stand|breathe|rest/i],
+              ];
+              let wiredCount = 0;
+
+              if (wireTarget.role !== 'auto' && uploadedAssets.length === 1) {
+                const single = uploadedAssets[0].asset;
+                if (single.clipNames.length > 0) {
+                  nextClipMap[wireTarget.role] = encodeExternalClipRef(
+                    single.id,
+                    single.clipNames[0]
+                  );
+                  wiredCount = 1;
+                }
+              } else {
+                for (const { asset, filename } of uploadedAssets) {
+                  for (const cn of asset.clipNames) {
+                    const probe = `${filename} ${cn}`;
+                    const matched = rolePatterns.find(([, rx]) => rx.test(probe));
+                    if (matched) {
+                      nextClipMap[matched[0]] = encodeExternalClipRef(asset.id, cn);
+                      wiredCount += 1;
+                    }
+                  }
+                }
+                if (
+                  wiredCount === 0 &&
+                  uploadedAssets.length === 1 &&
+                  uploadedAssets[0].asset.clipNames.length > 0
+                ) {
+                  nextClipMap.idle = encodeExternalClipRef(
+                    uploadedAssets[0].asset.id,
+                    uploadedAssets[0].asset.clipNames[0]
+                  );
+                  wiredCount = 1;
+                }
+              }
+
+              if (wiredCount > 0) {
+                const updatedSlot: GlbSlotAssignment = { ...curSlot, clipMap: nextClipMap };
+                nextManifest.slots[wireTarget.slot] = updatedSlot;
+                commitGlbManifest(nextManifest);
+                if (wireTarget.slot === 'player') {
+                  engineBridgeRef.current.syncGlbPlayer?.(updatedSlot);
+                } else {
+                  engineBridgeRef.current.syncGlbNpcRole?.(wireTarget.slot, updatedSlot);
+                }
+                setGlbUploadStatus(
+                  `Imported ${uploadedAssets.length} file${uploadedAssets.length === 1 ? '' : 's'} & auto-wired ${wiredCount} animation slot${wiredCount === 1 ? '' : 's'}.`
+                );
+                if (failedItems.length > 0 || notes.length > 0) {
+                  setGlbError([...notes, ...failedItems.slice(0, 3)].join(' · '));
+                }
+                return;
+              }
+            }
+          }
+
+          glbManifestRef.current = nextManifest;
+          setGlbManifest(nextManifest);
+          setGlbUploadStatus(
+            `Imported ${uploadedAssets.length} of ${items.length} file${items.length === 1 ? '' : 's'} into public/models/.`
+          );
+        } else {
+          setGlbUploadStatus(null);
+        }
+
+        if (failedItems.length > 0 || notes.length > 0) {
+          setGlbError(
+            [...notes, ...failedItems.slice(0, 4).map((f) => `Failed: ${f}`)].join(' · ')
+          );
+        }
+      } catch (err) {
+        setGlbUploadStatus(null);
+        setGlbError(
+          err instanceof Error
+            ? `Failed to import 3D files: ${err.message}`
+            : 'Invalid .glb, .fbx, or .zip file.'
+        );
+      } finally {
+        setGlbUploading(false);
+      }
+    },
+    [commitGlbManifest]
+  );
+
+  const handleGlbCategoryChange = useCallback(async (assetId: string, category: GlbCategory) => {
+    try {
+      await updateGlbAssetCategory(assetId, category);
+      setGlbAssets((prev) => prev.map((a) => (a.id === assetId ? { ...a, category } : a)));
+    } catch (err) {
+      setGlbError(err instanceof Error ? err.message : 'Failed to update category.');
+    }
+  }, []);
+
+  const handleGlbDeleteAsset = useCallback(
+    async (assetId: string) => {
+      try {
+        const updated = await deleteGlbAsset(assetId);
+        clearGlbCache(assetId);
+        if (updated) {
+          setGlbAssets(updated.assets);
+          const nextManifest: GlbManifest = {
+            slots: updated.slots,
+            placements: updated.placements,
+          };
+          glbManifestRef.current = nextManifest;
+          setGlbManifest(nextManifest);
+        } else {
+          setGlbAssets((prev) => prev.filter((a) => a.id !== assetId));
+        }
+        engineBridgeRef.current.syncGlbPlayer?.(glbManifestRef.current.slots.player ?? null);
+        (['npc_bounty_hunter', 'npc_merchant', 'npc_dockworker', 'npc_spacer', 'npc_guard', 'npc_droid'] as GlbCharacterSlot[]).forEach((slot) => {
+          engineBridgeRef.current.syncGlbNpcRole?.(slot, glbManifestRef.current.slots[slot] ?? null);
+        });
+        engineBridgeRef.current.syncGlbPlacements?.(glbManifestRef.current.placements);
+      } catch (err) {
+        setGlbError(err instanceof Error ? err.message : 'Failed to delete model.');
+      }
+    },
+    []
+  );
+
+  const handleGlbUpdateSlot = useCallback(
+    (slot: GlbCharacterSlot, assignment: GlbSlotAssignment | null) => {
+      const cur = glbManifestRef.current;
+      const nextSlots = { ...cur.slots };
+      if (assignment) nextSlots[slot] = assignment;
+      else delete nextSlots[slot];
+      const nextManifest: GlbManifest = { ...cur, slots: nextSlots };
+      commitGlbManifest(nextManifest);
+      if (slot === 'player') engineBridgeRef.current.syncGlbPlayer?.(assignment);
+      else engineBridgeRef.current.syncGlbNpcRole?.(slot, assignment);
+    },
+    [commitGlbManifest]
+  );
+
+  const handleGlbPlaceInCurrentZone = useCallback(
+    (assetId: string) => {
+      const asset = glbAssets.find((a) => a.id === assetId);
+      if (!asset) return;
+      const spawn = engineBridgeRef.current.getPlayerFrontSpawn?.() ?? {
+        x: 0,
+        y: 0,
+        z: 0,
+        yawDeg: 0,
+        zone: hud.zone,
+      };
+      const placement: GlbZonePlacement = {
+        id: makeGlbId('place'),
+        assetId,
+        zone: spawn.zone,
+        label: asset.name,
+        x: Math.round(spawn.x * 10) / 10,
+        y: Math.round(spawn.y * 100) / 100,
+        z: Math.round(spawn.z * 10) / 10,
+        yawDeg: Math.round(spawn.yawDeg),
+        scale: 1,
+        collidable: asset.category === 'building' || asset.category === 'prop',
+        groundSnapped: true,
+      };
+      const cur = glbManifestRef.current;
+      const nextPlacements = [...cur.placements, placement];
+      commitGlbManifest({ ...cur, placements: nextPlacements });
+      engineBridgeRef.current.syncGlbPlacements?.(nextPlacements);
+    },
+    [commitGlbManifest, glbAssets, hud.zone]
+  );
+
+  const handleGlbUpdatePlacement = useCallback(
+    (id: string, patch: Partial<GlbZonePlacement>) => {
+      const cur = glbManifestRef.current;
+      const nextPlacements = cur.placements.map((p) => (p.id === id ? { ...p, ...patch } : p));
+      commitGlbManifest({ ...cur, placements: nextPlacements });
+      engineBridgeRef.current.syncGlbPlacements?.(nextPlacements);
+    },
+    [commitGlbManifest]
+  );
+
+  const handleGlbDuplicatePlacement = useCallback(
+    (id: string) => {
+      const cur = glbManifestRef.current;
+      const src = cur.placements.find((p) => p.id === id);
+      if (!src) return;
+      const dup: GlbZonePlacement = {
+        ...src,
+        id: makeGlbId('place'),
+        x: src.x + 2,
+        z: src.z + 1.5,
+      };
+      const nextPlacements = [...cur.placements, dup];
+      commitGlbManifest({ ...cur, placements: nextPlacements });
+      engineBridgeRef.current.syncGlbPlacements?.(nextPlacements);
+    },
+    [commitGlbManifest]
+  );
+
+  const handleGlbDeletePlacement = useCallback(
+    (id: string) => {
+      const cur = glbManifestRef.current;
+      const nextPlacements = cur.placements.filter((p) => p.id !== id);
+      commitGlbManifest({ ...cur, placements: nextPlacements });
+      engineBridgeRef.current.syncGlbPlacements?.(nextPlacements);
+    },
+    [commitGlbManifest]
+  );
+
+  const handleGlbSnapGround = useCallback(
+    (id: string) => {
+      handleGlbUpdatePlacement(id, { groundSnapped: true });
+    },
+    [handleGlbUpdatePlacement]
+  );
 
   const toggleFullscreenHorizontal = useCallback(async () => {
     const doc = document as Document & {
@@ -3273,6 +3757,7 @@ export default function App() {
     if (!container) return;
 
     const audio = new RetroAudioEngine();
+    audio.setMusicVolume(musicVolumeRef.current);
     audioRef.current = audio;
 
     // Crisp Native 4K 60fps Renderer (fast Lambert/Phong + dynamic sand haze, zero PBR bloat)
@@ -3335,6 +3820,7 @@ export default function App() {
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      xbox360Rig.resize(w, h, renderer.getPixelRatio());
     };
     renderer.domElement.addEventListener('webglcontextlost', onWebGlContextLost, false);
     renderer.domElement.addEventListener('webglcontextrestored', onWebGlContextRestored, false);
@@ -3348,7 +3834,7 @@ export default function App() {
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = xbox360LightingRef.current ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -3373,7 +3859,7 @@ export default function App() {
     // Main 3D Scene & Camera (near=0.22 / far=560 for crisp depth precision & zero road z-fighting)
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0xe69448, 0.0034);
-    const camera = new THREE.PerspectiveCamera(firstPersonRef.current ? 78 : 54, initW / Math.max(1, initH), 0.22, 560);
+    const camera = new THREE.PerspectiveCamera(firstPersonRef.current ? 78 : 60, initW / Math.max(1, initH), 0.22, 560);
     scene.add(camera);
     const broadcastCam = new THREE.PerspectiveCamera(62, 4 / 3, 0.8, 560);
     scene.add(broadcastCam);
@@ -3554,22 +4040,80 @@ export default function App() {
     fillLight.position.set(-22, 18, 28);
     scene.add(fillLight);
 
-    const shadowMapSize = isSoftwareGl ? 512 : 1024;
-    const shadowHalfExtent = 28;
+    let activeShadowMapSize = isSoftwareGl ? 512 : 1024;
+    let activeShadowHalfExtent = xbox360LightingRef.current ? 26 : 28;
     const keySun = new THREE.DirectionalLight(0xfff4dc, 2.75);
     keySun.position.set(16, 36, 12);
     keySun.castShadow = !isSoftwareGl;
-    keySun.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+    keySun.shadow.mapSize.set(activeShadowMapSize, activeShadowMapSize);
     keySun.shadow.camera.near = 2;
     keySun.shadow.camera.far = 160;
-    keySun.shadow.camera.left = -shadowHalfExtent;
-    keySun.shadow.camera.right = shadowHalfExtent;
-    keySun.shadow.camera.top = shadowHalfExtent;
-    keySun.shadow.camera.bottom = -shadowHalfExtent;
-    keySun.shadow.bias = -0.00025;
-    keySun.shadow.normalBias = 0.04;
+    keySun.shadow.camera.left = -activeShadowHalfExtent;
+    keySun.shadow.camera.right = activeShadowHalfExtent;
+    keySun.shadow.camera.top = activeShadowHalfExtent;
+    keySun.shadow.camera.bottom = -activeShadowHalfExtent;
+    keySun.shadow.bias = -0.00018;
+    keySun.shadow.normalBias = 0.028;
     scene.add(keySun);
     scene.add(keySun.target);
+
+    // Xbox 360-era lighting rig: dynamic rim light + half-res golden HDR bloom + radial sun shafts
+    const xbox360Rig = createXbox360LightingRig(
+      renderer,
+      scene,
+      camera,
+      initW,
+      initH,
+      isSoftwareGl
+    );
+    const isTouchHardware =
+      navigator.maxTouchPoints > 0 || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    let activeSandQuality: SandQualityTier = resolveSandQualityTier(
+      perfGovernor.tier,
+      isTouchHardware,
+      isSoftwareGl
+    );
+    activeShadowMapSize = xbox360Rig.syncShadowSettings(
+      renderer,
+      keySun,
+      xbox360LightingRef.current,
+      isTouchHardware,
+      activeSandQuality
+    );
+    let activeTexelWorldSize = (activeShadowHalfExtent * 2) / activeShadowMapSize;
+
+    // Living desert sand FX (drifting low dune crest wisps + pooled footprints + speeder trails + dust puffs)
+    const jundlandDesertFX = createLivingDesertSandFX([
+      {
+        getHeight: getJundlandHeight,
+        minX: -145,
+        maxX: 145,
+        minZ: -165,
+        maxZ: 105,
+        minCrestHeight: 0.7,
+        maxWisps: 42,
+      },
+    ]);
+    jundlandDesertFX.group.visible = false;
+    jundlandGroup.add(jundlandDesertFX.group);
+
+    const spaceportDesertFX = createLivingDesertSandFX([
+      {
+        getHeight: getDesertHeight,
+        minX: -160,
+        maxX: 165,
+        minZ: -135,
+        maxZ: 185,
+        minCrestHeight: 0.45,
+        shouldSkip: (x, z) => x >= -96 && x <= 100 && z >= -30 && z <= 112,
+        maxWisps: 30,
+      },
+    ]);
+    spaceportDesertFX.group.visible = false;
+    spaceportGroup.add(spaceportDesertFX.group);
+
+    let footStepRight = false;
+    const _sandHazeTint = new THREE.Color(0xc98c63);
 
     // ------------------------------------------------------------------------
     // BUILD ZONE 1: CANTINA INTERIOR (FFXII GRAND SPICE LOUNGE & MEZZANINE)
@@ -4143,33 +4687,51 @@ export default function App() {
       tableRim.position.y = 0.84;
       booth.add(tableRim);
 
-      // Ribbed upholstered booth bench + backrest + side bolsters
-      const benchBase = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.34, 0.78), darkSteelMat);
+      // Sculpted upholstered booth bench + rounded backrest + side bolsters
+      const benchBase = new THREE.Mesh(
+        createBeveledBoxGeo(2.26, 0.34, 0.78, 0.12, 0.035, 2, TILE_METERS.METAL),
+        darkSteelMat
+      );
       benchBase.position.set(0, 0.17, -1.45);
       benchBase.castShadow = true;
       booth.add(benchBase);
       addGroundContactShadow(booth, tex.blobShadow, 1.38, 0.72, 0.48, 0.024).position.set(0, 0.024, -1.45);
-      const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 0.76), boothPadMat);
+      const benchSeat = new THREE.Mesh(
+        createRoundedBenchCushionGeo(2.22, 0.19, 0.78),
+        boothPadMat
+      );
       benchSeat.position.set(0, 0.42, -1.4);
       booth.add(benchSeat);
-      const benchBack = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.68, 0.24), boothPadMat);
+      const benchBack = new THREE.Mesh(
+        createRoundedBenchCushionGeo(2.22, 0.68, 0.26),
+        boothPadMat
+      );
       benchBack.position.set(0, 0.78, -1.72);
       benchBack.castShadow = true;
       booth.add(benchBack);
       for (const sx of [-1.06, 1.06]) {
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.84), boothPadMat);
+        const arm = new THREE.Mesh(
+          createRoundedBenchCushionGeo(0.2, 0.56, 0.86),
+          boothPadMat
+        );
         arm.position.set(sx, 0.48, -1.42);
         booth.add(arm);
       }
 
-      const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.08, 8), brassTrimMat);
+      const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.08, 10), brassTrimMat);
       lampBase.position.y = 0.91;
       booth.add(lampBase);
       const lamp = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.09, 0.12, 0.26, 8),
-        new THREE.MeshBasicMaterial({ color: 0xffcf7e })
+        createBrassLanternGeo(0.11, 0.3),
+        new THREE.MeshPhongMaterial({
+          color: 0xd97706,
+          emissive: 0xffcf7e,
+          emissiveIntensity: 0.85,
+          specular: 0xfef08a,
+          shininess: 85,
+        })
       );
-      lamp.position.y = 1.08;
+      lamp.position.y = 1.09;
       booth.add(lamp);
       // Tiny drinking glasses on table
       for (const [gx, gz] of [[-0.42, 0.24], [0.46, -0.18]]) {
@@ -4345,12 +4907,14 @@ export default function App() {
     }
     terrainGeo.computeVertexNormals();
     bakeGroundAO(terrainGeo, 'spaceport');
-    const terrainMat = new THREE.MeshLambertMaterial({
-      map: tex.desertSand,
-      color: 0xf29f54,
-      vertexColors: true,
+    const spaceportSandMaterial = createRustCanyonSandMaterial(tex.desertSand, {
+      baseColor: 0xffffff,
+      vertexColorStrength: 0.65,
+      rippleStrength: 1.05,
+      sparkleStrength: 0.92,
+      initialQuality: activeSandQuality,
     });
-    const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    const terrainMesh = new THREE.Mesh(terrainGeo, spaceportSandMaterial.material);
     terrainMesh.receiveShadow = true;
     spaceportGroup.add(terrainMesh);
 
@@ -4495,10 +5059,10 @@ export default function App() {
       desertMoteGeo,
       new THREE.PointsMaterial({
         map: tex.blasterGlow,
-        color: 0xf4a460,
-        size: 0.65,
+        color: 0xd97d4a,
+        size: 0.56,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.16,
         depthWrite: false,
       })
     );
@@ -5007,13 +5571,7 @@ export default function App() {
       map: tex.cargoStripe,
       color: 0xe07b34,
     });
-    const spaceCrateGeo = applyWorldBoxUVs(
-      new THREE.BoxGeometry(1.15, 1.15, 1.15),
-      1.15,
-      1.15,
-      1.15,
-      TILE_METERS.CARGO
-    );
+    const spaceCrateGeo = createBeveledBoxGeo(1.15, 1.15, 1.15, 0.1, 0.06, 2, TILE_METERS.METAL);
     const crates: CrateObj[] = [
       { id: 'crate_1', x: 18.2, z: -15.5, hp: 20, looted: false, reward: 'credits' as const },
       { id: 'crate_2', x: 19.6, z: -15.1, hp: 20, looted: false, reward: 'bacta' as const },
@@ -5154,6 +5712,179 @@ export default function App() {
       return `ok=${hid === 0 && sz.y > 0.8},m=${m},hid=${hid},sz=${sz.x.toFixed(2)}x${sz.y.toFixed(2)}x${sz.z.toFixed(2)}`;
     };
     const pChk = validateCharacterRig('player', playerRig);
+
+    // Unified GLB runtime state (custom rigged player, skeleton-cloned NPCs, placed props & buildings)
+    let glbPlayerInst: GlbCharacterInstance | null = null;
+    let glbPlayerSlotCfg: GlbSlotAssignment | null = null;
+    let glbPlayerReqSeq = 0;
+    let syncAllRemoteGlbAvatars: (() => void) | null = null;
+    let glbE11Tpv: GlbBlasterInstance | null = null;
+    let glbE11GlbPlayer: GlbBlasterInstance | null = null;
+    let glbE11Fpv: GlbBlasterInstance | null = null;
+    const glbNpcClones = new Map<CitizenActor, { slot: GlbCharacterSlot; assetId: string; inst: GlbCharacterInstance }>();
+    const glbNpcReqSeq: Partial<Record<GlbCharacterSlot, number>> = {};
+    const glbStaticInsts = new Map<string, GlbStaticInstance>();
+
+    const attachE11ToNativeHand = (rig: JointedActorRig) => {
+      if (!glbE11Tpv || !rig.handWeapon) return;
+      rig.handWeapon.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && obj !== glbE11Tpv?.muzzleFlash) {
+          let p: THREE.Object3D | null = obj;
+          let insideE11 = false;
+          while (p && p !== rig.handWeapon) {
+            if (p === glbE11Tpv?.group) {
+              insideE11 = true;
+              break;
+            }
+            p = p.parent;
+          }
+          if (!insideE11) obj.visible = false;
+        }
+      });
+      rig.handWeapon.add(glbE11Tpv.group);
+      glbE11Tpv.group.position.set(0, 0.01, 0.02);
+      glbE11Tpv.group.rotation.set(0, 0, 0);
+    };
+
+    const setActorNativeMeshesVisible = (root: THREE.Object3D, visible: boolean) => {
+      root.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh && obj !== localSpeechBubble.sprite && obj.name !== 'blobShadow') {
+          obj.visible = visible;
+        }
+      });
+    };
+
+    const citizenRoleToGlbSlot = (c: CitizenActor): GlbCharacterSlot => {
+      switch (c.role) {
+        case 'bounty_hunter':
+          return 'npc_bounty_hunter';
+        case 'merchant':
+          return 'npc_merchant';
+        case 'dockworker':
+          return 'npc_dockworker';
+        case 'guard':
+          return 'npc_guard';
+        case 'droid':
+          return 'npc_droid';
+        default:
+          return 'npc_spacer';
+      }
+    };
+
+    const syncGlbPlayerImpl = async (cfg: GlbSlotAssignment | null) => {
+      glbPlayerSlotCfg = cfg;
+      syncAllRemoteGlbAvatars?.();
+      const reqId = ++glbPlayerReqSeq;
+      if (!cfg) {
+        if (glbPlayerInst) {
+          scene.remove(glbPlayerInst.group);
+          glbPlayerInst.dispose();
+          glbPlayerInst = null;
+        }
+        setActorNativeMeshesVisible(playerRig.group, true);
+        return;
+      }
+      if (glbPlayerInst && glbPlayerInst.group.userData.assetId === cfg.assetId) {
+        glbPlayerInst.applySlotTransform(cfg);
+        glbPlayerInst.applyClipMap(cfg.clipMap || {});
+        return;
+      }
+      const inst = await createGlbCharacterRigInstance(cfg.assetId, cfg, tex.blobShadow, 1.78);
+      if (reqId !== glbPlayerReqSeq) {
+        inst?.dispose();
+        return;
+      }
+      if (!inst) {
+        setActorNativeMeshesVisible(playerRig.group, true);
+        return;
+      }
+      if (glbPlayerInst) {
+        glbPlayerInst.attachWeaponToHand(null);
+        scene.remove(glbPlayerInst.group);
+        glbPlayerInst.dispose();
+      }
+      inst.group.userData.assetId = cfg.assetId;
+      glbPlayerInst = inst;
+      if (glbE11GlbPlayer) {
+        glbPlayerInst.attachWeaponToHand(glbE11GlbPlayer);
+      }
+      scene.add(inst.group);
+      setActorNativeMeshesVisible(playerRig.group, false);
+    };
+
+    const allCitizenLists = () => [
+      ...cantinaCitizens,
+      ...spaceCitizens,
+      ...casinoData.citizens,
+      ...mosEspaData.citizens,
+    ];
+
+    const syncGlbNpcRoleImpl = async (slot: GlbCharacterSlot, cfg: GlbSlotAssignment | null) => {
+      const reqId = (glbNpcReqSeq[slot] ?? 0) + 1;
+      glbNpcReqSeq[slot] = reqId;
+      const targets = allCitizenLists().filter((c) => citizenRoleToGlbSlot(c) === slot);
+      if (!cfg) {
+        for (const c of targets) {
+          const prev = glbNpcClones.get(c);
+          if (prev) {
+            c.group.remove(prev.inst.group);
+            prev.inst.dispose();
+            glbNpcClones.delete(c);
+          }
+          setActorNativeMeshesVisible(c.group, true);
+        }
+        return;
+      }
+      for (const c of targets) {
+        const prev = glbNpcClones.get(c);
+        if (prev && prev.assetId === cfg.assetId) {
+          prev.inst.applySlotTransform(cfg);
+          prev.inst.applyClipMap(cfg.clipMap || {});
+          continue;
+        }
+        const inst = await createGlbCharacterRigInstance(cfg.assetId, cfg, tex.blobShadow, 1.76);
+        if (glbNpcReqSeq[slot] !== reqId) {
+          inst?.dispose();
+          return;
+        }
+        if (!inst) continue;
+        if (prev) {
+          c.group.remove(prev.inst.group);
+          prev.inst.dispose();
+        }
+        // Hide built-in meshes cleanly and attach skeleton-cloned GLB inside the NPC's patrol root
+        setActorNativeMeshesVisible(c.group, false);
+        c.group.add(inst.group);
+        glbNpcClones.set(c, { slot, assetId: cfg.assetId, inst });
+      }
+    };
+
+    const syncGlbPlacementsImpl = async (placements: GlbZonePlacement[]) => {
+      const wantedIds = new Set(placements.map((p) => p.id));
+      for (const [id, inst] of Array.from(glbStaticInsts.entries())) {
+        if (!wantedIds.has(id)) {
+          zoneGroupMap[inst.zone as ZoneId]?.remove(inst.group);
+          inst.dispose();
+          glbStaticInsts.delete(id);
+        }
+      }
+      for (const p of placements) {
+        const gh = getGroundHeight(p.zone as ZoneId, p.x, p.z, p.y);
+        const existing = glbStaticInsts.get(p.id);
+        if (existing) {
+          existing.applyPlacement(p, gh);
+          continue;
+        }
+        const inst = await createGlbStaticInstance(p, gh);
+        if (!inst) continue;
+        if (!glbManifestRef.current.placements.some((mp) => mp.id === p.id)) {
+          inst.dispose();
+          continue;
+        }
+        zoneGroupMap[p.zone as ZoneId]?.add(inst.group);
+        glbStaticInsts.set(p.id, inst);
+      }
+    };
     const eChk = enemies[0] ? validateCharacterRig('raider0', enemies[0].rig) : null;
     console.info(
       '[CharacterRigCheck]',
@@ -5174,6 +5905,45 @@ export default function App() {
     fpvBlasterGroup.position.set(0.24, -0.20, -0.5);
     fpvBlasterGroup.rotation.set(0.02, 0.05, 0);
     camera.add(fpvBlasterGroup);
+
+    // Load permanent Imperial E-11 Blaster GLB and rig it onto 3rd-person hand, rigged GLB rightHand bone & 1st-person viewmodel
+    void (async () => {
+      const [tpv, glbHand, fpv] = await Promise.all([
+        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.48),
+        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.48),
+        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.52),
+      ]);
+      if (tpv) {
+        glbE11Tpv = tpv;
+        attachE11ToNativeHand(playerRig);
+      }
+      if (glbHand) {
+        glbE11GlbPlayer = glbHand;
+        const curGlb = glbPlayerInst as GlbCharacterInstance | null;
+        if (curGlb) curGlb.attachWeaponToHand(glbE11GlbPlayer);
+      }
+      if (fpv) {
+        glbE11Fpv = fpv;
+        // Hide procedural DL-18 geometry inside fpvBlasterGroup while keeping the gloved trigger hand
+        fpvBlasterGroup.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            let p: THREE.Object3D | null = obj;
+            let keep = false;
+            while (p && p !== fpvBlasterGroup) {
+              if (p.name === 'fpv_right_hand' || p.name === 'fpv_left_hand') {
+                keep = true;
+                break;
+              }
+              p = p.parent;
+            }
+            if (!keep) obj.visible = false;
+          }
+        });
+        fpv.group.rotation.y = Math.PI;
+        fpv.group.position.set(0.01, -0.02, -0.02);
+        fpvBlasterGroup.add(fpv.group);
+      }
+    })();
 
     // ------------------------------------------------------------------------
     // POPULATED STAR WARS DROIDS, ALIENS & AMBIENT VOICE EMITTERS (All 5 Zones)
@@ -5697,9 +6467,14 @@ export default function App() {
       pz: ZONES.cantina.spawnPos[2],
       playerYaw: ZONES.cantina.spawnYaw,
       camYaw: cameraYawForBodyYaw(ZONES.cantina.spawnYaw),
-      camPitch: 0.34,
+      camPitch: 0.06,
       fpvPitch: 0,
-      camDist: 7.4,
+      camDist: 3.25,
+      shoulderSide: 1 as 1 | -1,
+      shoulderOffsetCur: 0.62,
+      camDistCur: 3.25,
+      pivotYCur: 1.48,
+      adsHeld: false,
       firstPerson: firstPersonRef.current,
       hp: initClassStats.maxHp,
       maxHp: initClassStats.maxHp,
@@ -5766,6 +6541,7 @@ export default function App() {
       localEmote: null as { id: EmoteId; startedAtSec: number; untilSec: number } | null,
       downed: false,
       downedTimer: 0,
+      crouching: false,
       scrapCount: 0,
       vehicleKind: 'landspeeder' as VehicleKind,
       hasBoostUpgrade: false,
@@ -5918,6 +6694,14 @@ export default function App() {
       const isIndoor = z.fogType === 'exp2';
       dynamicSky.group.visible = !isIndoor;
       desertMotes.visible = !isIndoor && perfCfg.ambientParticlesEnabled;
+      if (zoneId !== 'jundland') {
+        jundlandDesertFX.clearTrails();
+      }
+      if (zoneId !== 'spaceport') {
+        spaceportDesertFX.clearTrails();
+      }
+      jundlandDesertFX.group.visible = zoneId === 'jundland';
+      spaceportDesertFX.group.visible = zoneId === 'spaceport';
       if (isIndoor) {
         game.gunDrawn = false;
         game.aimTimer = 0;
@@ -5926,42 +6710,17 @@ export default function App() {
       if (isIndoor) {
         scene.background = new THREE.Color(z.skyColor);
         scene.fog = new THREE.FogExp2(z.fogColor, Math.min(z.fogDensity ?? 0.015, 0.016));
-        if (zoneId === 'casino') {
-          hemiLight.color.setHex(0xffe9c7);
-          hemiLight.groundColor.setHex(0x26211c);
-          hemiLight.intensity = 1.02;
-          fillLight.color.setHex(0x6da8a6);
-          fillLight.intensity = 0.42;
-          keySun.color.setHex(0xffe4b5);
-          keySun.intensity = 0.82;
-        } else if (zoneId === 'jabbas_palace') {
-          hemiLight.color.setHex(0xe2b487);
-          hemiLight.groundColor.setHex(0x24160e);
-          hemiLight.intensity = 0.82;
-          fillLight.color.setHex(0x6b4c3b);
-          fillLight.intensity = 0.34;
-          keySun.color.setHex(0xfbbf77);
-          keySun.intensity = 0.68;
-        } else if (zoneId === 'player_house') {
-          hemiLight.color.setHex(0xffe3be);
-          hemiLight.groundColor.setHex(0x6c4223);
-          hemiLight.intensity = 1.1;
-          fillLight.color.setHex(0x88b4cc);
-          fillLight.intensity = 0.42;
-          keySun.color.setHex(0xffe0ad);
-          keySun.intensity = 0.96;
-        } else {
-          hemiLight.color.setHex(0xf2d0aa);
-          hemiLight.groundColor.setHex(0x6e3a1e);
-          hemiLight.intensity = 0.96;
-          fillLight.color.setHex(0x7ea8c4);
-          fillLight.intensity = 0.36;
-          keySun.color.setHex(0xffd79e);
-          keySun.intensity = 0.88;
-        }
         keySun.target.position.set(0, 0, 0);
         keySun.position.set(14, 24, 12);
-        renderer.toneMappingExposure = zoneId === 'casino' ? 1.08 : zoneId === 'jabbas_palace' ? 1.02 : 1.04;
+        xbox360Rig.applyIndoorRig(
+          zoneId,
+          hemiLight,
+          fillLight,
+          keySun,
+          renderer,
+          0,
+          xbox360LightingRef.current
+        );
       } else {
         computeDayNightState(game.dayTime, dayNight);
         scene.background = dayNight.fogColor.clone();
@@ -5972,14 +6731,17 @@ export default function App() {
           baseNear * dayNight.fogNearScale,
           baseFar * dayNight.fogFarScale
         );
-        hemiLight.color.copy(dayNight.hemiSkyColor);
-        hemiLight.groundColor.copy(dayNight.hemiGroundColor);
-        hemiLight.intensity = dayNight.hemiIntensity + 0.12;
-        fillLight.color.copy(dayNight.fillColor);
-        fillLight.intensity = dayNight.fillIntensity;
-        keySun.color.copy(dayNight.sunColor);
-        keySun.intensity = dayNight.sunIntensity;
-        renderer.toneMappingExposure = dayNight.exposure;
+        xbox360Rig.applyOutdoorRig(
+          dayNight,
+          hemiLight,
+          fillLight,
+          keySun,
+          renderer,
+          camera,
+          0,
+          xbox360LightingRef.current,
+          isTouchHardware
+        );
       }
       audio.setZone(zoneId);
       game.forceHudFlush = true;
@@ -6013,6 +6775,7 @@ export default function App() {
         game.vehicleState.speed = 0;
         game.vehicleState.isBoosting = false;
       }
+      game.crouching = false;
       if (game.timeTrial.active && targetZone !== 'jundland') {
         game.timeTrial.active = false;
         game.timeTrial.countdown = 0;
@@ -6053,7 +6816,7 @@ export default function App() {
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
             game.fpvPitch = 0;
             if (targetZone === 'spaceport' || targetZone === 'jundland') {
-              game.camPitch = -0.08;
+              game.camPitch = 0.04;
             }
           } else if (targetZone === 'spaceport') {
             game.px = 0;
@@ -6061,7 +6824,7 @@ export default function App() {
             game.py = getGroundHeight('spaceport', 0, 2.8);
             game.playerYaw = Math.PI;
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
-            game.camPitch = -0.08;
+            game.camPitch = 0.04;
             game.fpvPitch = 0;
           } else if (targetZone === 'casino') {
             game.px = 0;
@@ -6106,7 +6869,7 @@ export default function App() {
             game.py = getGroundHeight('jabbas_palace', game.px, game.pz, 0);
             game.playerYaw = ZONES.jabbas_palace.spawnYaw;
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
-            game.camPitch = 0.28;
+            game.camPitch = 0.08;
             game.fpvPitch = 0;
           } else if (targetZone === 'player_house') {
             game.px = ZONES.player_house.spawnPos[0];
@@ -6114,7 +6877,7 @@ export default function App() {
             game.py = 0;
             game.playerYaw = ZONES.player_house.spawnYaw;
             game.camYaw = cameraYawForBodyYaw(game.playerYaw);
-            game.camPitch = 0.24;
+            game.camPitch = 0.08;
             game.fpvPitch = 0;
             rebuildHouseItems();
           } else {
@@ -6204,12 +6967,116 @@ export default function App() {
       rz: number;
       ryaw: number;
       stride: number;
+      glbInst?: GlbCharacterInstance | null;
+      glbBlaster?: GlbBlasterInstance | null;
+      glbAssetId?: string | null;
+      glbReqSeq?: number;
     }
 
     const remoteActors = new Map<string, RemoteActorEntry>();
     let myPlayerId = '';
 
+    const setRemoteNativeMeshesVisible = (entry: RemoteActorEntry, visible: boolean) => {
+      const skipRoots = new Set<THREE.Object3D>();
+      if (entry.glbInst) skipRoots.add(entry.glbInst.group);
+      if (entry.downedBeacon) skipRoots.add(entry.downedBeacon.group);
+      const isInsideSkipped = (obj: THREE.Object3D): boolean => {
+        let cur: THREE.Object3D | null = obj;
+        while (cur && cur !== entry.rig.group) {
+          if (skipRoots.has(cur)) return true;
+          cur = cur.parent;
+        }
+        return false;
+      };
+      entry.rig.group.traverse((obj) => {
+        if (
+          (obj as THREE.Mesh).isMesh &&
+          obj.name !== 'blobShadow' &&
+          obj !== entry.nameplate.sprite &&
+          obj !== entry.speechBubble.sprite &&
+          !isInsideSkipped(obj)
+        ) {
+          obj.visible = visible;
+        }
+      });
+    };
+
+    const syncRemoteGlbAvatar = async (entry: RemoteActorEntry) => {
+      const cfg = glbPlayerSlotCfg;
+      const reqSeq = (entry.glbReqSeq ?? 0) + 1;
+      entry.glbReqSeq = reqSeq;
+      if (!cfg) {
+        if (entry.glbInst) {
+          entry.glbInst.attachWeaponToHand(null);
+          entry.rig.group.remove(entry.glbInst.group);
+          entry.glbInst.dispose();
+          entry.glbInst = null;
+          entry.glbAssetId = null;
+        }
+        if (entry.glbBlaster) {
+          entry.glbBlaster.group.parent?.remove(entry.glbBlaster.group);
+          entry.glbBlaster.dispose();
+          entry.glbBlaster = null;
+        }
+        setRemoteNativeMeshesVisible(entry, true);
+        return;
+      }
+      if (entry.glbInst && entry.glbAssetId === cfg.assetId) {
+        entry.glbInst.applySlotTransform(cfg);
+        entry.glbInst.applyClipMap(cfg.clipMap || {});
+        setRemoteNativeMeshesVisible(entry, false);
+        return;
+      }
+      const [inst, remoteWeapon] = await Promise.all([
+        createGlbCharacterRigInstance(cfg.assetId, cfg, tex.blobShadow, 1.78),
+        entry.glbBlaster
+          ? Promise.resolve(entry.glbBlaster)
+          : loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.48),
+      ]);
+      if (entry.glbReqSeq !== reqSeq || remoteActors.get(entry.state.id) !== entry) {
+        inst?.dispose();
+        if (remoteWeapon && remoteWeapon !== entry.glbBlaster) remoteWeapon.dispose();
+        return;
+      }
+      if (!inst) {
+        if (remoteWeapon && remoteWeapon !== entry.glbBlaster) remoteWeapon.dispose();
+        setRemoteNativeMeshesVisible(entry, true);
+        return;
+      }
+      if (entry.glbInst) {
+        entry.glbInst.attachWeaponToHand(null);
+        entry.rig.group.remove(entry.glbInst.group);
+        entry.glbInst.dispose();
+      }
+      entry.glbInst = inst;
+      entry.glbBlaster = remoteWeapon;
+      if (entry.glbBlaster) {
+        entry.glbInst.attachWeaponToHand(entry.glbBlaster);
+      }
+      entry.glbAssetId = cfg.assetId;
+      entry.rig.group.add(inst.group);
+      setRemoteNativeMeshesVisible(entry, false);
+    };
+
+    syncAllRemoteGlbAvatars = () => {
+      remoteActors.forEach((entry) => {
+        void syncRemoteGlbAvatar(entry);
+      });
+    };
+
     const disposeRemoteActor = (entry: RemoteActorEntry) => {
+      if (entry.glbInst) {
+        entry.glbInst.attachWeaponToHand(null);
+        entry.rig.group.remove(entry.glbInst.group);
+        entry.glbInst.dispose();
+        entry.glbInst = null;
+        entry.glbAssetId = null;
+      }
+      if (entry.glbBlaster) {
+        entry.glbBlaster.group.parent?.remove(entry.glbBlaster.group);
+        entry.glbBlaster.dispose();
+        entry.glbBlaster = null;
+      }
       scene.remove(entry.rig.group);
       if (entry.companion) scene.remove(entry.companion.group);
       if (entry.vehicleLandspeeder) scene.remove(entry.vehicleLandspeeder.group);
@@ -6257,11 +7124,17 @@ export default function App() {
           nextRig.group.add(existing.nameplate.sprite);
           nextRig.group.add(existing.speechBubble.sprite);
           if (existing.downedBeacon) nextRig.group.add(existing.downedBeacon.group);
+          if (existing.glbInst) nextRig.group.add(existing.glbInst.group);
           nextRig.group.position.set(existing.rx, existing.ry, existing.rz);
           nextRig.group.rotation.y = existing.ryaw;
           nextRig.group.visible = remote.zone === game.zone;
           scene.add(nextRig.group);
           existing.rig = nextRig;
+          if (existing.glbInst) {
+            setRemoteNativeMeshesVisible(existing, false);
+          } else if (glbPlayerSlotCfg) {
+            void syncRemoteGlbAvatar(existing);
+          }
         } else if (nameChanged) {
           existing.nameplate.update(remote.name, remote.classId);
         }
@@ -6308,9 +7181,15 @@ export default function App() {
         rz: remote.z,
         ryaw: remote.yaw,
         stride: 0,
+        glbInst: null,
+        glbAssetId: null,
+        glbReqSeq: 0,
       };
       syncRemoteCompanion(newEntry, remote.companion);
       remoteActors.set(remote.id, newEntry);
+      if (glbPlayerSlotCfg) {
+        void syncRemoteGlbAvatar(newEntry);
+      }
     };
 
     const removeRemoteActor = (id: string) => {
@@ -6423,6 +7302,7 @@ export default function App() {
           Array.from(remoteActors.values()).some((r) => !r.state.downed && r.state.hp > 0);
         if (hasStandingAlly) {
           game.downed = true;
+          game.crouching = false;
           game.downedTimer = 18.0;
           game.gunDrawn = false;
           game.aimTimer = 0;
@@ -6723,6 +7603,11 @@ export default function App() {
       playerRig.group.rotation.y = game.playerYaw;
       playerRig.group.visible = wasVis;
       scene.add(playerRig.group);
+      attachE11ToNativeHand(playerRig);
+      if (glbPlayerInst) {
+        setActorNativeMeshesVisible(playerRig.group, false);
+        playerRig.blobShadow.visible = false;
+      }
 
       fpvBlaster.energyBarMat.color.setHex(stats.boltColorHex);
       fpvBlaster.muzzleLight.color.setHex(stats.boltColorHex);
@@ -7450,6 +8335,7 @@ export default function App() {
         game.vehicleState.vy = 0;
         game.vehicleState.speed = 0;
       }
+      game.crouching = false;
       if (game.timeTrial.active) {
         game.timeTrial.active = false;
         game.timeTrial.countdown = 0;
@@ -8127,6 +9013,57 @@ export default function App() {
       }
     };
 
+    engineBridgeRef.current.setXbox360Lighting = (enabled: boolean) => {
+      activeShadowHalfExtent = enabled ? (activeSandQuality === 'low' ? 24 : 28) : 28;
+      activeShadowMapSize = xbox360Rig.syncShadowSettings(
+        renderer,
+        keySun,
+        enabled,
+        isTouchHardware,
+        activeSandQuality
+      );
+      activeTexelWorldSize = (activeShadowHalfExtent * 2) / activeShadowMapSize;
+      applyZoneEnvironment(game.zone);
+      showToast(enabled ? 'Golden Hour Lighting: ON' : 'Classic Lighting: ON', 1.8);
+    };
+
+    engineBridgeRef.current.syncGlbPlayer = (cfg) => {
+      void syncGlbPlayerImpl(cfg);
+    };
+    engineBridgeRef.current.syncGlbNpcRole = (slot, cfg) => {
+      void syncGlbNpcRoleImpl(slot, cfg);
+    };
+    engineBridgeRef.current.syncGlbPlacements = (placements) => {
+      void syncGlbPlacementsImpl(placements);
+    };
+    engineBridgeRef.current.getPlayerFrontSpawn = () => {
+      const fx = game.px + Math.sin(game.playerYaw) * 4.5;
+      const fz = game.pz + Math.cos(game.playerYaw) * 4.5;
+      return {
+        x: fx,
+        y: getGroundHeight(game.zone, fx, fz, game.py),
+        z: fz,
+        yawDeg: THREE.MathUtils.radToDeg(game.playerYaw + Math.PI),
+        zone: game.zone,
+      };
+    };
+
+    // Hydrate saved GLB player/NPC rigs & placed props/buildings after scene setup
+    {
+      const savedManifest = glbManifestRef.current;
+      if (savedManifest.slots.player) {
+        void syncGlbPlayerImpl(savedManifest.slots.player);
+      }
+      (Object.keys(savedManifest.slots) as GlbCharacterSlot[]).forEach((slot) => {
+        if (slot !== 'player' && savedManifest.slots[slot]) {
+          void syncGlbNpcRoleImpl(slot, savedManifest.slots[slot] ?? null);
+        }
+      });
+      if (savedManifest.placements.length > 0) {
+        void syncGlbPlacementsImpl(savedManifest.placements);
+      }
+    }
+
     engineBridgeRef.current.takeTaxiTo = (dest) => {
       if (game.transitioning) return;
       if (dest === game.zone) {
@@ -8324,6 +9261,7 @@ export default function App() {
       window.setTimeout(() => {
         game.preSeatFirstPerson = game.firstPerson;
         game.seatedSeatId = seat.id;
+        game.crouching = false;
         game.seatedSlot = slot;
         game.spectatorCamMode = 'stand';
         game.spectatorFov = 74;
@@ -8796,6 +9734,7 @@ export default function App() {
     // ------------------------------------------------------------------------
     const keys: Record<string, boolean> = {};
     let orbitPointerId: number | null = null;
+    let adsPointerId: number | null = null;
     let pointerDownPos = { x: 0, y: 0 };
     let lastPointerPos = { x: 0, y: 0 };
     let draggedDistance = 0;
@@ -8891,6 +9830,9 @@ export default function App() {
       const flashRot = Math.random() * Math.PI * 2;
       fpvBlaster.muzzleFlash.rotation.z = flashRot;
       if (playerRig.muzzleFlash) playerRig.muzzleFlash.rotation.z = flashRot;
+      if (glbE11Fpv) glbE11Fpv.muzzleFlash.rotation.z = flashRot;
+      if (glbE11Tpv) glbE11Tpv.muzzleFlash.rotation.z = flashRot;
+      if (glbE11GlbPlayer) glbE11GlbPlayer.muzzleFlash.rotation.z = flashRot;
 
       // Pure manual aiming: fire strictly along the camera's center crosshair ray (zero auto-lock / magnetism)
       camera.updateMatrixWorld(true);
@@ -8968,7 +9910,9 @@ export default function App() {
       let muzzleOrigin: THREE.Vector3;
       if (game.firstPerson) {
         game.playerYaw = game.camYaw + Math.PI;
-        fpvBlaster.muzzlePoint.getWorldPosition(_vMuzzleTmp);
+        fpvBlasterGroup.updateMatrixWorld(true);
+        const activeFpvMuzzle = glbE11Fpv ? glbE11Fpv.muzzlePoint : fpvBlaster.muzzlePoint;
+        activeFpvMuzzle.getWorldPosition(_vMuzzleTmp);
         muzzleOrigin = _vMuzzleTmp.clone();
       } else {
         // Face horizontally toward where the player is aiming (no snapping to off-crosshair enemies)
@@ -8981,7 +9925,15 @@ export default function App() {
         }
         playerRig.group.rotation.y = game.playerYaw;
         playerRig.group.updateMatrixWorld(true);
-        playerRig.muzzlePoint.getWorldPosition(_vMuzzleTmp);
+        if (glbPlayerInst && glbE11GlbPlayer) {
+          glbPlayerInst.group.rotation.y = game.playerYaw;
+          glbPlayerInst.group.updateMatrixWorld(true);
+          glbPlayerInst.muzzlePoint.getWorldPosition(_vMuzzleTmp);
+        } else if (glbE11Tpv) {
+          glbE11Tpv.muzzlePoint.getWorldPosition(_vMuzzleTmp);
+        } else {
+          playerRig.muzzlePoint.getWorldPosition(_vMuzzleTmp);
+        }
         muzzleOrigin = _vMuzzleTmp.clone();
       }
 
@@ -9589,6 +10541,31 @@ export default function App() {
         if (!keys[code]) toggleHolster();
       } else if (code === 'KeyG') {
         if (!keys[code]) toggleSummonVehicle();
+      } else if (code === 'KeyC') {
+        if (
+          !keys[code] &&
+          !game.paused &&
+          startedRef.current &&
+          !hasDialogueRef.current &&
+          !game.modalLocked &&
+          !game.downed &&
+          !game.seatedSeatId
+        ) {
+          game.crouching = !game.crouching;
+        }
+      } else if (code === 'KeyX') {
+        if (
+          !keys[code] &&
+          !game.paused &&
+          startedRef.current &&
+          !hasDialogueRef.current &&
+          !game.modalLocked &&
+          !game.firstPerson &&
+          !game.seatedSeatId
+        ) {
+          game.shoulderSide = game.shoulderSide === 1 ? -1 : 1;
+          showToast(game.shoulderSide === 1 ? 'Camera: Right Shoulder' : 'Camera: Left Shoulder', 1.0);
+        }
       } else if (code === 'KeyV') {
         if (!keys[code]) {
           if (game.seatedSeatId) {
@@ -9614,6 +10591,15 @@ export default function App() {
     const onPointerDown = (e: PointerEvent) => {
       audio.init();
       if (e.pointerId === stickPointerIdRef.current) return;
+      if (e.button === 0 && adsPointerId !== null && !game.paused && !game.modalLocked && !game.seatedSeatId) {
+        firePlayerBlaster();
+        return;
+      }
+      if (e.button === 2 && !game.paused && !game.modalLocked && !game.seatedSeatId) {
+        adsPointerId = e.pointerId;
+        game.adsHeld = true;
+        game.forceHudFlush = true;
+      }
       if (orbitPointerId !== null) return;
       orbitPointerId = e.pointerId;
       draggedDistance = 0;
@@ -9635,17 +10621,25 @@ export default function App() {
         game.fpvPitch = THREE.MathUtils.clamp(game.fpvPitch - dy * 0.0055, -1.12, 0.42);
         return;
       }
-      game.camYaw -= dx * 0.008;
+      const sens = game.adsHeld ? 0.0048 : 0.0072;
+      game.camYaw -= dx * sens;
       game.lookSwayX = THREE.MathUtils.clamp(game.lookSwayX + dx * 0.0022, -0.06, 0.06);
       game.lookSwayY = THREE.MathUtils.clamp(game.lookSwayY + dy * 0.0018, -0.045, 0.045);
       if (game.firstPerson) {
-        game.fpvPitch = THREE.MathUtils.clamp(game.fpvPitch - dy * 0.0055, -0.68, 0.68);
+        game.fpvPitch = THREE.MathUtils.clamp(game.fpvPitch - dy * sens * 0.78, -0.68, 0.68);
       } else {
-        game.camPitch = THREE.MathUtils.clamp(game.camPitch + dy * 0.006, 0.08, 0.72);
+        game.camPitch = THREE.MathUtils.clamp(game.camPitch + dy * sens * 0.85, -0.46, 0.78);
       }
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId === adsPointerId || e.button === 2) {
+        adsPointerId = null;
+        if (game.adsHeld) {
+          game.adsHeld = false;
+          game.forceHudFlush = true;
+        }
+      }
       if (e.pointerId !== orbitPointerId) return;
       orbitPointerId = null;
       const totalMove = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
@@ -9655,7 +10649,17 @@ export default function App() {
     };
 
     const onPointerCancel = (e: PointerEvent) => {
+      if (e.pointerId === adsPointerId) {
+        adsPointerId = null;
+        game.adsHeld = false;
+      }
       if (e.pointerId === orbitPointerId) orbitPointerId = null;
+    };
+
+    const onWindowBlur = () => {
+      adsPointerId = null;
+      orbitPointerId = null;
+      game.adsHeld = false;
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -9669,6 +10673,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     const canvasEl = renderer.domElement;
     canvasEl.style.touchAction = 'none';
     canvasEl.addEventListener('pointerdown', onPointerDown);
@@ -9688,9 +10693,9 @@ export default function App() {
       renderer.domElement.style.height = '100%';
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
+      xbox360Rig.resize(w, h, renderer.getPixelRatio());
       if (!contextLost) {
-        renderer.setRenderTarget(null);
-        renderer.render(scene, camera);
+        xbox360Rig.renderFrame(renderer, scene, camera, xbox360LightingRef.current);
       }
     };
     window.addEventListener('resize', onResize);
@@ -9867,6 +10872,16 @@ export default function App() {
           }
         }
       }
+      // Apply dynamic bounding-box colliders from placed GLB props & buildings in this zone
+      if (glbStaticInsts.size > 0) {
+        const glbBoxes: BoxCollider[] = [];
+        glbStaticInsts.forEach((inst) => {
+          if (inst.zone === zone && inst.collider) glbBoxes.push(inst.collider);
+        });
+        if (glbBoxes.length > 0) {
+          [nx, nz] = applyColliderList(nx, nz, playerRadius, [], glbBoxes);
+        }
+      }
       return [nx, nz];
     }
 
@@ -9913,6 +10928,21 @@ export default function App() {
           return { hit: true, normalX: dx / d, normalZ: dz / d };
         }
       }
+      if (glbStaticInsts.size > 0) {
+        for (const inst of glbStaticInsts.values()) {
+          if (inst.zone !== 'jundland' || !inst.collider) continue;
+          const b = inst.collider;
+          const cx = THREE.MathUtils.clamp(x, b.minX, b.maxX);
+          const cz = THREE.MathUtils.clamp(z, b.minZ, b.maxZ);
+          const dx = x - cx;
+          const dz = z - cz;
+          const d = Math.hypot(dx, dz);
+          if (d < radius) {
+            if (d > 0.0001) return { hit: true, normalX: dx / d, normalZ: dz / d };
+            return { hit: true, normalX: 0, normalZ: 1 };
+          }
+        }
+      }
       return null;
     }
 
@@ -9922,6 +10952,7 @@ export default function App() {
     const _vProj = new THREE.Vector3();
     const _vCamTarget = new THREE.Vector3();
     const _vDesiredCam = new THREE.Vector3();
+    const _vCamPivot = new THREE.Vector3();
 
     // ------------------------------------------------------------------------
     // MAIN SIMULATION & 640x480 RENDER LOOP
@@ -9953,7 +10984,6 @@ export default function App() {
 
     // Advance 45-minute Tatooine day/night cycle & update dynamic lighting/sky/shadows
     const _vFollowOffset = new THREE.Vector3(0, 2.2, 0);
-    const texelWorldSize = (shadowHalfExtent * 2) / shadowMapSize;
     let lastShadowSnapX = 99999;
     let lastShadowSnapZ = 99999;
     let lastShadowUpdateSec = -10;
@@ -10144,7 +11174,20 @@ export default function App() {
       if (!game.paused && !isSoftwareGl) {
         if (recordPerfSample(perfGovernor, rawFrameMs, elapsed)) {
           perfCfg = getPerfConfig(perfGovernor.tier);
-          // Adapt non-resolution budgets only — keep native DPR crisp with zero mid-game realloc spikes!
+          // Auto-tune sand shader ripples/sparkle, dune wisps, trail pools, and shadow map size for smooth phone FPS
+          activeSandQuality = resolveSandQualityTier(
+            perfGovernor.tier,
+            isTouchHardware,
+            isSoftwareGl
+          );
+          activeShadowMapSize = xbox360Rig.syncShadowSettings(
+            renderer,
+            keySun,
+            xbox360LightingRef.current,
+            isTouchHardware,
+            activeSandQuality
+          );
+          activeTexelWorldSize = (activeShadowHalfExtent * 2) / activeShadowMapSize;
           desertMotes.visible = ZONES[game.zone].fogType !== 'exp2' && perfCfg.ambientParticlesEnabled;
         }
       }
@@ -10182,26 +11225,58 @@ export default function App() {
           }
           desertMoteGeo.attributes.position.needsUpdate = true;
         }
-        hemiLight.color.copy(dayNight.hemiSkyColor);
-        hemiLight.groundColor.copy(dayNight.hemiGroundColor);
-        hemiLight.intensity = dayNight.hemiIntensity + 0.12;
-        fillLight.color.copy(dayNight.fillColor);
-        fillLight.intensity = dayNight.fillIntensity;
-        keySun.color.copy(dayNight.sunColor);
-        keySun.intensity = dayNight.sunIntensity;
-        renderer.toneMappingExposure = dayNight.exposure;
+        xbox360Rig.applyOutdoorRig(
+          dayNight,
+          hemiLight,
+          fillLight,
+          keySun,
+          renderer,
+          camera,
+          elapsed,
+          xbox360LightingRef.current,
+          isTouchHardware || perfCfg.tier === 'performance' || perfCfg.tier === 'eco'
+        );
         if (scene.background instanceof THREE.Color) {
           scene.background.copy(dayNight.fogColor);
         }
         if (scene.fog instanceof THREE.Fog) {
           const zDef = ZONES[game.zone];
+          // Blend daylight haze subtly toward soft terracotta rust to unite sky & deep rust canyon dunes
           scene.fog.color.copy(dayNight.fogColor);
+          if (dayNight.nightFactor < 0.85) {
+            scene.fog.color.lerp(_sandHazeTint, (1 - dayNight.nightFactor) * 0.24);
+            if (scene.background instanceof THREE.Color) {
+              scene.background.copy(scene.fog.color);
+            }
+          }
           scene.fog.near = (zDef.fogNear ?? 28) * dayNight.fogNearScale;
           scene.fog.far = (zDef.fogFar ?? 132) * dayNight.fogFarScale;
         }
+        // Keep rust canyon sand shader uniforms & living desert FX synced
+        spaceportSandMaterial.update(elapsed, dayNight.keyLightDir, dayNight.nightFactor, activeSandQuality);
+        jundlandData.sandMaterial.update(elapsed, dayNight.keyLightDir, dayNight.nightFactor, activeSandQuality);
+        mosEspaData.sandMaterial.update(elapsed, dayNight.keyLightDir, dayNight.nightFactor, activeSandQuality);
+        jundlandDesertFX.update(
+          dt,
+          elapsed,
+          camera.position,
+          scene.fog instanceof THREE.Fog ? scene.fog.color : dayNight.fogColor,
+          dayNight.nightFactor,
+          activeSandQuality,
+          game.zone === 'jundland'
+        );
+        spaceportDesertFX.update(
+          dt,
+          elapsed,
+          camera.position,
+          scene.fog instanceof THREE.Fog ? scene.fog.color : dayNight.fogColor,
+          dayNight.nightFactor,
+          activeSandQuality,
+          game.zone === 'spaceport'
+        );
         // Texel-snapped shadow camera tracking player eliminates shadow crawling/shimmering
-        const snapX = Math.round(game.px / texelWorldSize) * texelWorldSize;
-        const snapZ = Math.round(game.pz / texelWorldSize) * texelWorldSize;
+        const snapX = Math.round(game.px / activeTexelWorldSize) * activeTexelWorldSize;
+        const snapZ = Math.round(game.pz / activeTexelWorldSize) * activeTexelWorldSize;
         keySun.target.position.set(snapX, 0, snapZ);
         keySun.position.set(
           snapX + dayNight.keyLightDir.x * 72,
@@ -10216,6 +11291,15 @@ export default function App() {
         }
       } else {
         desertMotes.visible = false;
+        xbox360Rig.applyIndoorRig(
+          game.zone,
+          hemiLight,
+          fillLight,
+          keySun,
+          renderer,
+          elapsed,
+          xbox360LightingRef.current
+        );
       }
 
       // Ambient animations & NPC head tracking
@@ -11245,17 +12329,47 @@ export default function App() {
         fpvBlaster.energyBarMat.color.copy(_cEnergy);
         if (playerRig.energyBarMat) playerRig.energyBarMat.color.copy(_cEnergy);
 
-        // Swap sculpted DL-18 cleanly between right hip holster and right hand
+        // Swap sculpted blaster cleanly between right hip holster and right hand (hidden when a custom GLB character is active)
         const showInHand = game.drawBlend > 0.18;
-        if (playerRig.handWeapon) playerRig.handWeapon.visible = showInHand;
-        if (playerRig.holsterWeapon) playerRig.holsterWeapon.visible = !showInHand;
+        const hideNativeGear = Boolean(glbPlayerInst);
+        if (playerRig.handWeapon) playerRig.handWeapon.visible = !hideNativeGear && showInHand;
+        if (playerRig.holsterWeapon) playerRig.holsterWeapon.visible = !hideNativeGear && !showInHand && !glbE11Tpv;
         const flashOn = game.muzzleFlashTimer > 0;
         const flashScale = 0.8 + Math.random() * 0.55;
-        fpvBlaster.muzzleFlash.visible = flashOn && game.firstPerson && !game.seatedSeatId;
+        fpvBlaster.muzzleFlash.visible = !glbE11Fpv && flashOn && game.firstPerson && !game.seatedSeatId;
         fpvBlaster.muzzleFlash.scale.setScalar(flashScale);
-        fpvBlaster.muzzleLight.intensity = flashOn && game.firstPerson && !game.seatedSeatId ? 18 : 0;
+        fpvBlaster.muzzleLight.intensity = !glbE11Fpv && flashOn && game.firstPerson && !game.seatedSeatId ? 18 : 0;
+        if (glbE11Fpv) {
+          glbE11Fpv.muzzleFlash.visible = flashOn && game.firstPerson && !game.seatedSeatId;
+          glbE11Fpv.muzzleFlash.scale.setScalar(flashScale * 1.15);
+          glbE11Fpv.muzzleLight.color.setHex(clsBoltHex);
+          glbE11Fpv.muzzleLight.intensity = flashOn && game.firstPerson && !game.seatedSeatId ? 16 : 0;
+        }
+        if (glbE11Tpv) {
+          glbE11Tpv.muzzleFlash.visible = !hideNativeGear && flashOn && !game.firstPerson && !game.seatedSeatId;
+          glbE11Tpv.muzzleFlash.scale.setScalar(flashScale * 1.15);
+          glbE11Tpv.muzzleLight.color.setHex(clsBoltHex);
+          glbE11Tpv.muzzleLight.intensity = !hideNativeGear && flashOn && !game.firstPerson && !game.seatedSeatId ? 14 : 0;
+        }
+        if (glbE11GlbPlayer) {
+          const activeGlbRole = glbPlayerInst?.activeRole;
+          const carryingRifle =
+            Boolean(activeGlbRole && activeGlbRole !== 'talk' && activeGlbRole !== 'death') ||
+            (!activeGlbRole && Boolean(glbPlayerInst?.actions.idle));
+          const glbVisible =
+            Boolean(glbPlayerInst) &&
+            !game.firstPerson &&
+            !game.seatedSeatId &&
+            !game.downed &&
+            (showInHand || carryingRifle);
+          glbE11GlbPlayer.group.visible = glbVisible;
+          glbE11GlbPlayer.muzzleFlash.visible = glbVisible && flashOn;
+          glbE11GlbPlayer.muzzleFlash.scale.setScalar(flashScale * 1.15);
+          glbE11GlbPlayer.muzzleLight.color.setHex(clsBoltHex);
+          glbE11GlbPlayer.muzzleLight.intensity = glbVisible && flashOn ? 14 : 0;
+        }
         if (playerRig.muzzleFlash) {
-          playerRig.muzzleFlash.visible = flashOn && !game.firstPerson && !game.seatedSeatId;
+          playerRig.muzzleFlash.visible = !hideNativeGear && !glbE11Tpv && flashOn && !game.firstPerson && !game.seatedSeatId;
           playerRig.muzzleFlash.scale.setScalar(flashScale);
         }
 
@@ -11294,11 +12408,12 @@ export default function App() {
             if (keys['KeyE']) game.camYaw -= dt * 2.2;
           }
           if (gp.connected && (Math.abs(gp.lookX) > 0 || Math.abs(gp.lookY) > 0)) {
-            game.camYaw -= gp.lookX * dt * 2.6;
+            const lookMult = game.adsHeld ? 0.62 : 1.0;
+            game.camYaw -= gp.lookX * dt * 2.6 * lookMult;
             if (game.firstPerson) {
-              game.fpvPitch = THREE.MathUtils.clamp(game.fpvPitch - gp.lookY * dt * 1.7, -0.68, 0.68);
+              game.fpvPitch = THREE.MathUtils.clamp(game.fpvPitch - gp.lookY * dt * 1.7 * lookMult, -0.68, 0.68);
             } else {
-              game.camPitch = THREE.MathUtils.clamp(game.camPitch + gp.lookY * dt * 1.5, 0.08, 0.72);
+              game.camPitch = THREE.MathUtils.clamp(game.camPitch + gp.lookY * dt * 1.5 * lookMult, -0.46, 0.78);
             }
           }
         }
@@ -11342,7 +12457,12 @@ export default function App() {
         }
         const touchMag = Math.hypot(touchAnalogRef.current.x, touchAnalogRef.current.y);
         const gpMag = gp.connected ? Math.hypot(gp.moveX, gp.moveY) : 0;
-        const canMoveSprint = !game.downed && !game.seatedSeatId && !game.modalLocked;
+        const isMountedInWastes = game.zone === 'jundland' && game.vehicleState.mounted && !game.downed;
+        if (isMountedInWastes || game.downed || game.seatedSeatId) {
+          game.crouching = false;
+        }
+        const isCrouching = Boolean(game.crouching && !isMountedInWastes && !game.downed && !game.seatedSeatId);
+        const canMoveSprint = !game.downed && !game.seatedSeatId && !game.modalLocked && !isCrouching;
         const sprinting = Boolean(
           canMoveSprint &&
             (keys['ShiftLeft'] ||
@@ -11357,10 +12477,12 @@ export default function App() {
           ? Math.min(1, activeStickMag)
           : 1;
         const droidSpeedMult = computeDroidPerks(game.companionDroid, game.companionBuffSec).speedMult;
-        // Player movement speed halved (3.0 walk / 4.7 sprint) for grounded Star Wars pacing
-        const speed = (sprinting ? 4.7 : 3.0) * getClassDef(game.classId).speedMultiplier * droidSpeedMult * speedScale;
+        // Player movement speed halved (3.0 walk / 4.7 sprint / 1.85 crouch) for grounded Star Wars pacing
+        const baseSpeed = isCrouching ? 1.85 : sprinting ? 4.7 : 3.0;
+        const speed = baseSpeed * getClassDef(game.classId).speedMultiplier * droidSpeedMult * speedScale;
 
-        const isMountedInWastes = game.zone === 'jundland' && game.vehicleState.mounted && !game.downed;
+        let moveLocalX = 0;
+        let moveLocalZ = 0;
         const raceFrozenStart =
           game.zone === 'jundland' && game.timeTrial.active && game.timeTrial.countdown > 0;
         if (isMountedInWastes) {
@@ -11397,10 +12519,22 @@ export default function App() {
             audio.playMetalClank(0.6);
             spawnSparks(_vSparkTmp.set(vs.x, vs.y + 0.35, vs.z), 0xf97316, 6);
           }
-          if (vs.speed > 8 && Math.random() < (vs.isBoosting ? 0.55 : 0.2)) {
+          if (vs.speed > 1.8 && !raceFrozenStart) {
+            jundlandDesertFX.stampSpeederTrail(
+              vs.x,
+              vs.z,
+              vs.yaw,
+              vs.speed,
+              vs.isBoosting,
+              getJundlandHeight
+            );
+          }
+          if (vs.speed > 8 && Math.random() < (vs.isBoosting ? 0.45 : 0.14)) {
             const bx = vs.x + Math.sin(vs.yaw) * 1.8;
             const bz = vs.z + Math.cos(vs.yaw) * 1.8;
-            spawnSparks(_vSparkTmp.set(bx, vs.y - 0.15, bz), vs.isBoosting ? 0x38bdf8 : 0xe2b073, 1);
+            if (vs.isBoosting) {
+              spawnSparks(_vSparkTmp.set(bx, vs.y - 0.15, bz), 0x38bdf8, 1);
+            }
           }
           if (orbitPointerId === null && !keys['KeyQ'] && !keys['KeyE'] && vs.speed > 2.5) {
             let cDiff = vs.yaw - game.camYaw;
@@ -11420,26 +12554,70 @@ export default function App() {
             const vx = _vForward.x * moveF + _vRight.x * moveS;
             const vz = _vForward.z * moveF + _vRight.z * moveS;
             const len = Math.hypot(vx, vz) || 1;
-            const nx = game.px + (vx / len) * speed * dt;
-            const nz = game.pz + (vz / len) * speed * dt;
+            const dirX = vx / len;
+            const dirZ = vz / len;
+            const sinY = Math.sin(game.playerYaw);
+            const cosY = Math.cos(game.playerYaw);
+            moveLocalZ = dirX * sinY + dirZ * cosY;
+            moveLocalX = -dirX * cosY + dirZ * sinY;
+            const nx = game.px + dirX * speed * dt;
+            const nz = game.pz + dirZ * speed * dt;
 
             const [rx, rz] = resolveCollisions(game.zone, nx, nz);
             game.px = rx;
             game.pz = rz;
 
-            const targetYaw = Math.atan2(vx, vz);
+            const aimLockFacing =
+              !game.firstPerson &&
+              (game.adsHeld || game.aimTimer > 0 || game.gunDrawn || isCrouching);
+            const targetYaw = aimLockFacing ? game.camYaw + Math.PI : Math.atan2(vx, vz);
             let diff = targetYaw - game.playerYaw;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
-            game.playerYaw += diff * Math.min(1, dt * 14);
+            game.playerYaw += diff * Math.min(1, dt * (aimLockFacing ? 18 : 14));
 
             game.stridePhase += dt * (sprinting ? 10.6 : 6.8) * speedScale;
             if (Math.sin(game.stridePhase) * game.stepTrigger <= 0) {
               audio.playFootstep(ZONES[game.zone].ambientStepType);
+              footStepRight = !footStepRight;
+              if (game.zone === 'jundland') {
+                jundlandDesertFX.stampFootprint(
+                  game.px,
+                  game.pz,
+                  game.playerYaw,
+                  footStepRight,
+                  getJundlandHeight,
+                  sprinting
+                );
+              } else if (
+                game.zone === 'spaceport' &&
+                (game.px < -92 || game.px > 96 || game.pz < -26 || game.pz > 108) &&
+                getLandingPadDeckHeight(game.px, game.pz) < 0
+              ) {
+                spaceportDesertFX.stampFootprint(
+                  game.px,
+                  game.pz,
+                  game.playerYaw,
+                  footStepRight,
+                  getDesertHeight,
+                  sprinting
+                );
+              }
             }
             game.stepTrigger = Math.sin(game.stridePhase) || 0.01;
           } else {
             game.stridePhase = 0;
+            if (
+              !game.firstPerson &&
+              !game.downed &&
+              !game.seatedSeatId &&
+              (game.adsHeld || game.aimTimer > 0 || isCrouching)
+            ) {
+              let diff = game.camYaw + Math.PI - game.playerYaw;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              game.playerYaw += diff * Math.min(1, dt * 18);
+            }
           }
 
           game.py = getGroundHeight(game.zone, game.px, game.pz, game.py);
@@ -11708,7 +12886,46 @@ export default function App() {
         } else {
           playerRig.group.position.set(game.px, game.downed ? game.py - 0.36 : game.py, game.pz);
           playerRig.group.rotation.set(0, game.playerYaw, 0);
-          playerRig.blobShadow.visible = true;
+          playerRig.blobShadow.visible = !glbPlayerInst;
+        }
+        // Sync & animate custom GLB player model (distance-independent) + cloned NPCs + static prop clips
+        if (glbPlayerInst) {
+          glbPlayerInst.group.visible = playerRig.group.visible;
+          glbPlayerInst.group.position.copy(playerRig.group.position);
+          if (game.downed && !isMountedInWastes && glbPlayerInst.actions.death) {
+            glbPlayerInst.group.position.y = game.py;
+          }
+          glbPlayerInst.group.rotation.copy(playerRig.group.rotation);
+          glbPlayerInst.blobShadow.visible = !isMountedInWastes;
+          glbPlayerInst.updateAnimation(
+            dt,
+            elapsed,
+            isMoving && !isMountedInWastes ? speed : 0,
+            sprinting && !isMountedInWastes,
+            (game.gunDrawn || game.adsHeld) && !isMountedInWastes,
+            Boolean(game.activeDialogueNpcId),
+            (game.muzzleFlashTimer > 0 || game.aimTimer > 0) && !isMountedInWastes,
+            {
+              crouching: isCrouching,
+              downed: game.downed && !isMountedInWastes,
+              moveLocalX,
+              moveLocalZ,
+            }
+          );
+        }
+        if (glbNpcClones.size > 0) {
+          const skipFar = activeSandQuality !== 'high' && frameCounter % 2 === 1;
+          glbNpcClones.forEach((entry, citizen) => {
+            if (!citizen.group.visible) return;
+            const d = Math.hypot(citizen.group.position.x - camera.position.x, citizen.group.position.z - camera.position.z);
+            if (skipFar && d > 36) return;
+            entry.inst.updateAnimation(dt, elapsed, citizen.speed > 0 ? citizen.speed * 4.5 : 0, false, false, false);
+          });
+        }
+        if (glbStaticInsts.size > 0) {
+          glbStaticInsts.forEach((inst) => {
+            if (inst.zone === game.zone) inst.update(dt);
+          });
         }
         const ph = game.stridePhase;
         const strideAmp = sprinting ? 0.72 : 0.56;
@@ -12195,6 +13412,25 @@ export default function App() {
         podraceCtrl.racers.find((r) => r.rank === 1) ??
         podraceCtrl.racers[0];
 
+      const isOnFootAds =
+        !seatedSeat &&
+        !game.firstPerson &&
+        !game.downed &&
+        !(game.zone === 'jundland' && game.vehicleState.mounted) &&
+        game.adsHeld;
+      const isOnFootCombatCam =
+        !seatedSeat &&
+        !game.firstPerson &&
+        !game.downed &&
+        !(game.zone === 'jundland' && game.vehicleState.mounted) &&
+        game.aimTimer > 0;
+      const isOnFootSprintCam =
+        !seatedSeat &&
+        !game.firstPerson &&
+        !game.downed &&
+        !(game.zone === 'jundland' && game.vehicleState.mounted) &&
+        isSprintingNowRef.current &&
+        !isOnFootAds;
       const targetFov = seatedSeat
         ? game.spectatorCamMode === 'follow'
           ? 76 + (activeFollowPod?.boostTimer ? 8 : 0)
@@ -12207,7 +13443,13 @@ export default function App() {
             (game.vehicleState.isBoosting ? 8 : 0)
         : game.firstPerson
         ? 78
-        : 54;
+        : isOnFootAds
+        ? 48
+        : isOnFootCombatCam
+        ? 54
+        : isOnFootSprintCam
+        ? 66
+        : 60;
       const fovLerp = 1 - Math.exp(-12 * dt);
       if (Math.abs(targetFov - camera.fov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * fovLerp;
@@ -12392,8 +13634,42 @@ export default function App() {
           }
         }
         entry.speechBubble.updateFade(nowMs / 1000, isRemoteSeated ? 2.45 : 2.75);
-        if (r.handWeapon) r.handWeapon.visible = !isRemoteSeated && !isRemoteDowned && !isRemoteMounted && entry.state.gunDrawn;
-        if (r.holsterWeapon) r.holsterWeapon.visible = !isRemoteSeated && !isRemoteDowned && !isRemoteMounted && !entry.state.gunDrawn;
+        if (entry.glbInst) {
+          r.blobShadow.visible = false;
+          entry.glbInst.blobShadow.visible = !isRemoteSeated && !isRemoteMounted;
+          const remoteSpeed =
+            entry.state.moving && !isRemoteSeated && !isRemoteDowned && !isRemoteMounted
+              ? entry.state.sprinting
+                ? 7.2
+                : 4.5
+              : 0;
+          entry.glbInst.updateAnimation(
+            dt,
+            elapsed,
+            remoteSpeed,
+            Boolean(entry.state.sprinting) && !isRemoteMounted,
+            Boolean(entry.state.gunDrawn) && !isRemoteSeated && !isRemoteDowned && !isRemoteMounted,
+            false,
+            false,
+            { downed: isRemoteDowned && !isRemoteMounted }
+          );
+          if (entry.glbBlaster) {
+            const remoteActiveRole = entry.glbInst.activeRole;
+            const remoteRifleVisible =
+              !isRemoteSeated &&
+              !isRemoteDowned &&
+              !isRemoteMounted &&
+              (Boolean(entry.state.gunDrawn) ||
+                Boolean(remoteActiveRole && remoteActiveRole !== 'talk' && remoteActiveRole !== 'death') ||
+                (!remoteActiveRole && Boolean(entry.glbInst.actions.idle)));
+            entry.glbBlaster.group.visible = remoteRifleVisible;
+          }
+          if (r.handWeapon) r.handWeapon.visible = false;
+          if (r.holsterWeapon) r.holsterWeapon.visible = false;
+        } else {
+          if (r.handWeapon) r.handWeapon.visible = !isRemoteSeated && !isRemoteDowned && !isRemoteMounted && entry.state.gunDrawn;
+          if (r.holsterWeapon) r.holsterWeapon.visible = !isRemoteSeated && !isRemoteDowned && !isRemoteMounted && !entry.state.gunDrawn;
+        }
 
         if (entry.companion) {
           entry.companion.group.visible = sameZone && !isRemoteSeated && !isRemoteMounted;
@@ -12531,60 +13807,124 @@ export default function App() {
         fpvBlasterGroup.visible = game.firstPerson && !seatedSeat && game.drawBlend > 0.03;
       } else {
         const isRidingChase = game.zone === 'jundland' && game.vehicleState.mounted;
-        const effCamDist = isRidingChase ? game.camDist + 1.9 : game.camDist;
-        _vCamTarget.set(game.px, game.py + (isRidingChase ? 1.15 : 1.45), game.pz);
-        const horizDist = Math.cos(game.camPitch) * effCamDist;
-        const vertDist = Math.sin(game.camPitch) * effCamDist;
-        _vDesiredCam.set(
-          game.px + Math.sin(game.camYaw) * horizDist,
-          game.py + (isRidingChase ? 1.75 : 1.55) + vertDist,
-          game.pz + Math.cos(game.camYaw) * horizDist
-        );
-
-        if (game.zone === 'cantina') {
-          const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
-          if (camR > 10.6) {
-            _vDesiredCam.x = (_vDesiredCam.x / camR) * 10.6;
-            _vDesiredCam.z = (_vDesiredCam.z / camR) * 10.6;
-          }
-          _vDesiredCam.y = Math.min(_vDesiredCam.y, 5.2);
-        } else if (game.zone === 'player_house') {
-          const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
-          if (camR > PLAYER_HOUSE_RADIUS - 0.85) {
-            _vDesiredCam.x = (_vDesiredCam.x / camR) * (PLAYER_HOUSE_RADIUS - 0.85);
-            _vDesiredCam.z = (_vDesiredCam.z / camR) * (PLAYER_HOUSE_RADIUS - 0.85);
-          }
-          _vDesiredCam.y = Math.min(_vDesiredCam.y, 5.4);
-        } else if (game.zone === 'casino') {
-          const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
-          if (camR > 31.8) {
-            _vDesiredCam.x = (_vDesiredCam.x / camR) * 31.8;
-            _vDesiredCam.z = (_vDesiredCam.z / camR) * 31.8;
-          }
-          _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.75, 20.0);
-        } else if (game.zone === 'jabbas_palace') {
-          if (game.py < -3.5) {
-            _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -15.2, 15.2);
-            _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, -15.2, 15.2);
-            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, -10.2, -3.0);
-          } else {
-            _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -23.0, 17.2);
-            _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, -17.2, 32.0);
-            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.75, game.pz > 12 ? 6.8 : 9.4);
-          }
-        } else {
+        if (isRidingChase) {
+          const effCamDist = 6.8;
+          _vCamTarget.set(game.px, game.py + 1.25, game.pz);
+          const horizDist = Math.cos(game.camPitch) * effCamDist;
+          const vertDist = Math.sin(game.camPitch) * effCamDist;
+          _vDesiredCam.set(
+            game.px + Math.sin(game.camYaw) * horizDist,
+            game.py + 1.75 + vertDist,
+            game.pz + Math.cos(game.camYaw) * horizDist
+          );
           const terrainCamY = getGroundHeight(game.zone, _vDesiredCam.x, _vDesiredCam.z) + 0.9;
           if (_vDesiredCam.y < terrainCamY) _vDesiredCam.y = terrainCamY;
-          if (
-            game.zone === 'spaceport' &&
-            Math.abs(_vDesiredCam.x) < 4.6 &&
-            _vDesiredCam.z > 10.4 &&
-            _vDesiredCam.z < 14.5
-          ) {
-            _vDesiredCam.z = 10.4;
-          } else if (game.zone === 'mos_espa') {
-            _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, 42.2, 86.2);
-            _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -23.5, 23.5);
+        } else {
+          // Modern Battlefront-style over-the-shoulder 3rd-person camera
+          const isTightInterior = game.zone === 'cantina' || game.zone === 'player_house';
+          const aspectScale = THREE.MathUtils.clamp(camera.aspect / 1.35, 0.68, 1.0);
+          const baseShoulder = isOnFootAds ? 0.56 : isOnFootCombatCam ? 0.58 : 0.62;
+          const desiredShoulder = baseShoulder * aspectScale * game.shoulderSide;
+          const desiredDist = isOnFootAds
+            ? isTightInterior
+              ? 1.72
+              : 1.88
+            : isOnFootCombatCam
+            ? isTightInterior
+              ? 2.15
+              : 2.35
+            : isOnFootSprintCam
+            ? isTightInterior
+              ? 2.85
+              : 3.55
+            : isTightInterior
+            ? 2.55
+            : 3.25;
+          const desiredPivotY = game.downed
+            ? 0.85
+            : game.crouching
+            ? isOnFootAds
+              ? 1.14
+              : 1.1
+            : isOnFootAds
+            ? 1.54
+            : isTightInterior
+            ? 1.44
+            : 1.48;
+
+          const smoothK = 1 - Math.exp(-13 * dt);
+          if (game.snapCamera) {
+            game.shoulderOffsetCur = desiredShoulder;
+            game.camDistCur = desiredDist;
+            game.pivotYCur = desiredPivotY;
+          } else {
+            game.shoulderOffsetCur += (desiredShoulder - game.shoulderOffsetCur) * smoothK;
+            game.camDistCur += (desiredDist - game.camDistCur) * smoothK;
+            game.pivotYCur += (desiredPivotY - game.pivotYCur) * smoothK;
+          }
+
+          const cosP = Math.cos(game.camPitch);
+          const sinP = Math.sin(game.camPitch);
+          const sinY = Math.sin(game.camYaw);
+          const cosY = Math.cos(game.camYaw);
+          // Horizontal camera right vector & full 3D look direction
+          _vRight.set(cosY, 0, -sinY);
+          _vForward.set(-sinY * cosP, -sinP, -cosY * cosP);
+
+          // Offset pivot sideways past the trooper's shoulder so center crosshair is clear
+          _vCamPivot.set(
+            game.px + _vRight.x * game.shoulderOffsetCur,
+            game.py + game.pivotYCur,
+            game.pz + _vRight.z * game.shoulderOffsetCur
+          );
+          _vDesiredCam.copy(_vCamPivot).addScaledVector(_vForward, -game.camDistCur);
+
+          // Look straight down the over-the-shoulder crosshair line (zero parallax skew)
+          _vCamTarget.copy(_vCamPivot).addScaledVector(_vForward, 24);
+
+          // Smooth radial / planar wall pullback toward the shoulder pivot
+          const pullTowardsPivot = (frac: number) => {
+            const t = THREE.MathUtils.clamp(frac, 0.22, 1.0);
+            _vDesiredCam.lerpVectors(_vCamPivot, _vDesiredCam, t);
+          };
+
+          if (game.zone === 'cantina') {
+            const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
+            if (camR > 10.6) pullTowardsPivot(10.6 / camR);
+            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, 0.65, 5.2);
+          } else if (game.zone === 'player_house') {
+            const maxR = PLAYER_HOUSE_RADIUS - 0.85;
+            const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
+            if (camR > maxR) pullTowardsPivot(maxR / camR);
+            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, 0.65, 5.4);
+          } else if (game.zone === 'casino') {
+            const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
+            if (camR > 31.8) pullTowardsPivot(31.8 / camR);
+            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.55, 20.0);
+          } else if (game.zone === 'jabbas_palace') {
+            if (game.py < -3.5) {
+              _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -15.2, 15.2);
+              _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, -15.2, 15.2);
+              _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, -10.2, -3.0);
+            } else {
+              _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -23.0, 17.2);
+              _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, -17.2, 32.0);
+              _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, game.py + 0.55, game.pz > 12 ? 6.8 : 9.4);
+            }
+          } else {
+            const terrainCamY = getGroundHeight(game.zone, _vDesiredCam.x, _vDesiredCam.z) + 0.55;
+            if (_vDesiredCam.y < terrainCamY) _vDesiredCam.y = terrainCamY;
+            if (
+              game.zone === 'spaceport' &&
+              Math.abs(_vDesiredCam.x) < 4.6 &&
+              _vDesiredCam.z > 10.4 &&
+              _vDesiredCam.z < 14.5
+            ) {
+              _vDesiredCam.z = 10.4;
+            } else if (game.zone === 'mos_espa') {
+              _vDesiredCam.z = THREE.MathUtils.clamp(_vDesiredCam.z, 42.2, 86.2);
+              _vDesiredCam.x = THREE.MathUtils.clamp(_vDesiredCam.x, -23.5, 23.5);
+            }
           }
         }
 
@@ -12592,7 +13932,7 @@ export default function App() {
           camera.position.copy(_vDesiredCam);
           game.snapCamera = false;
         } else {
-          camera.position.lerp(_vDesiredCam, 1 - Math.exp(-11 * dt));
+          camera.position.lerp(_vDesiredCam, 1 - Math.exp(-(isRidingChase ? 11 : 18) * dt));
         }
         camera.lookAt(_vCamTarget);
       }
@@ -14346,6 +15686,7 @@ export default function App() {
             lastRun: game.timeTrial.lastRun,
           },
           gunDrawn: game.gunDrawn,
+          ads: game.adsHeld,
           lockReticle,
           speechBubbles,
           enemyLabels,
@@ -14430,8 +15771,8 @@ export default function App() {
       if (isOutdoorZone) {
         dynamicSky.update(dayNight, camera.position, elapsed);
         if (renderer.shadowMap.enabled) {
-          const sx = Math.round(game.px / texelWorldSize) * texelWorldSize;
-          const sz = Math.round(game.pz / texelWorldSize) * texelWorldSize;
+          const sx = Math.round(game.px / activeTexelWorldSize) * activeTexelWorldSize;
+          const sz = Math.round(game.pz / activeTexelWorldSize) * activeTexelWorldSize;
           const movedDist = Math.hypot(sx - lastShadowSnapX, sz - lastShadowSnapZ);
           if (movedDist >= 2.5 || elapsed - lastShadowUpdateSec >= 1.2) {
             renderer.shadowMap.needsUpdate = true;
@@ -14442,8 +15783,7 @@ export default function App() {
         }
       }
       if (!contextLost) {
-        renderer.setRenderTarget(null);
-        renderer.render(scene, camera);
+        xbox360Rig.renderFrame(renderer, scene, camera, xbox360LightingRef.current);
       }
 
       if (isSoftwareGl) afterDraw(safeTick);
@@ -14474,6 +15814,7 @@ export default function App() {
       renderer.domElement.removeEventListener('webglcontextrestored', onWebGlContextRestored);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       canvasEl.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -14507,6 +15848,43 @@ export default function App() {
       localSpeechBubble.dispose();
       audio.dispose();
       podraceCtrl.disposeAudio();
+      xbox360Rig.dispose();
+      spaceportSandMaterial.dispose();
+      jundlandData.sandMaterial.dispose();
+      mosEspaData.sandMaterial.dispose();
+      jundlandDesertFX.dispose();
+      spaceportDesertFX.dispose();
+      if (glbPlayerInst) {
+        glbPlayerInst.attachWeaponToHand(null);
+        scene.remove(glbPlayerInst.group);
+        glbPlayerInst.dispose();
+        glbPlayerInst = null;
+      }
+      if (glbE11Tpv) {
+        glbE11Tpv.group.parent?.remove(glbE11Tpv.group);
+        glbE11Tpv.dispose();
+        glbE11Tpv = null;
+      }
+      if (glbE11GlbPlayer) {
+        glbE11GlbPlayer.group.parent?.remove(glbE11GlbPlayer.group);
+        glbE11GlbPlayer.dispose();
+        glbE11GlbPlayer = null;
+      }
+      if (glbE11Fpv) {
+        glbE11Fpv.group.parent?.remove(glbE11Fpv.group);
+        glbE11Fpv.dispose();
+        glbE11Fpv = null;
+      }
+      glbNpcClones.forEach((entry, citizen) => {
+        citizen.group.remove(entry.inst.group);
+        entry.inst.dispose();
+      });
+      glbNpcClones.clear();
+      glbStaticInsts.forEach((inst) => {
+        zoneGroupMap[inst.zone as ZoneId]?.remove(inst.group);
+        inst.dispose();
+      });
+      glbStaticInsts.clear();
       dynamicSky.dispose();
       broadcastRt.dispose();
       disposeCharacterTextureCache();
@@ -14989,19 +16367,48 @@ export default function App() {
               </div>
             )}
 
-            {/* Precision Manual Aim Crosshair (1st-person & 3rd-person combat / drawn blaster) */}
+            {/* Precision Manual Aim Crosshair (1st-person & 3rd-person Battlefront OTS) */}
             {!dialogue &&
               !paused &&
               !hud.downed.active &&
               !hud.spectator.seated &&
-              (firstPerson || hud.gunDrawn || hud.zone === 'spaceport' || hud.zone === 'jundland' || hud.zone === 'jabbas_palace') && (
+              (firstPerson ||
+                hud.gunDrawn ||
+                hud.ads ||
+                hud.zone === 'spaceport' ||
+                hud.zone === 'jundland' ||
+                hud.zone === 'jabbas_palace') && (
                 <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center">
-                  <div className="w-5 h-5 relative opacity-75">
-                    <div className="absolute left-1/2 top-0 -translate-x-1/2 w-px h-1.5 bg-cyan-300" />
-                    <div className="absolute left-1/2 bottom-0 -translate-x-1/2 w-px h-1.5 bg-cyan-300" />
-                    <div className="absolute top-1/2 left-0 -translate-y-1/2 h-px w-1.5 bg-cyan-300" />
-                    <div className="absolute top-1/2 right-0 -translate-y-1/2 h-px w-1.5 bg-cyan-300" />
-                    <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-amber-300" />
+                  <div
+                    className={`relative transition-all duration-150 ${
+                      hud.ads ? 'w-4 h-4 opacity-95' : 'w-6 h-6 opacity-80'
+                    }`}
+                  >
+                    <div
+                      className={`absolute left-1/2 top-0 -translate-x-1/2 w-[1.5px] h-1.5 ${
+                        hud.ads ? 'bg-white shadow-[0_0_4px_rgba(34,211,238,0.9)]' : 'bg-cyan-300'
+                      }`}
+                    />
+                    <div
+                      className={`absolute left-1/2 bottom-0 -translate-x-1/2 w-[1.5px] h-1.5 ${
+                        hud.ads ? 'bg-white shadow-[0_0_4px_rgba(34,211,238,0.9)]' : 'bg-cyan-300'
+                      }`}
+                    />
+                    <div
+                      className={`absolute top-1/2 left-0 -translate-y-1/2 h-[1.5px] w-1.5 ${
+                        hud.ads ? 'bg-white shadow-[0_0_4px_rgba(34,211,238,0.9)]' : 'bg-cyan-300'
+                      }`}
+                    />
+                    <div
+                      className={`absolute top-1/2 right-0 -translate-y-1/2 h-[1.5px] w-1.5 ${
+                        hud.ads ? 'bg-white shadow-[0_0_4px_rgba(34,211,238,0.9)]' : 'bg-cyan-300'
+                      }`}
+                    />
+                    <div
+                      className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                        hud.ads ? 'w-1 h-1 bg-cyan-200' : 'w-1 h-1 bg-amber-300'
+                      }`}
+                    />
                   </div>
                 </div>
               )}
@@ -15633,10 +17040,58 @@ export default function App() {
                     {touchEnabled ? 'Touch: On' : 'Touch: Off'}
                   </button>
                   <button
-                    onClick={toggleMute}
-                    className="w-full text-left px-2 py-1 bg-[#1a110b] border border-amber-700/60 text-[10px] sm:text-[11px] font-hud-mono text-amber-200 hover:bg-amber-900/50 cursor-pointer"
+                    onClick={() => setAudioOptionsOpen((open) => !open)}
+                    className={`w-full text-left px-2 py-1 border text-[10px] sm:text-[11px] font-hud-mono cursor-pointer ${
+                      audioOptionsOpen
+                        ? 'bg-amber-700/80 border-amber-400 text-amber-50'
+                        : 'bg-[#1a110b] border-amber-700/60 text-amber-200 hover:bg-amber-900/50'
+                    }`}
                   >
-                    {muted ? 'Audio: Off' : 'Audio: On'}
+                    Audio Options {audioOptionsOpen ? '▾' : '▸'}
+                  </button>
+                  {audioOptionsOpen && (
+                    <div className="px-2 py-1.5 bg-[#0f0906] border border-amber-800/70 flex flex-col gap-1.5">
+                      <button
+                        onClick={toggleMute}
+                        className="w-full text-left px-2 py-1 bg-[#1a110b] border border-amber-700/60 text-[10px] font-hud-mono text-amber-200 hover:bg-amber-900/50 cursor-pointer"
+                      >
+                        {muted ? 'Audio: Off' : 'Audio: On'}
+                      </button>
+                      <label className="flex flex-col gap-1 text-[10px] font-hud-mono text-amber-200/90">
+                        <span className="flex items-center justify-between">
+                          <span>Music Volume</span>
+                          <span className="text-amber-300">{Math.round(musicVolume * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={Math.round(musicVolume * 100)}
+                          onChange={(e) => handleMusicVolumeChange(Number(e.target.value) / 100)}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
+                  <button
+                    onClick={toggleXbox360Lighting}
+                    className={`w-full text-left px-2 py-1 border text-[10px] sm:text-[11px] font-hud-mono cursor-pointer ${
+                      xbox360LightingEnabled
+                        ? 'bg-amber-700/80 border-amber-400 text-amber-50'
+                        : 'bg-[#1a110b] border-amber-700/60 text-amber-200 hover:bg-amber-900/50'
+                    }`}
+                  >
+                    {xbox360LightingEnabled ? 'Golden Hour: On' : 'Golden Hour: Off'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setQuickBarOpen(false);
+                      setModelsOpen(true);
+                    }}
+                    className="w-full text-left px-2 py-1 border border-emerald-500/70 bg-emerald-950/70 hover:bg-emerald-900/80 text-[10px] sm:text-[11px] font-hud-mono text-emerald-100 cursor-pointer"
+                  >
+                    Models (.glb / .fbx)
                   </button>
                   {typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent || '') && (
                     <button
@@ -16703,6 +18158,12 @@ export default function App() {
             onTradePlayer={(targetId) => engineBridgeRef.current.requestTrade?.(targetId)}
             crtEnabled={crtEnabled}
             onToggleCrt={toggleCrtFilter}
+            xbox360LightingEnabled={xbox360LightingEnabled}
+            onToggleXbox360Lighting={toggleXbox360Lighting}
+            muted={muted}
+            onToggleMute={toggleMute}
+            musicVolume={musicVolume}
+            onChangeMusicVolume={handleMusicVolumeChange}
             apkMeta={apkMeta}
             cloudUser={cloudUser}
             cloudSyncStatus={cloudSyncStatus}
@@ -17203,6 +18664,13 @@ export default function App() {
                     Continue Saved Run
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setModelsOpen(true)}
+                  className="min-h-[40px] px-4 py-2 sm:py-2.5 bg-cyan-900/80 hover:bg-cyan-800/90 border border-cyan-500/70 text-xs sm:text-sm font-bold text-cyan-100 cursor-pointer transition-colors"
+                >
+                  Load .fbx / .glb Models
+                </button>
                 {apkMeta?.available && (
                   <a
                     href={`./${apkMeta.filename}`}
@@ -17257,6 +18725,26 @@ export default function App() {
             </div>
           </div>
         )}
+        <ModelManagerModal
+          open={modelsOpen}
+          onClose={() => setModelsOpen(false)}
+          currentZone={hud.zone}
+          currentZoneLabel={ZONES[hud.zone].name}
+          assets={glbAssets}
+          manifest={glbManifest}
+          uploading={glbUploading}
+          uploadStatus={glbUploadStatus}
+          errorText={glbError}
+          onUploadFile={handleGlbUpload}
+          onChangeAssetCategory={handleGlbCategoryChange}
+          onDeleteAsset={handleGlbDeleteAsset}
+          onUpdateSlot={handleGlbUpdateSlot}
+          onPlaceInCurrentZone={handleGlbPlaceInCurrentZone}
+          onUpdatePlacement={handleGlbUpdatePlacement}
+          onDuplicatePlacement={handleGlbDuplicatePlacement}
+          onDeletePlacement={handleGlbDeletePlacement}
+          onSnapPlacementToGround={handleGlbSnapGround}
+        />
       </div>
     </div>
   );

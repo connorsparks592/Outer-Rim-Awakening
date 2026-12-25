@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TextureLibrary } from './textures';
-import { applyWorldBoxUVs, applyWorldCylinderUVs, TILE_METERS } from './uvTiling';
+import { applyWorldCylinderUVs, TILE_METERS } from './uvTiling';
+import { createBeveledBoxGeo } from './sculptedProps';
 
 export type VehicleKind = 'landspeeder' | 'swoop';
 
@@ -141,48 +142,48 @@ export function buildLandspeederModel(tex: TextureLibrary): {
   });
   const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
 
-  // Main Rounded Body Hull (beveled wedge box)
-  const hullGeo = applyWorldBoxUVs(new THREE.BoxGeometry(2.3, 0.48, 3.8), 2.3, 0.48, 3.8, TILE_METERS.STONE_WALL);
+  // Sculpted Aerodynamic Beveled Hull
+  const hullGeo = createBeveledBoxGeo(2.34, 0.48, 3.84, 0.42, 0.1, 2, TILE_METERS.STONE_WALL);
   const hullMesh = new THREE.Mesh(hullGeo, hullMat);
   hullMesh.position.y = 0.28;
   hullMesh.castShadow = true;
   hullMesh.receiveShadow = true;
   g.add(hullMesh);
 
-  // Nose taper hood curve
-  const noseGeo = applyWorldBoxUVs(new THREE.BoxGeometry(1.9, 0.38, 1.2), 1.9, 0.38, 1.2, TILE_METERS.STONE_WALL);
+  // Curved tapered nose hood
+  const noseGeo = createBeveledBoxGeo(1.94, 0.38, 1.32, 0.48, 0.1, 2, TILE_METERS.STONE_WALL);
   const noseMesh = new THREE.Mesh(noseGeo, hullMat);
   noseMesh.position.set(0, 0.24, -2.1);
   noseMesh.castShadow = true;
   g.add(noseMesh);
 
   // Front Repulsor intake vent grill
-  const grillGeo = new THREE.PlaneGeometry(1.6, 0.24);
+  const grillGeo = new THREE.PlaneGeometry(1.48, 0.2);
   const grillMesh = new THREE.Mesh(grillGeo, new THREE.MeshBasicMaterial({ color: 0x0f172a }));
-  grillMesh.position.set(0, 0.24, -2.71);
+  grillMesh.position.set(0, 0.24, -2.76);
   g.add(grillMesh);
 
   // Cockpit Recess / Twin Seater Well
-  const cockpitGeo = applyWorldBoxUVs(new THREE.BoxGeometry(1.65, 0.26, 1.7), 1.65, 0.26, 1.7, TILE_METERS.STONE_WALL);
+  const cockpitGeo = createBeveledBoxGeo(1.66, 0.26, 1.72, 0.28, 0.05, 2, TILE_METERS.STONE_WALL);
   const cockpitMesh = new THREE.Mesh(cockpitGeo, darkMetalMat);
   cockpitMesh.position.set(0, 0.42, 0.1);
   g.add(cockpitMesh);
 
-  // Left & Right Pilot Seats
+  // Left & Right Sculpted Bolstered Pilot Seats
   [-0.45, 0.45].forEach((sx) => {
-    const seatGeo = new THREE.BoxGeometry(0.55, 0.48, 0.52);
+    const seatGeo = createBeveledBoxGeo(0.56, 0.48, 0.54, 0.14, 0.05, 2);
     const seatMesh = new THREE.Mesh(seatGeo, darkMetalMat);
     seatMesh.position.set(sx, 0.58, 0.2);
     seatMesh.castShadow = true;
     g.add(seatMesh);
 
-    const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.16), darkMetalMat);
+    const headrest = new THREE.Mesh(createBeveledBoxGeo(0.38, 0.22, 0.16, 0.08, 0.03, 2), darkMetalMat);
     headrest.position.set(sx, 0.9, 0.42);
     g.add(headrest);
   });
 
   // Curved Windscreen Canopy
-  const screenGeo = new THREE.CylinderGeometry(0.9, 0.9, 0.45, 12, 1, true, 0, Math.PI);
+  const screenGeo = new THREE.CylinderGeometry(0.9, 0.9, 0.45, 16, 1, true, 0, Math.PI);
   const windscreen = new THREE.Mesh(screenGeo, glassMat);
   windscreen.rotation.x = Math.PI / 2;
   windscreen.rotation.z = Math.PI;
@@ -191,12 +192,12 @@ export function buildLandspeederModel(tex: TextureLibrary): {
   g.add(windscreen);
 
   // Dashboard & Steering Yoke
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 0.3), darkMetalMat);
+  const dash = new THREE.Mesh(createBeveledBoxGeo(1.22, 0.16, 0.32, 0.07, 0.03, 2), darkMetalMat);
   dash.position.set(0, 0.58, -0.62);
   g.add(dash);
 
   // Three Turbine Jet Nacelles (Left Pod, Right Pod, Top Pod)
-  const jetGeo = applyWorldCylinderUVs(new THREE.CylinderGeometry(0.32, 0.34, 2.1, 10), 0.33, 2.1, TILE_METERS.METAL);
+  const jetGeo = applyWorldCylinderUVs(new THREE.CylinderGeometry(0.32, 0.34, 2.1, 14), 0.33, 2.1, TILE_METERS.METAL);
 
   // Left Nacelle
   const leftNacelle = new THREE.Mesh(jetGeo, trimMat);
@@ -205,11 +206,11 @@ export function buildLandspeederModel(tex: TextureLibrary): {
   leftNacelle.castShadow = true;
   g.add(leftNacelle);
 
-  const leftPylon = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.8), darkMetalMat);
+  const leftPylon = new THREE.Mesh(createBeveledBoxGeo(0.38, 0.12, 0.82, 0.06, 0.025, 2), darkMetalMat);
   leftPylon.position.set(-1.05, 0.38, 0.3);
   g.add(leftPylon);
 
-  const leftJetMesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 8), exhaustGlowMat);
+  const leftJetMesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 12), exhaustGlowMat);
   leftJetMesh.position.set(-1.32, 0.42, 1.36);
   g.add(leftJetMesh);
 
@@ -220,11 +221,11 @@ export function buildLandspeederModel(tex: TextureLibrary): {
   rightNacelle.castShadow = true;
   g.add(rightNacelle);
 
-  const rightPylon = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.8), darkMetalMat);
+  const rightPylon = new THREE.Mesh(createBeveledBoxGeo(0.38, 0.12, 0.82, 0.06, 0.025, 2), darkMetalMat);
   rightPylon.position.set(1.05, 0.38, 0.3);
   g.add(rightPylon);
 
-  const rightJetMesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 8), exhaustGlowMat);
+  const rightJetMesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 12), exhaustGlowMat);
   rightJetMesh.position.set(1.32, 0.42, 1.36);
   g.add(rightJetMesh);
 
@@ -235,11 +236,11 @@ export function buildLandspeederModel(tex: TextureLibrary): {
   topNacelle.castShadow = true;
   g.add(topNacelle);
 
-  const topPylon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.45, 0.9), darkMetalMat);
+  const topPylon = new THREE.Mesh(createBeveledBoxGeo(0.16, 0.46, 0.92, 0.05, 0.025, 2), darkMetalMat);
   topPylon.position.set(0, 0.68, 1.0);
   g.add(topPylon);
 
-  const topJetMesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 8), exhaustGlowMat);
+  const topJetMesh = new THREE.Mesh(new THREE.CircleGeometry(0.28, 12), exhaustGlowMat);
   topJetMesh.position.set(0, 0.98, 2.06);
   g.add(topJetMesh);
 
@@ -310,8 +311,8 @@ export function buildSwoopBikeModel(tex: TextureLibrary): {
   const darkMat = new THREE.MeshPhongMaterial({ color: 0x1e293b, shininess: 30 });
   const exhaustGlowMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
 
-  // Main Narrow Fuselage Chassis
-  const chassisGeo = applyWorldBoxUVs(new THREE.BoxGeometry(0.72, 0.44, 2.6), 0.72, 0.44, 2.6, TILE_METERS.METAL);
+  // Sculpted Narrow Aerodynamic Fuselage Chassis
+  const chassisGeo = createBeveledBoxGeo(0.74, 0.44, 2.64, 0.24, 0.08, 2, TILE_METERS.METAL);
   const chassis = new THREE.Mesh(chassisGeo, paintMat);
   chassis.position.y = 0.38;
   chassis.castShadow = true;
@@ -319,7 +320,7 @@ export function buildSwoopBikeModel(tex: TextureLibrary): {
 
   // Front Extended Outrigger Vane Struts (twin sleek tubes)
   [-0.32, 0.32].forEach((sx) => {
-    const strutGeo = applyWorldCylinderUVs(new THREE.CylinderGeometry(0.045, 0.045, 2.2, 6), 0.045, 2.2, TILE_METERS.METAL);
+    const strutGeo = applyWorldCylinderUVs(new THREE.CylinderGeometry(0.048, 0.048, 2.2, 8), 0.048, 2.2, TILE_METERS.METAL);
     const strut = new THREE.Mesh(strutGeo, chromeMat);
     strut.rotation.x = Math.PI / 2;
     strut.position.set(sx, 0.32, -2.1);
@@ -328,20 +329,20 @@ export function buildSwoopBikeModel(tex: TextureLibrary): {
   });
 
   // Front Aerodynamic Cross Vane / Stabilizer
-  const frontWing = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.42), chromeMat);
+  const frontWing = new THREE.Mesh(createBeveledBoxGeo(1.52, 0.07, 0.44, 0.08, 0.02, 2), chromeMat);
   frontWing.position.set(0, 0.34, -3.15);
   frontWing.castShadow = true;
   g.add(frontWing);
 
   // Front Vertical Steering Fins
   [-0.7, 0.7].forEach((fx) => {
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, 0.36), paintMat);
+    const fin = new THREE.Mesh(createBeveledBoxGeo(0.05, 0.42, 0.36, 0.02, 0.012, 1), paintMat);
     fin.position.set(fx, 0.46, -3.15);
     g.add(fin);
   });
 
-  // Saddle & Foot Pegs
-  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.16, 0.82), darkMat);
+  // Sculpted Bolstered Saddle
+  const saddle = new THREE.Mesh(createBeveledBoxGeo(0.5, 0.16, 0.84, 0.16, 0.04, 2), darkMat);
   saddle.position.set(0, 0.62, 0.2);
   g.add(saddle);
 
@@ -448,8 +449,8 @@ export function buildSpeederGaragePad(
     g.add(light);
   }
 
-  // Interactive Rental Console Terminal (front-left edge)
-  const terminalGeo = applyWorldBoxUVs(new THREE.BoxGeometry(0.85, 1.25, 0.55), 0.85, 1.25, 0.55, TILE_METERS.CARGO);
+  // Interactive Beveled Rental Console Terminal (front-left edge)
+  const terminalGeo = createBeveledBoxGeo(0.86, 1.25, 0.56, 0.1, 0.04, 2, TILE_METERS.METAL);
   const terminalMesh = new THREE.Mesh(terminalGeo, metalMat);
   terminalMesh.position.set(-3.2, 0.8, -2.4);
   terminalMesh.rotation.y = Math.PI * 0.25;

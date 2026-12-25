@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import type { TextureLibrary } from './textures';
-import { addGroundContactShadow } from './uvTiling';
+import { addGroundContactShadow, TILE_METERS } from './uvTiling';
+import {
+  buildSculptedCargoCrate,
+  createBeveledBoxGeo,
+  createBrassLanternGeo,
+  createDesertJarGeo,
+  createDrapedAwningGeo,
+  createRoundedBenchCushionGeo,
+  createTurnedPostGeo,
+} from './sculptedProps';
 
 export type HousingPlotId = 'spaceport' | 'jundland' | 'mos_espa';
 export type HouseItemCategory = 'furniture' | 'trophies' | 'decor' | 'functional';
@@ -665,32 +674,75 @@ export function buildFurnitureStoreStallMesh(storeId: string, tex: TextureLibrar
   const metalMat = new THREE.MeshPhongMaterial({ color: 0x52525b, shininess: 50, specular: 0x9ca3af });
   const tarpMat = new THREE.MeshLambertMaterial({ color: 0xd87432, map: tex.tarpStriped, side: THREE.DoubleSide });
   const counterMat = new THREE.MeshLambertMaterial({ color: 0xc99c68, map: tex.stoneWallArcade });
+  const brassMat = new THREE.MeshPhongMaterial({ color: 0xd97706, emissive: 0xf59e0b, emissiveIntensity: 0.65, specular: 0xfef08a, shininess: 80 });
 
+  const postGeo = createTurnedPostGeo(0.11, 3.25, 10);
   [[-1.8, -1.2], [1.8, -1.2], [-1.8, 1.2], [1.8, 1.2]].forEach(([px, pz]) => {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.2, 0.22), woodMat);
-    post.position.set(px, 1.6, pz);
+    const post = new THREE.Mesh(postGeo, woodMat);
+    post.position.set(px, 0, pz);
     post.castShadow = true;
     g.add(post);
   });
 
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.18, 3.0), tarpMat);
-  canopy.position.set(0, 3.1, 0);
-  canopy.rotation.x = 0.22;
+  // Draped scalloped awning tarp
+  const canopyGeo = createDrapedAwningGeo(4.2, 3.1, 0.24, 0.13, 14, 8);
+  const canopy = new THREE.Mesh(canopyGeo, tarpMat);
+  canopy.position.set(0, 3.26, 0.05);
+  canopy.rotation.x = 0.2;
   canopy.castShadow = true;
+  canopy.receiveShadow = true;
   g.add(canopy);
 
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.95, 1.1), counterMat);
-  counter.position.set(0, 0.48, 0.4);
+  // Beveled stone plinth + arched/beveled counter + polished slab
+  const plinth = new THREE.Mesh(
+    createBeveledBoxGeo(3.12, 0.14, 1.05, 0.08, 0.03, 1, TILE_METERS.STONE_WALL),
+    new THREE.MeshLambertMaterial({ color: 0x8f6239, map: tex.stoneWallArcade })
+  );
+  plinth.position.set(0, 0.07, 0.4);
+  g.add(plinth);
+
+  const counter = new THREE.Mesh(
+    createBeveledBoxGeo(3.2, 0.78, 1.08, 0.12, 0.05, 2, TILE_METERS.STONE_WALL),
+    counterMat
+  );
+  counter.position.set(0, 0.5, 0.4);
   counter.castShadow = true;
   counter.receiveShadow = true;
   g.add(counter);
 
-  const displayProp = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 0.4, 8), metalMat);
-  displayProp.position.set(0, 1.16, 0.4);
-  g.add(displayProp);
+  const topSlab = new THREE.Mesh(
+    createBeveledBoxGeo(3.38, 0.1, 1.24, 0.1, 0.03, 2, TILE_METERS.METAL),
+    metalMat
+  );
+  topSlab.position.set(0, 0.94, 0.4);
+  topSlab.castShadow = true;
+  g.add(topSlab);
+
+  // Sample decor: lathed amphora jars & hanging brass lantern
+  const jarLeft = new THREE.Mesh(createDesertJarGeo(0.2, 0.52), new THREE.MeshPhongMaterial({ color: 0xb45309, shininess: 48 }));
+  jarLeft.position.set(-0.95, 0.99, 0.35);
+  jarLeft.castShadow = true;
+  g.add(jarLeft);
+
+  const jarMid = new THREE.Mesh(createDesertJarGeo(0.24, 0.62), metalMat);
+  jarMid.position.set(0, 0.99, 0.42);
+  jarMid.castShadow = true;
+  g.add(jarMid);
+
+  const lantern = new THREE.Mesh(createBrassLanternGeo(0.14, 0.34), brassMat);
+  lantern.position.set(1.75, 2.48, 1.32);
+  g.add(lantern);
+
+  // Beveled steel sign frame + glowing store plaque
+  const signFrame = new THREE.Mesh(
+    createBeveledBoxGeo(2.58, 0.78, 0.16, 0.1, 0.035, 2, TILE_METERS.METAL),
+    metalMat
+  );
+  signFrame.position.set(0, 2.7, -1.25);
+  g.add(signFrame);
 
   const sign = new THREE.Mesh(
-    new THREE.BoxGeometry(2.4, 0.65, 0.12),
+    createBeveledBoxGeo(2.38, 0.58, 0.19, 0.06, 0.02, 1),
     new THREE.MeshBasicMaterial({ color: storeId === 'spaceport' ? 0x22d3ee : storeId === 'jundland' ? 0xf59e0b : 0xa855f7 })
   );
   sign.position.set(0, 2.7, -1.25);
@@ -867,19 +919,34 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'bunk_bed': {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.48, 2.35), sandstoneMat);
-      frame.position.y = 0.24;
+      const frame = new THREE.Mesh(
+        createBeveledBoxGeo(1.54, 0.46, 2.38, 0.12, 0.04, 2, TILE_METERS.STONE_WALL),
+        sandstoneMat
+      );
+      frame.position.y = 0.23;
       g.add(frame);
-      const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.24, 2.2), new THREE.MeshLambertMaterial({ color: 0xe7d8bf }));
-      mattress.position.y = 0.58;
+      const mattress = new THREE.Mesh(
+        createRoundedBenchCushionGeo(1.38, 0.24, 2.2),
+        new THREE.MeshLambertMaterial({ color: 0xe7d8bf })
+      );
+      mattress.position.y = 0.56;
       g.add(mattress);
-      const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.26, 1.25), leatherMat);
-      blanket.position.set(0, 0.6, 0.42);
+      const blanket = new THREE.Mesh(
+        createRoundedBenchCushionGeo(1.42, 0.26, 1.28),
+        leatherMat
+      );
+      blanket.position.set(0, 0.59, 0.42);
       g.add(blanket);
-      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.2, 0.42), new THREE.MeshLambertMaterial({ color: 0xfef3c7 }));
-      pillow.position.set(0, 0.78, -0.78);
+      const pillow = new THREE.Mesh(
+        createRoundedBenchCushionGeo(0.92, 0.2, 0.44),
+        new THREE.MeshLambertMaterial({ color: 0xfef3c7 })
+      );
+      pillow.position.set(0, 0.77, -0.78);
       g.add(pillow);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(1.56, 1.05, 0.2), woodMat);
+      const head = new THREE.Mesh(
+        createBeveledBoxGeo(1.58, 1.05, 0.2, 0.14, 0.04, 2, TILE_METERS.STONE_WALL),
+        woodMat
+      );
       head.position.set(0, 0.52, -1.12);
       g.add(head);
       addGroundContactShadow(g, tex.blobShadow, 1.45, 1.45, 0.34);
@@ -917,26 +984,30 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'lounge_table': {
-      const top = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.14, 1.05), woodMat);
+      const top = new THREE.Mesh(
+        createBeveledBoxGeo(1.78, 0.14, 1.08, 0.16, 0.035, 2, TILE_METERS.METAL),
+        woodMat
+      );
       top.position.y = 0.54;
       g.add(top);
+      const legGeo = createTurnedPostGeo(0.06, 0.5, 8);
       [[-0.72, -0.38], [0.72, -0.38], [-0.72, 0.38], [0.72, 0.38]].forEach(([lx, lz]) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), darkMetalMat);
-        leg.position.set(lx, 0.25, lz);
+        const leg = new THREE.Mesh(legGeo, darkMetalMat);
+        leg.position.set(lx, 0, lz);
         g.add(leg);
       });
-      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.18, 8), goldMat);
-      cup.position.set(-0.35, 0.7, 0.12);
+      const cup = new THREE.Mesh(createDesertJarGeo(0.08, 0.2), goldMat);
+      cup.position.set(-0.35, 0.61, 0.12);
       g.add(cup);
       addGroundContactShadow(g, tex.blobShadow, 1.15, 1.15, 0.28);
       break;
     }
     case 'stool_pair': {
       [-0.45, 0.45].forEach((sx) => {
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.28, 0.56, 8), darkMetalMat);
-        stem.position.set(sx, 0.28, 0);
+        const stem = new THREE.Mesh(createTurnedPostGeo(0.11, 0.56, 10), darkMetalMat);
+        stem.position.set(sx, 0, 0);
         g.add(stem);
-        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.1, 10), leatherMat);
+        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.26, 0.12, 12), leatherMat);
         pad.position.set(sx, 0.58, 0);
         g.add(pad);
       });
@@ -944,54 +1015,81 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'cantina_counter': {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.02, 0.86), sandstoneMat);
+      const body = new THREE.Mesh(
+        createBeveledBoxGeo(2.6, 1.02, 0.86, 0.1, 0.04, 2, TILE_METERS.STONE_WALL),
+        sandstoneMat
+      );
       body.position.y = 0.51;
       g.add(body);
-      const top = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.12, 1.0), metalMat);
+      const top = new THREE.Mesh(
+        createBeveledBoxGeo(2.78, 0.12, 1.02, 0.09, 0.03, 2, TILE_METERS.METAL),
+        metalMat
+      );
       top.position.y = 1.06;
       g.add(top);
       [-0.8, -0.35, 0.2, 0.75].forEach((bx, idx) => {
         const bottle = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.07, 0.09, 0.34, 8),
+          createDesertJarGeo(0.08, 0.34),
           new THREE.MeshBasicMaterial({ color: idx % 2 === 0 ? 0x38bdf8 : 0xfbbf24 })
         );
-        bottle.position.set(bx, 1.28, -0.1);
+        bottle.position.set(bx, 1.12, -0.1);
         g.add(bottle);
       });
       addGroundContactShadow(g, tex.blobShadow, 1.5, 1.5, 0.34);
       break;
     }
     case 'storage_locker': {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.05, 0.7), metalMat);
-      box.position.y = 1.02;
+      const box = new THREE.Mesh(
+        createBeveledBoxGeo(1.12, 2.05, 0.72, 0.08, 0.04, 2, TILE_METERS.METAL),
+        metalMat
+      );
+      box.position.y = 1.025;
       g.add(box);
-      const doorLine = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.85, 0.74), darkMetalMat);
+      const doorLine = new THREE.Mesh(
+        createBeveledBoxGeo(0.04, 1.85, 0.74, 0.015, 0.008, 1),
+        darkMetalMat
+      );
       doorLine.position.y = 1.02;
       g.add(doorLine);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.1), goldMat);
+      const handle = new THREE.Mesh(
+        createBeveledBoxGeo(0.07, 0.24, 0.1, 0.02, 0.01, 1),
+        goldMat
+      );
       handle.position.set(0.18, 1.06, 0.36);
       g.add(handle);
       addGroundContactShadow(g, tex.blobShadow, 0.85, 0.85, 0.32);
       break;
     }
     case 'carbonite_slab': {
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.24, 0.8), darkMetalMat);
+      const plinth = new THREE.Mesh(
+        createBeveledBoxGeo(1.32, 0.24, 0.82, 0.12, 0.04, 2, TILE_METERS.METAL),
+        darkMetalMat
+      );
       plinth.position.y = 0.12;
       g.add(plinth);
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.25, 0.42), new THREE.MeshPhongMaterial({ color: 0x475569, shininess: 85, specular: 0x94a3b8 }));
+      const slab = new THREE.Mesh(
+        createBeveledBoxGeo(1.06, 2.25, 0.44, 0.09, 0.04, 2, TILE_METERS.METAL),
+        new THREE.MeshPhongMaterial({ color: 0x475569, shininess: 85, specular: 0x94a3b8 })
+      );
       slab.position.set(0, 1.32, 0);
       slab.rotation.x = -0.06;
       g.add(slab);
-      // Stylized raised frozen silhouette inside slab
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.95, 0.18), new THREE.MeshPhongMaterial({ color: 0x64748b, shininess: 70 }));
+      // Sculpted relief silhouette inside slab
+      const torso = new THREE.Mesh(
+        createBeveledBoxGeo(0.56, 0.95, 0.18, 0.12, 0.04, 2),
+        new THREE.MeshPhongMaterial({ color: 0x64748b, shininess: 70 })
+      );
       torso.position.set(0, 1.45, 0.22);
       g.add(torso);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), new THREE.MeshPhongMaterial({ color: 0x64748b, shininess: 70 }));
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshPhongMaterial({ color: 0x64748b, shininess: 70 }));
       head.position.set(0, 2.04, 0.22);
       g.add(head);
       // Side telemetry LEDs
       [-0.54, 0.54].forEach((sx) => {
-        const led = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.35, 0.08), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+        const led = new THREE.Mesh(
+          createBeveledBoxGeo(0.06, 0.35, 0.08, 0.02, 0.01, 1),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+        );
         led.position.set(sx, 1.15, 0.18);
         g.add(led);
       });
@@ -1073,30 +1171,27 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
     }
     case 'rug_tatooine': {
       const rug = new THREE.Mesh(
-        new THREE.BoxGeometry(3.8, 0.04, 2.8),
+        createBeveledBoxGeo(3.8, 0.05, 2.8, 0.18, 0.015, 1, TILE_METERS.CLOTH),
         new THREE.MeshLambertMaterial({ map: getRugTexture() })
       );
-      rug.position.y = 0.02;
+      rug.position.y = 0.025;
       rug.receiveShadow = true;
       g.add(rug);
       break;
     }
     case 'lantern_stand': {
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 0.14, 8), darkMetalMat);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 0.14, 10), darkMetalMat);
       foot.position.y = 0.07;
       g.add(foot);
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 1.75, 6), darkMetalMat);
-      rod.position.y = 0.95;
+      const rod = new THREE.Mesh(createTurnedPostGeo(0.05, 1.75, 10), darkMetalMat);
+      rod.position.y = 0.12;
       g.add(rod);
       const lantern = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.14, 0.38, 6),
-        new THREE.MeshBasicMaterial({ color: 0xffc668 })
+        createBrassLanternGeo(0.18, 0.42),
+        new THREE.MeshPhongMaterial({ color: 0xd97706, emissive: 0xffc668, emissiveIntensity: 0.78, shininess: 80 })
       );
-      lantern.position.y = 1.92;
+      lantern.position.y = 2.02;
       g.add(lantern);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.18, 6), darkMetalMat);
-      cap.position.y = 2.18;
-      g.add(cap);
       const light = new THREE.PointLight(0xffb35c, 2.0, 9, 1.4);
       light.position.y = 1.95;
       g.add(light);
@@ -1121,16 +1216,15 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'potted_flora': {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.3, 0.56, 10), new THREE.MeshLambertMaterial({ color: 0x9a4c2e }));
-      pot.position.y = 0.28;
+      const pot = new THREE.Mesh(createDesertJarGeo(0.42, 0.58), new THREE.MeshLambertMaterial({ color: 0x9a4c2e }));
       g.add(pot);
-      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.08, 10), woodMat);
-      soil.position.y = 0.54;
+      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.08, 10), woodMat);
+      soil.position.y = 0.52;
       g.add(soil);
       const leafMat = new THREE.MeshLambertMaterial({ color: 0x3f7d41 });
       for (let i = 0; i < 7; i += 1) {
         const a = (i / 7) * Math.PI * 2;
-        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.88, 5), leafMat);
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.88, 6), leafMat);
         leaf.position.set(Math.cos(a) * 0.18, 0.92, Math.sin(a) * 0.18);
         leaf.rotation.z = -Math.cos(a) * 0.55;
         leaf.rotation.x = Math.sin(a) * 0.55;
@@ -1140,17 +1234,26 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'aurebesh_sign': {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.5), darkMetalMat);
+      const base = new THREE.Mesh(
+        createBeveledBoxGeo(0.88, 0.16, 0.52, 0.1, 0.03, 2, TILE_METERS.METAL),
+        darkMetalMat
+      );
       base.position.y = 0.08;
       g.add(base);
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.85, 6), metalMat);
-      post.position.y = 1.0;
+      const post = new THREE.Mesh(createTurnedPostGeo(0.055, 1.85, 8), metalMat);
+      post.position.y = 0.14;
       g.add(post);
-      const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(1.55, 0.76, 0.12),
-        new THREE.MeshBasicMaterial({ map: getAurebeshSignTexture() })
+      const frame = new THREE.Mesh(
+        createBeveledBoxGeo(1.66, 0.86, 0.14, 0.08, 0.03, 2, TILE_METERS.METAL),
+        darkMetalMat
       );
-      panel.position.y = 1.95;
+      frame.position.y = 1.95;
+      g.add(frame);
+      const panel = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.5, 0.72),
+        new THREE.MeshBasicMaterial({ map: getAurebeshSignTexture(), side: THREE.DoubleSide })
+      );
+      panel.position.set(0, 1.95, 0.075);
       g.add(panel);
       const light = new THREE.PointLight(0x22d3ee, 1.2, 5.5, 1.6);
       light.position.set(0, 1.95, 0.45);
@@ -1159,13 +1262,13 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'moisture_lamp': {
-      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.16, 10), metalMat);
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.16, 12), metalMat);
       foot.position.y = 0.08;
       g.add(foot);
-      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.4, 10), new THREE.MeshBasicMaterial({ color: 0x60a5fa }));
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.4, 12), new THREE.MeshBasicMaterial({ color: 0x60a5fa }));
       core.position.y = 0.86;
       g.add(core);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.14, 10), metalMat);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.14, 12), metalMat);
       cap.position.y = 1.6;
       g.add(cap);
       const light = new THREE.PointLight(0x60a5fa, 1.5, 7, 1.5);
@@ -1175,33 +1278,35 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
       break;
     }
     case 'stash_chest': {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.78, 0.86), darkMetalMat);
-      body.position.y = 0.39;
-      g.add(body);
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.2, 0.92), metalMat);
-      lid.position.y = 0.84;
-      g.add(lid);
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 0.9), goldMat);
-      trim.position.y = 0.68;
-      g.add(trim);
-      const lock = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.08), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
-      lock.position.set(0, 0.72, 0.46);
+      const crate = buildSculptedCargoCrate(1.48, 0.92, 0.88, darkMetalMat, metalMat, goldMat);
+      g.add(crate);
+      const lock = new THREE.Mesh(
+        createBeveledBoxGeo(0.2, 0.2, 0.08, 0.03, 0.015, 1),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+      );
+      lock.position.set(0, 0.64, 0.46);
       g.add(lock);
       addGroundContactShadow(g, tex.blobShadow, 1.0, 1.0, 0.36);
       break;
     }
     case 'droid_bay': {
-      const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.28, 0.22, 16), darkMetalMat);
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.28, 0.22, 18), darkMetalMat);
       pad.position.y = 0.11;
       g.add(pad);
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 6, 20), new THREE.MeshBasicMaterial({ color: 0xa855f7 }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 8, 22), new THREE.MeshBasicMaterial({ color: 0xa855f7 }));
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 0.24;
       g.add(ring);
-      const consoleBase = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.25, 0.3), metalMat);
+      const consoleBase = new THREE.Mesh(
+        createBeveledBoxGeo(0.58, 1.25, 0.32, 0.07, 0.03, 2, TILE_METERS.METAL),
+        metalMat
+      );
       consoleBase.position.set(0, 0.68, -0.85);
       g.add(consoleBase);
-      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.06), new THREE.MeshBasicMaterial({ color: 0xc084fc }));
+      const screen = new THREE.Mesh(
+        createBeveledBoxGeo(0.42, 0.28, 0.06, 0.03, 0.01, 1),
+        new THREE.MeshBasicMaterial({ color: 0xc084fc })
+      );
       screen.position.set(0, 1.08, -0.68);
       g.add(screen);
       const light = new THREE.PointLight(0xa855f7, 1.4, 6, 1.5);
@@ -1212,18 +1317,27 @@ export function buildHouseItemMesh(itemId: string, tex: TextureLibrary): THREE.G
     }
     case 'jukebox':
     default: {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.65, 0.72), darkMetalMat);
-      body.position.y = 0.82;
+      const body = new THREE.Mesh(
+        createBeveledBoxGeo(1.06, 1.65, 0.72, 0.14, 0.045, 2, TILE_METERS.METAL),
+        darkMetalMat
+      );
+      body.position.y = 0.825;
       g.add(body);
-      const arch = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.72, 12, 1, false, 0, Math.PI), metalMat);
+      const arch = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.72, 16, 1, false, 0, Math.PI), metalMat);
       arch.rotation.z = Math.PI / 2;
       arch.rotation.y = Math.PI / 2;
-      arch.position.y = 1.64;
+      arch.position.y = 1.62;
       g.add(arch);
-      const eq = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.45, 0.06), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+      const eq = new THREE.Mesh(
+        createBeveledBoxGeo(0.76, 0.45, 0.07, 0.06, 0.015, 1),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      );
       eq.position.set(0, 1.28, 0.36);
       g.add(eq);
-      const glowBar = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.14, 0.08), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+      const glowBar = new THREE.Mesh(
+        createBeveledBoxGeo(0.84, 0.14, 0.09, 0.04, 0.015, 1),
+        new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+      );
       glowBar.position.set(0, 0.75, 0.36);
       g.add(glowBar);
       const light = new THREE.PointLight(0x38bdf8, 1.3, 6, 1.5);

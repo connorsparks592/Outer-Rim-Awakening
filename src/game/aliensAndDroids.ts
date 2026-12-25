@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TextureLibrary } from './textures';
 import { getArmorPBR, getClothPBR, getDroidPBR, getSkinPBR } from './characterTextures';
+import { createBeveledBoxGeo } from './sculptedProps';
 
 export type AlienSpecies = 'rodian' | 'twilek' | 'bith' | 'ithorian' | 'trandoshan';
 export type DroidKind = 'astromech_blue' | 'astromech_red' | 'astromech_ochre' | 'protocol_gold' | 'protocol_silver' | 'hover_probe' | 'mouse';
@@ -108,39 +109,39 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
 
     // Front recessed panel vents
     for (const py of [0.56, 0.48]) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.03), trimMat);
+      const vent = new THREE.Mesh(createBeveledBoxGeo(0.18, 0.045, 0.032, 0.01, 0.006, 1), trimMat);
       vent.position.set(0, py, 0.266);
       chassis.add(vent);
     }
 
     // Center retractable third leg
-    const midFoot = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.08, 0.24), bodyMat);
+    const midFoot = new THREE.Mesh(createBeveledBoxGeo(0.15, 0.08, 0.24, 0.03, 0.015, 1), bodyMat);
     midFoot.position.set(0, 0.04, 0.14);
     midFoot.castShadow = true;
     group.add(midFoot);
-    const midLeg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.1), trimMat);
+    const midLeg = new THREE.Mesh(createBeveledBoxGeo(0.08, 0.26, 0.1, 0.02, 0.01, 1), trimMat);
     midLeg.position.set(0, 0.17, 0.12);
     midLeg.rotation.x = 0.25;
     group.add(midLeg);
 
     // Left & right angled shoulder struts & treaded feet
     for (const sx of [-1, 1]) {
-      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.16, 0.18), trimMat);
+      const shoulder = new THREE.Mesh(createBeveledBoxGeo(0.09, 0.16, 0.18, 0.025, 0.012, 1), trimMat);
       shoulder.position.set(sx * 0.31, 0.66, -0.02);
       shoulder.castShadow = true;
       group.add(shoulder);
 
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.62, 0.12), bodyMat);
+      const leg = new THREE.Mesh(createBeveledBoxGeo(0.08, 0.62, 0.12, 0.02, 0.01, 1), bodyMat);
       leg.position.set(sx * 0.31, 0.35, -0.01);
       leg.castShadow = true;
       group.add(leg);
 
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.34), bodyMat);
+      const foot = new THREE.Mesh(createBeveledBoxGeo(0.16, 0.1, 0.34, 0.035, 0.018, 2), bodyMat);
       foot.position.set(sx * 0.31, 0.05, 0.02);
       foot.castShadow = true;
       group.add(foot);
 
-      const cable = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.12), darkMat);
+      const cable = new THREE.Mesh(createBeveledBoxGeo(0.03, 0.08, 0.12, 0.01, 0.005, 1), darkMat);
       cable.position.set(sx * 0.31, 0.12, 0.12);
       group.add(cable);
     }
@@ -164,7 +165,7 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
     head.add(band);
 
     // Primary radar eye & holoprojector lens
-    const eyeBox = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.075, 0.04), trimMat);
+    const eyeBox = new THREE.Mesh(createBeveledBoxGeo(0.095, 0.075, 0.042, 0.018, 0.008, 1), trimMat);
     eyeBox.position.set(0, 0.14, 0.22);
     eyeBox.rotation.x = -0.35;
     head.add(eyeBox);
@@ -297,14 +298,14 @@ export function buildStarWarsDroid(kind: DroidKind, tex: TextureLibrary): Animat
     specular: 0x64748b,
     shininess: 55,
   });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, 0.44), shellMat);
+  const body = new THREE.Mesh(createBeveledBoxGeo(0.28, 0.14, 0.44, 0.04, 0.02, 2), shellMat);
   body.position.y = 0.11;
   body.castShadow = true;
   group.add(body);
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.34), shellMat);
+  const top = new THREE.Mesh(createBeveledBoxGeo(0.22, 0.06, 0.34, 0.03, 0.015, 2), shellMat);
   top.position.y = 0.2;
   group.add(top);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.022, 0.4), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+  const stripe = new THREE.Mesh(createBeveledBoxGeo(0.29, 0.022, 0.4, 0.01, 0.005, 1), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
   stripe.position.y = 0.13;
   group.add(stripe);
   group.add(makeBlobShadow(tex.blobShadow, 0.28));
@@ -362,34 +363,34 @@ export function buildCustomCompanionDroid(
     chassis.add(body);
 
     for (const py of [0.54, 0.46]) {
-      const vent = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.042, 0.03), trimMat);
+      const vent = new THREE.Mesh(createBeveledBoxGeo(0.17, 0.042, 0.032, 0.01, 0.006, 1), trimMat);
       vent.position.set(0, py, 0.258);
       chassis.add(vent);
     }
 
-    const midFoot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.075, 0.22), bodyMat);
+    const midFoot = new THREE.Mesh(createBeveledBoxGeo(0.14, 0.075, 0.22, 0.028, 0.014, 1), bodyMat);
     midFoot.position.set(0, 0.038, 0.13);
     midFoot.castShadow = true;
     group.add(midFoot);
-    const midLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.24, 0.09), trimMat);
+    const midLeg = new THREE.Mesh(createBeveledBoxGeo(0.075, 0.24, 0.09, 0.018, 0.01, 1), trimMat);
     midLeg.position.set(0, 0.16, 0.11);
     midLeg.rotation.x = 0.24;
     group.add(midLeg);
 
     for (const sx of [-1, 1]) {
-      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.15, 0.17), trimMat);
+      const shoulder = new THREE.Mesh(createBeveledBoxGeo(0.085, 0.15, 0.17, 0.022, 0.012, 1), trimMat);
       shoulder.position.set(sx * 0.295, 0.62, -0.02);
       shoulder.castShadow = true;
       group.add(shoulder);
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.58, 0.115), bodyMat);
+      const leg = new THREE.Mesh(createBeveledBoxGeo(0.075, 0.58, 0.115, 0.018, 0.01, 1), bodyMat);
       leg.position.set(sx * 0.295, 0.33, -0.01);
       leg.castShadow = true;
       group.add(leg);
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.095, 0.32), bodyMat);
+      const foot = new THREE.Mesh(createBeveledBoxGeo(0.15, 0.095, 0.32, 0.032, 0.016, 2), bodyMat);
       foot.position.set(sx * 0.295, 0.048, 0.02);
       foot.castShadow = true;
       group.add(foot);
-      const cable = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.075, 0.11), darkMat);
+      const cable = new THREE.Mesh(createBeveledBoxGeo(0.028, 0.075, 0.11, 0.01, 0.005, 1), darkMat);
       cable.position.set(sx * 0.295, 0.11, 0.11);
       group.add(cable);
     }
@@ -409,7 +410,7 @@ export function buildCustomCompanionDroid(
     band.position.y = 0.04;
     head.add(band);
 
-    const eyeBox = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.072, 0.04), trimMat);
+    const eyeBox = new THREE.Mesh(createBeveledBoxGeo(0.092, 0.072, 0.042, 0.018, 0.008, 1), trimMat);
     eyeBox.position.set(0, 0.135, 0.21);
     eyeBox.rotation.x = -0.35;
     head.add(eyeBox);

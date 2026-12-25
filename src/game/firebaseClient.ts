@@ -14,7 +14,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   limit,
   orderBy,
   query,
@@ -107,7 +107,11 @@ let connectionTested = false;
 function ensureFirebase(): { app: FirebaseApp; auth: Auth; db: Firestore } {
   if (!appInstance) {
     appInstance = initializeApp(firebaseConfig);
-    dbInstance = getFirestore(appInstance, firebaseConfig.firestoreDatabaseId);
+    dbInstance = initializeFirestore(
+      appInstance,
+      { experimentalAutoDetectLongPolling: true },
+      firebaseConfig.firestoreDatabaseId
+    );
     authInstance = getAuth(appInstance);
   }
   return { app: appInstance, auth: authInstance!, db: dbInstance! };
@@ -354,19 +358,32 @@ export async function syncPrivateAccountRecord(user: User): Promise<void> {
   const { db } = ensureFirebase();
   const path = `users/${user.uid}/private/account`;
   const ref = doc(db, 'users', user.uid, 'private', 'account');
+  const payload = {
+    ownerId: user.uid,
+    email: String(user.email || '').slice(0, 256),
+    displayName: String(user.displayName || 'Spacer').slice(0, 80),
+  };
   try {
     const snap = await getDoc(ref);
-    const payload = {
-      ownerId: user.uid,
-      email: String(user.email || '').slice(0, 256),
-      displayName: String(user.displayName || 'Spacer').slice(0, 80),
-    };
     if (!snap.exists()) {
-      await setDoc(ref, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await setDoc(ref, {
+          ...payload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (createErr) {
+        const code = (createErr as { code?: unknown } | null)?.code;
+        if (code === 'permission-denied' || code === 'already-exists') {
+          await updateDoc(ref, {
+            email: payload.email,
+            displayName: payload.displayName,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          throw createErr;
+        }
+      }
     } else {
       await updateDoc(ref, {
         email: payload.email,
@@ -446,28 +463,60 @@ export async function saveCloudCharacterProfile(
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
   const sanitized = sanitizeSaveForCloud(save, uid);
+  const { ownerId: _ignoredOwner, ...updatable } = sanitized;
+  let resolvedOp: OperationType = existsFallbackOp(profileExists);
   try {
-    let exists = profileExists;
-    if (exists === undefined) {
+    // Only trust profileExists === true directly; verify false/undefined against server/cache
+    let exists = profileExists === true;
+    if (!exists) {
       const snap = await getDoc(ref);
       exists = snap.exists();
     }
     if (!exists) {
-      await setDoc(ref, {
-        ...sanitized,
-        createdAt: serverTimestamp(),
+      resolvedOp = OperationType.CREATE;
+      try {
+        await setDoc(ref, {
+          ...sanitized,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch (createErr) {
+        // If doc already existed on server (stale offline cache), update without touching immutable createdAt/ownerId
+        const code = (createErr as { code?: unknown } | null)?.code;
+        if (code === 'permission-denied' || code === 'already-exists') {
+          resolvedOp = OperationType.UPDATE;
+          await updateDoc(ref, {
+            ...updatable,
+            updatedAt: serverTimestamp(),
+          });
+          return true;
+        }
+        throw createErr;
+      }
+    }
+    resolvedOp = OperationType.UPDATE;
+    try {
+      await updateDoc(ref, {
+        ...updatable,
         updatedAt: serverTimestamp(),
       });
       return true;
+    } catch (updErr) {
+      const code = (updErr as { code?: unknown } | null)?.code;
+      if (code === 'not-found') {
+        resolvedOp = OperationType.CREATE;
+        await setDoc(ref, {
+          ...sanitized,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      }
+      throw updErr;
     }
-    const { ownerId: _ignoredOwner, ...updatable } = sanitized;
-    await updateDoc(ref, {
-      ...updatable,
-      updatedAt: serverTimestamp(),
-    });
-    return true;
   } catch (error) {
-    handleFirestoreError(error, existsFallbackOp(profileExists), path);
+    handleFirestoreError(error, resolvedOp, path);
   }
 }
 

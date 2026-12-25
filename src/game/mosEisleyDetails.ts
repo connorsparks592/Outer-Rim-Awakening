@@ -12,6 +12,12 @@ import { buildExteriorBlastDoor, buildSpeederModel } from './architecture';
 import { buildCitizenNPC, createStarWarsCharacter, type CitizenActor } from './actors';
 import { buildStarWarsAircraft, type StarWarsAircraftKind } from './starWarsAircraft';
 import type { BoxCollider, CircleCollider } from './wastesAndArena';
+import {
+  createBeveledBoxGeo,
+  createDrapedAwningGeo,
+  createRibbedDrumGeo,
+  createTurnedPostGeo,
+} from './sculptedProps';
 
 // ============================================================================
 // 1. DISTRICT REGISTRY & FAST-HOP MARKERS
@@ -311,12 +317,14 @@ function buildAlleySignpost(
 ): THREE.Group {
   const g = new THREE.Group();
   const metalMat = new THREE.MeshPhongMaterial({ map: tex.metalPlating, color: 0x3b4149, shininess: 35 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 3.05, 6), metalMat);
-  pole.position.y = 1.525;
+  const pole = new THREE.Mesh(createTurnedPostGeo(0.085, 3.08, 10), metalMat);
   pole.castShadow = true;
   g.add(pole);
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.22, 6), metalMat);
+  const base = new THREE.Mesh(
+    createBeveledBoxGeo(0.56, 0.22, 0.56, 0.14, 0.04, 2, TILE_METERS.METAL),
+    metalMat
+  );
   base.position.y = 0.11;
   g.add(base);
 
@@ -327,17 +335,30 @@ function buildAlleySignpost(
     '#1b130e',
     accentHex
   );
+  const frame = new THREE.Mesh(
+    createBeveledBoxGeo(1.9, 0.78, 0.14, 0.09, 0.03, 2, TILE_METERS.METAL),
+    metalMat
+  );
+  frame.position.y = 2.68;
+  frame.castShadow = true;
+  g.add(frame);
+
   const board = new THREE.Mesh(
-    new THREE.BoxGeometry(1.75, 0.64, 0.1),
+    new THREE.PlaneGeometry(1.72, 0.62),
     new THREE.MeshPhongMaterial({
       map: signTex,
       emissiveMap: signTex,
       emissive: new THREE.Color(accentHex),
-      emissiveIntensity: 0.42,
+      emissiveIntensity: 0.48,
+      side: THREE.DoubleSide,
     })
   );
-  board.position.y = 2.68;
+  board.position.set(0, 2.68, 0.075);
   g.add(board);
+  const boardBack = board.clone();
+  boardBack.position.z = -0.075;
+  boardBack.rotation.y = Math.PI;
+  g.add(boardBack);
   return g;
 }
 
@@ -410,20 +431,29 @@ function buildHydraulicCrane(tex: TextureLibrary, accentHex = 0xc27d38): { group
     shininess: 24,
   });
 
-  const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 2.6), metalMat);
+  const base = new THREE.Mesh(
+    createBeveledBoxGeo(2.7, 0.9, 2.7, 0.22, 0.1, 2, TILE_METERS.METAL),
+    metalMat
+  );
   base.position.y = 0.45;
   base.castShadow = true;
   base.receiveShadow = true;
   g.add(base);
 
-  const mast = new THREE.Mesh(new THREE.BoxGeometry(1.15, 10.6, 1.15), hazardMat);
+  const mast = new THREE.Mesh(
+    createBeveledBoxGeo(1.15, 10.6, 1.15, 0.1, 0.06, 2, TILE_METERS.METAL),
+    hazardMat
+  );
   mast.position.y = 6.1;
   mast.castShadow = true;
   g.add(mast);
 
-  // Welded collar rings
+  // Welded beveled collar rings
   for (const ry of [2.5, 5.5, 8.5, 10.9]) {
-    const collar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.36, 1.5), metalMat);
+    const collar = new THREE.Mesh(
+      createBeveledBoxGeo(1.56, 0.36, 1.56, 0.12, 0.05, 2, TILE_METERS.METAL),
+      metalMat
+    );
     collar.position.y = ry;
     g.add(collar);
   }
@@ -432,25 +462,37 @@ function buildHydraulicCrane(tex: TextureLibrary, accentHex = 0xc27d38): { group
   boom.position.set(0, 11.2, 0);
   boom.userData.dynamic = true;
 
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.72, 0.78), hazardMat);
+  const arm = new THREE.Mesh(
+    createBeveledBoxGeo(10.8, 0.72, 0.78, 0.08, 0.05, 2, TILE_METERS.METAL),
+    hazardMat
+  );
   arm.position.set(3.2, 0.6, 0);
   arm.rotation.z = 0.14;
   arm.castShadow = true;
   boom.add(arm);
 
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.3, 1.5), metalMat);
+  const counter = new THREE.Mesh(
+    createBeveledBoxGeo(2.2, 1.3, 1.5, 0.16, 0.08, 2, TILE_METERS.METAL),
+    metalMat
+  );
   counter.position.set(-2.5, 0.0, 0);
   boom.add(counter);
 
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.35, 1.3), metalMat);
+  const cab = new THREE.Mesh(
+    createBeveledBoxGeo(1.45, 1.35, 1.3, 0.14, 0.07, 2, TILE_METERS.METAL),
+    metalMat
+  );
   cab.position.set(0.6, -0.5, 0.95);
   boom.add(cab);
 
-  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 4.6, 5), new THREE.MeshBasicMaterial({ color: 0x1e293b }));
+  const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 4.6, 6), new THREE.MeshBasicMaterial({ color: 0x1e293b }));
   cable.position.set(7.6, -1.2, 0);
   boom.add(cable);
 
-  const hookCrate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.95, 1.1), metalMat);
+  const hookCrate = new THREE.Mesh(
+    createBeveledBoxGeo(1.3, 0.95, 1.1, 0.09, 0.05, 2, TILE_METERS.METAL),
+    metalMat
+  );
   hookCrate.position.set(7.6, -3.7, 0);
   boom.add(hookCrate);
 
@@ -495,8 +537,12 @@ function buildFuelTankCluster(tex: TextureLibrary, tint = 0xe07b34): THREE.Group
     g.add(band);
 
     for (const sx of [-1.5, 1.5]) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.0, 1.9), pipeMat);
+      const pier = new THREE.Mesh(
+        createBeveledBoxGeo(0.68, 1.0, 1.96, 0.1, 0.05, 2, TILE_METERS.METAL),
+        pipeMat
+      );
       pier.position.set(sx, 0.5, dz);
+      pier.castShadow = true;
       g.add(pier);
     }
   }
@@ -689,14 +735,21 @@ function buildAlleyHouse(
     g.add(winB);
   }
 
-  // Sloped fabric awning on alternate buildings
+  // Draped scalloped fabric awning on alternate buildings
   if (variant % 3 !== 1) {
+    const awW = Math.min(w * 0.68, 4.3);
     const awn = new THREE.Mesh(
-      new THREE.BoxGeometry(Math.min(w * 0.65, 4.2), 0.08, 1.5),
-      new THREE.MeshPhongMaterial({ map: tex.tarpStriped, color: awningColors[variant % awningColors.length], shininess: 6 })
+      createDrapedAwningGeo(awW, 1.62, 0.16, 0.08, 10, 6),
+      new THREE.MeshPhongMaterial({
+        map: tex.tarpStriped,
+        color: awningColors[variant % awningColors.length],
+        shininess: 6,
+        side: THREE.DoubleSide,
+      })
     );
-    awn.position.set(0, 2.75, d * 0.5 + 0.7);
+    awn.position.set(0, 2.86, d * 0.5 + 0.72);
     awn.rotation.x = 0.28;
+    awn.castShadow = true;
     g.add(awn);
   }
 
@@ -1153,7 +1206,7 @@ export function buildMosEisleyDetails(
     { x: 8.8, z: 97.5, yaw: -0.15, sec: secSouthWards },
   ].forEach((gp) => {
     const booth = new THREE.Mesh(
-      applyWorldBoxUVs(new THREE.BoxGeometry(2.6, 2.5, 2.1), 2.6, 2.5, 2.1, TILE_METERS.METAL),
+      createBeveledBoxGeo(2.6, 2.5, 2.1, 0.2, 0.08, 2, TILE_METERS.METAL),
       metalMat
     );
     booth.position.set(gp.x, 1.25, gp.z);
@@ -1162,11 +1215,21 @@ export function buildMosEisleyDetails(
     booth.receiveShadow = true;
     gp.sec.add(booth);
 
+    const roof = new THREE.Mesh(
+      createBeveledBoxGeo(2.9, 0.24, 2.4, 0.18, 0.06, 2, TILE_METERS.METAL),
+      metalMat
+    );
+    roof.position.set(gp.x, 2.58, gp.z);
+    roof.rotation.y = gp.yaw;
+    roof.castShadow = true;
+    gp.sec.add(roof);
+
     const visor = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 0.55, 0.12),
+      createBeveledBoxGeo(2.15, 0.52, 0.14, 0.08, 0.03, 1),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
     );
-    visor.position.set(gp.x, 1.85, gp.z + (gp.z < 0 ? 1.06 : -1.06));
+    visor.position.set(gp.x, 1.85, gp.z + (gp.z < 0 ? 1.04 : -1.04));
+    visor.rotation.y = gp.yaw;
     gp.sec.add(visor);
     spaceBoxes.push({ minX: gp.x - 1.35, maxX: gp.x + 1.35, minZ: gp.z - 1.15, maxZ: gp.z + 1.15 });
   });
@@ -1192,7 +1255,7 @@ export function buildMosEisleyDetails(
   const instCrateMat = new THREE.MeshLambertMaterial({
     map: tex.cargoStripe,
   });
-  const instCrateGeo = new THREE.BoxGeometry(1.18, 0.92, 1.02);
+  const instCrateGeo = createBeveledBoxGeo(1.18, 0.92, 1.02, 0.08, 0.055, 2, TILE_METERS.METAL);
   const instCrates = new THREE.InstancedMesh(instCrateGeo, instCrateMat, cratePositions.length);
   instCrates.castShadow = false;
   instCrates.receiveShadow = true;
@@ -1228,13 +1291,13 @@ export function buildMosEisleyDetails(
     specular: 0x64748b,
     shininess: 38,
   });
-  const instDrumGeo = new THREE.CylinderGeometry(0.32, 0.33, 1.0, 9);
+  const instDrumGeo = createRibbedDrumGeo(0.32, 1.0, 12);
   const instDrums = new THREE.InstancedMesh(instDrumGeo, instDrumMat, drumSpots.length);
   instDrums.castShadow = false;
   instDrums.receiveShadow = true;
   const drumPalette = [0xb24f20, 0x3b635c, 0x4f565f, 0xe07b34];
   drumSpots.forEach(([x, y, z, s], i) => {
-    dummy.position.set(x, y + 0.5 * s, z);
+    dummy.position.set(x, y, z);
     dummy.rotation.set(0, i * 0.7, 0);
     dummy.scale.setScalar(s);
     dummy.updateMatrix();
@@ -1293,7 +1356,7 @@ export function buildMosEisleyDetails(
       emissive: sg.em,
       emissiveIntensity: 1.05,
     });
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.85, 0.16), mat);
+    const mesh = new THREE.Mesh(createBeveledBoxGeo(2.85, 0.88, 0.18, 0.08, 0.03, 2, TILE_METERS.METAL), mat);
     mesh.position.set(sg.x, sg.y, sg.z);
     mesh.rotation.y = sg.rot;
     mesh.userData.dynamic = true;
