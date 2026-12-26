@@ -13,9 +13,12 @@ import {
   loadGlbArrayBuffer,
   loadSavedCharacterGlbRecord,
   parseExternalClipRef,
+  PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS,
+  PERMANENT_DEFAULT_BLASTER_URL,
   PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS,
   PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS,
   PERMANENT_DEFAULT_STORMTROOPER_URL,
+  resolveModelUrl,
   type GlbCharacterSlot,
   type GlbClipRole,
   type GlbSlotAssignment,
@@ -243,6 +246,49 @@ async function loadBundleFromIndexedDbBuffer(
   };
 }
 
+async function tryFetchAndParseModel(url: string): Promise<ParsedModelBundle> {
+  const res = await fetch(url, { cache: 'default' });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} fetching ${url}`);
+  }
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html')) {
+    throw new Error(`Received HTML instead of binary model at ${url}`);
+  }
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength < 12) {
+    throw new Error(`Empty/truncated model response (${buf.byteLength} bytes) at ${url}`);
+  }
+  return parseArrayBuffer(buf, url);
+}
+
+async function tryLoadModelUrl(url: string): Promise<ParsedModelBundle> {
+  const resolved = resolveModelUrl(url);
+  if (/\.fbx(?:$|\?)/i.test(resolved)) {
+    const group = await fbxLoader.loadAsync(resolved);
+    return {
+      scene: group,
+      animations: Array.isArray(group.animations) ? group.animations : [],
+      format: 'fbx',
+    };
+  }
+  try {
+    const gltf = await loader.loadAsync(resolved);
+    return {
+      scene: gltf.scene,
+      animations: gltf.animations ?? [],
+      format: 'glb',
+    };
+  } catch (xhrErr) {
+    // Fallback to fetch() + GLTFLoader.parse() in case XHR/blob handling glitches on static hosts or WebViews
+    try {
+      return await tryFetchAndParseModel(resolved);
+    } catch (fetchErr) {
+      throw fetchErr ?? xhrErr;
+    }
+  }
+}
+
 export async function loadCachedGltf(
   assetId: string,
   opts?: { slot?: GlbCharacterSlot; forceReload?: boolean }
@@ -264,16 +310,24 @@ export async function loadCachedGltf(
       let loadedFromIndexedDb = false;
 
       if (isPlayerSlot) {
-        const savedRecord = await loadSavedCharacterGlbRecord();
-        if (savedRecord && savedRecord.arrayBuffer.byteLength >= 12) {
-          bundle = await loadBundleFromIndexedDbBuffer(
-            ACTIVE_CHARACTER_IDB_SLOT,
-            savedRecord.arrayBuffer,
-            savedRecord.meta.filename
-          );
-          loadedFromIndexedDb = true;
-        } else {
+        try {
+          const savedRecord = await loadSavedCharacterGlbRecord();
+          if (savedRecord && savedRecord.arrayBuffer.byteLength >= 12) {
+            bundle = await loadBundleFromIndexedDbBuffer(
+              ACTIVE_CHARACTER_IDB_SLOT,
+              savedRecord.arrayBuffer,
+              savedRecord.meta.filename
+            );
+            loadedFromIndexedDb = true;
+          } else {
+            revokeSlotObjectUrl(ACTIVE_CHARACTER_IDB_SLOT);
+          }
+        } catch (idbErr) {
+          // Never let a stale/corrupt IndexedDB override block fallback to the permanent Stormtrooper
+          console.warn('[ModelLoader] IndexedDB override failed; falling back to default Stormtrooper:', idbErr);
           revokeSlotObjectUrl(ACTIVE_CHARACTER_IDB_SLOT);
+          bundle = null;
+          loadedFromIndexedDb = false;
         }
       }
 
@@ -298,29 +352,16 @@ export async function loadCachedGltf(
         let lastErr: unknown = null;
         for (const url of candidateUrls) {
           try {
-            if (/\.fbx(?:$|\?)/i.test(url)) {
-              const group = await fbxLoader.loadAsync(url);
-              bundle = {
-                scene: group,
-                animations: Array.isArray(group.animations) ? group.animations : [],
-                format: 'fbx',
-              };
-            } else {
-              const gltf = await loader.loadAsync(url);
-              bundle = {
-                scene: gltf.scene,
-                animations: gltf.animations ?? [],
-                format: 'glb',
-              };
-            }
+            bundle = await tryLoadModelUrl(url);
             break;
           } catch (err) {
             lastErr = err;
+            console.warn(`[ModelLoader] Candidate failed for ${assetId}: ${url}`, err);
           }
         }
 
         if (!bundle) {
-          const buf = await loadGlbArrayBuffer(assetId);
+          const buf = await loadGlbArrayBuffer(assetId).catch(() => null);
           if (buf && buf.byteLength >= 12) {
             bundle = await parseArrayBuffer(buf);
           } else {
@@ -2050,22 +2091,30 @@ function createE11MuzzleFlashTexture(): THREE.CanvasTexture {
  * with the pistol grip at (0,0,0), barrel pointing straight along +Z, and scope up (+Y).
  */
 export async function loadE11BlasterInstance(
-  url = './models/star_wars_blaster_e-11_free.glb',
+  url = PERMANENT_DEFAULT_BLASTER_URL,
   targetLength = 0.48
 ): Promise<GlbBlasterInstance | null> {
   if (!blasterGltfPromise) {
-    blasterGltfPromise = loader
-      .loadAsync(url)
-      .then((gltf): ParsedModelBundle => ({
-        scene: gltf.scene,
-        animations: gltf.animations ?? [],
-        format: 'glb',
-      }))
-      .catch((err) => {
-        console.warn('[GLBLoader] E-11 Blaster GLB not available at', url, err);
-        blasterGltfPromise = null;
-        return null;
-      });
+    blasterGltfPromise = (async (): Promise<ParsedModelBundle | null> => {
+      await MeshoptDecoder.ready;
+      const candidates = Array.from(
+        new Set([url, ...PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS].filter(Boolean))
+      );
+      let lastErr: unknown = null;
+      for (const candidate of candidates) {
+        try {
+          const bundle = await tryLoadModelUrl(candidate);
+          console.info('[E11BlasterGLB] Loaded from', resolveModelUrl(candidate));
+          return bundle;
+        } catch (err) {
+          lastErr = err;
+          console.warn('[E11BlasterGLB] Candidate failed:', candidate, err);
+        }
+      }
+      console.warn('[E11BlasterGLB] E-11 Blaster GLB not available:', lastErr);
+      blasterGltfPromise = null;
+      return null;
+    })();
   }
   const gltf = await blasterGltfPromise;
   if (!gltf) return null;
@@ -2126,11 +2175,17 @@ export async function loadE11BlasterInstance(
     muzzleFlash.geometry.dispose();
     flashMat.dispose();
     flashTex.dispose();
+    const disposedMats = new Set<THREE.Material>();
     model.traverse((obj) => {
       const m = obj as THREE.Mesh;
       if (m.isMesh && m.material) {
         const mats = Array.isArray(m.material) ? m.material : [m.material];
-        mats.forEach((mat) => mat?.dispose?.());
+        mats.forEach((mat) => {
+          if (mat && !disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose?.();
+          }
+        });
       }
     });
   };

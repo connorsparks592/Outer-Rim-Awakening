@@ -6061,11 +6061,12 @@ export default function App() {
         1.78,
         { slot: 'player', forceReload: opts?.forceReload }
       );
-      if (reqId !== glbPlayerReqSeq) {
+      if (engineDisposed || reqId !== glbPlayerReqSeq) {
         inst?.dispose();
         return;
       }
       if (!inst) {
+        console.warn(`[StormtrooperGLB] Failed to load player asset "${cfg.assetId}" — using fallback rig`);
         setActorNativeMeshesVisible(playerRig.group, true);
         return;
       }
@@ -6082,6 +6083,9 @@ export default function App() {
       }
       scene.add(inst.group);
       setActorNativeMeshesVisible(playerRig.group, false);
+      console.info(
+        `[StormtrooperGLB] Loaded "${cfg.assetId}" (fromIDB=${inst.loadedFromIndexedDb}, clips=${Object.keys(inst.actions).length})`
+      );
     };
 
     const allCitizenLists = () => [
@@ -6286,6 +6290,15 @@ export default function App() {
         loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.62),
         loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.72),
       ]);
+      if (engineDisposed) {
+        tpv?.dispose();
+        glbHand?.dispose();
+        fpv?.dispose();
+        return;
+      }
+      if (!tpv && !glbHand && !fpv) {
+        console.warn('[E11BlasterGLB] Failed to load E-11 Blaster GLB — keeping procedural blaster');
+      }
       if (tpv) {
         glbE11Tpv = tpv;
         attachE11ToNativeHand(playerRig);
@@ -12710,7 +12723,7 @@ export default function App() {
         const showInHand = game.drawBlend > 0.18;
         const hideNativeGear = Boolean(glbPlayerInst);
         if (playerRig.handWeapon) playerRig.handWeapon.visible = !hideNativeGear && showInHand;
-        if (playerRig.holsterWeapon) playerRig.holsterWeapon.visible = !hideNativeGear && !showInHand && !glbE11Tpv;
+        if (playerRig.holsterWeapon) playerRig.holsterWeapon.visible = !hideNativeGear && !showInHand;
         const flashOn = game.muzzleFlashTimer > 0;
         const flashScale = 0.8 + Math.random() * 0.55;
         fpvBlaster.muzzleFlash.visible = !glbE11Fpv && flashOn && game.firstPerson && !game.seatedSeatId;

@@ -15,10 +15,13 @@ import {
   DEFAULT_PLAYER_GLB_ASSET_ID,
   isCantinaShellReplacementPlacement,
   loadGlbManifest,
+  PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS,
+  PERMANENT_DEFAULT_BLASTER_URL,
   PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS,
   PERMANENT_DEFAULT_CANTINA_URL,
   PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS,
   PERMANENT_DEFAULT_STORMTROOPER_URL,
+  resolveModelUrl,
 } from './glbStore';
 
 function installMockIndexedDb() {
@@ -171,4 +174,15 @@ test('Permanent Stormtrooper & Cantina defaults are present in bundled manifest'
   assert.equal(isCantinaShellReplacementPlacement(cantinaPlacement), true);
   assert.equal(isCantinaShellReplacementPlacement({ ...cantinaPlacement, hidden: true }), false);
   assert.equal(isCantinaShellReplacementPlacement({ ...cantinaPlacement, zone: 'spaceport' }), false);
+
+  assert.equal(PERMANENT_DEFAULT_BLASTER_URL, './models/star_wars_blaster_e-11_free.glb');
+  assert.ok(PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS.includes(PERMANENT_DEFAULT_BLASTER_URL));
+  assert.equal(
+    resolveModelUrl('./models/ue4_storm_trooper_rigged__game_ready.glb'),
+    './models/ue4_storm_trooper_rigged__game_ready.glb'
+  );
+  assert.equal(
+    resolveModelUrl('https://example.com/model.glb'),
+    'https://example.com/model.glb'
+  );
 });

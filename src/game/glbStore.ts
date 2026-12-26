@@ -46,6 +46,29 @@ export const PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS: readonly string[] = [
   PERMANENT_DEFAULT_CANTINA_URL,
 ];
 
+export const PERMANENT_DEFAULT_BLASTER_URL = './models/star_wars_blaster_e-11_free.glb';
+
+export const PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS: readonly string[] = [
+  PERMANENT_DEFAULT_BLASTER_URL,
+];
+
+/**
+ * Resolves a relative ./models/... URL safely against document.baseURI so GitHub Pages
+ * subpaths and Capacitor Android WebViews always fetch the bundled asset reliably.
+ */
+export function resolveModelUrl(url: string): string {
+  if (!url) return url;
+  if (/^(https?:|blob:|data:|file:)/i.test(url)) return url;
+  if (typeof document !== 'undefined' && document.baseURI) {
+    try {
+      return new URL(url, document.baseURI).href;
+    } catch {
+      return url;
+    }
+  }
+  return url;
+}
+
 export function isCantinaShellReplacementPlacement(p: GlbZonePlacement): boolean {
   if (p.zone !== 'cantina' || p.hidden) return false;
   return (
