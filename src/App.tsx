@@ -1597,33 +1597,45 @@ class RetroAudioEngine {
    * 3) Crisp transient attack snap
    * 4) Low punch + faint delayed canyon/cantina slapback bounce
    */
+  private blasterSampleUrl = './assets/aistudio/w-e-11-blaster-rifle_a864a88b.mp3';
+  private blasterAudioCache: HTMLAudioElement | null = null;
+
   public playBlaster(isEnemy = false, isHeavy = false) {
     if (!this.ctx || !this.masterGain || this.muted) return;
+    if (!isEnemy) {
+      try {
+        const snd = new Audio(this.blasterSampleUrl);
+        snd.volume = 0.85;
+        void snd.play().catch(() => {});
+        return;
+      } catch {
+        // Fallback to synth if audio fails
+      }
+    }
     const t = this.ctx.currentTime;
     const out = this.ctx.createGain();
-    out.gain.setValueAtTime(isEnemy ? 0.24 : 0.34, t);
+    out.gain.setValueAtTime(isEnemy ? 0.25 : 0.38, t);
     out.connect(this.masterGain);
 
-    // Slight natural pitch variance per shot so rapid fire sounds cinematic
-    const pVar = 0.94 + Math.random() * 0.12;
-    const dur = isHeavy ? 0.24 : isEnemy ? 0.18 : 0.21;
+    const pVar = 0.96 + Math.random() * 0.08;
+    const dur = isHeavy ? 0.28 : isEnemy ? 0.19 : 0.23;
 
-    // Layer 1: Metallic guy-wire FM twang (the iconic Star Wars radio-tower cable ping!)
+    // Authentic E-11 Blaster Rifle Sound (High-pitched metallic wire zip + plasma snap + low bass punch)
     const mod = this.ctx.createOscillator();
     const modGain = this.ctx.createGain();
     const carrier = this.ctx.createOscillator();
     const twangGain = this.ctx.createGain();
     mod.type = 'sine';
-    carrier.type = 'triangle';
-    const startF = (isEnemy ? 3400 : isHeavy ? 2550 : 2950) * pVar;
-    const endF = (isEnemy ? 240 : isHeavy ? 140 : 185) * pVar;
+    carrier.type = 'sawtooth';
+    const startF = (isEnemy ? 3850 : isHeavy ? 3100 : 3450) * pVar;
+    const endF = (isEnemy ? 180 : isHeavy ? 110 : 135) * pVar;
     carrier.frequency.setValueAtTime(startF, t);
-    carrier.frequency.exponentialRampToValueAtTime(endF, t + dur * 0.85);
-    mod.frequency.setValueAtTime(startF * 1.68, t);
-    mod.frequency.exponentialRampToValueAtTime(endF * 1.92, t + dur * 0.85);
-    modGain.gain.setValueAtTime(isEnemy ? 1200 : 1550, t);
-    modGain.gain.exponentialRampToValueAtTime(40, t + dur * 0.72);
-    twangGain.gain.setValueAtTime(0.46, t);
+    carrier.frequency.exponentialRampToValueAtTime(endF, t + dur * 0.88);
+    mod.frequency.setValueAtTime(startF * 1.75, t);
+    mod.frequency.exponentialRampToValueAtTime(endF * 1.85, t + dur * 0.88);
+    modGain.gain.setValueAtTime(isEnemy ? 1400 : 1850, t);
+    modGain.gain.exponentialRampToValueAtTime(35, t + dur * 0.75);
+    twangGain.gain.setValueAtTime(0.52, t);
     twangGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     mod.connect(modGain);
     modGain.connect(carrier.frequency);
@@ -1634,18 +1646,18 @@ class RetroAudioEngine {
     mod.stop(t + dur + 0.02);
     carrier.stop(t + dur + 0.02);
 
-    // Layer 2: Resonant laser body sweep
+    // Layer 2: Resonant E-11 plasma body sweep
     const body = this.ctx.createOscillator();
     const bp = this.ctx.createBiquadFilter();
     const bodyGain = this.ctx.createGain();
-    body.type = isEnemy ? 'sawtooth' : 'square';
-    body.frequency.setValueAtTime((isEnemy ? 1280 : isHeavy ? 960 : 1120) * pVar, t);
-    body.frequency.exponentialRampToValueAtTime((isEnemy ? 140 : 88) * pVar, t + dur * 0.9);
-    bp.type = 'lowpass';
-    bp.Q.value = 5.2;
-    bp.frequency.setValueAtTime(3600 * pVar, t);
-    bp.frequency.exponentialRampToValueAtTime(280, t + dur * 0.9);
-    bodyGain.gain.setValueAtTime(0.32, t);
+    body.type = 'square';
+    body.frequency.setValueAtTime(1420 * pVar, t);
+    body.frequency.exponentialRampToValueAtTime(110 * pVar, t + dur * 0.9);
+    bp.type = 'bandpass';
+    bp.Q.value = 6.4;
+    bp.frequency.setValueAtTime(4200 * pVar, t);
+    bp.frequency.exponentialRampToValueAtTime(340, t + dur * 0.9);
+    bodyGain.gain.setValueAtTime(0.36, t);
     bodyGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     body.connect(bp);
     bp.connect(bodyGain);
@@ -1653,31 +1665,36 @@ class RetroAudioEngine {
     body.start(t);
     body.stop(t + dur + 0.02);
 
-    // Layer 3: Crisp transient plasma snap
-    const snapLen = Math.floor(this.ctx.sampleRate * 0.045);
+    // Layer 3: Crisp high-frequency transient plasma spark snap
+    const snapLen = Math.floor(this.ctx.sampleRate * 0.05);
     const snapBuf = this.ctx.createBuffer(1, snapLen, this.ctx.sampleRate);
     const sd = snapBuf.getChannelData(0);
-    for (let i = 0; i < snapLen; i++) sd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / snapLen, 2.2);
+    for (let i = 0; i < snapLen; i++) sd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / snapLen, 2.0);
     const snapSrc = this.ctx.createBufferSource();
     snapSrc.buffer = snapBuf;
     const snapFilt = this.ctx.createBiquadFilter();
-    snapFilt.type = 'bandpass';
-    snapFilt.frequency.setValueAtTime(isEnemy ? 2900 : 2300, t);
-    snapFilt.Q.value = 1.6;
+    snapFilt.type = 'highpass';
+    snapFilt.frequency.setValueAtTime(2600, t);
     const snapGain = this.ctx.createGain();
-    snapGain.gain.setValueAtTime(0.42, t);
-    snapGain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+    snapGain.gain.setValueAtTime(0.48, t);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
     snapSrc.connect(snapFilt);
     snapFilt.connect(snapGain);
     snapGain.connect(out);
     snapSrc.start(t);
 
-    // Layer 4: Sub-bass punch + faint slapback echo (classic DL-44/DL-18 weight!)
+    // Layer 4: Deep E-11 rifle punch sub
     const sub = this.ctx.createOscillator();
     const subGain = this.ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(isEnemy ? 165 : isHeavy ? 210 : 190, t);
-    sub.frequency.exponentialRampToValueAtTime(48, t + 0.11);
+    sub.frequency.setValueAtTime(220, t);
+    sub.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    subGain.gain.setValueAtTime(0.44, t);
+    subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    sub.connect(subGain);
+    subGain.connect(out);
+    sub.start(t);
+    sub.stop(t + 0.15);
     subGain.gain.setValueAtTime(isEnemy ? 0.25 : 0.45, t);
     subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
     sub.connect(subGain);
@@ -3859,7 +3876,7 @@ export default function App() {
     // Main 3D Scene & Camera (near=0.22 / far=560 for crisp depth precision & zero road z-fighting)
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0xe69448, 0.0034);
-    const camera = new THREE.PerspectiveCamera(firstPersonRef.current ? 78 : 60, initW / Math.max(1, initH), 0.22, 560);
+    const camera = new THREE.PerspectiveCamera(firstPersonRef.current ? 72 : 60, initW / Math.max(1, initH), 0.12, 560);
     scene.add(camera);
     const broadcastCam = new THREE.PerspectiveCamera(62, 4 / 3, 0.8, 560);
     scene.add(broadcastCam);
@@ -5902,16 +5919,17 @@ export default function App() {
     const fpvBlaster = buildFpvBlasterViewmodel(tex);
     const fpvBlasterGroup = fpvBlaster.group;
     fpvBlasterGroup.visible = firstPersonRef.current;
-    fpvBlasterGroup.position.set(0.24, -0.20, -0.5);
-    fpvBlasterGroup.rotation.set(0.02, 0.05, 0);
+    fpvBlasterGroup.scale.setScalar(1.48);
+    fpvBlasterGroup.position.set(0.16, -0.26, -0.38);
+    fpvBlasterGroup.rotation.set(0.01, 0.03, 0);
     camera.add(fpvBlasterGroup);
 
     // Load permanent Imperial E-11 Blaster GLB and rig it onto 3rd-person hand, rigged GLB rightHand bone & 1st-person viewmodel
     void (async () => {
       const [tpv, glbHand, fpv] = await Promise.all([
-        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.48),
-        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.48),
-        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.52),
+        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.62),
+        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.62),
+        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.72),
       ]);
       if (tpv) {
         glbE11Tpv = tpv;
@@ -5940,7 +5958,7 @@ export default function App() {
           }
         });
         fpv.group.rotation.y = Math.PI;
-        fpv.group.position.set(0.01, -0.02, -0.02);
+        fpv.group.position.set(0.002, -0.075, -0.015);
         fpvBlasterGroup.add(fpv.group);
       }
     })();
@@ -7031,7 +7049,7 @@ export default function App() {
         createGlbCharacterRigInstance(cfg.assetId, cfg, tex.blobShadow, 1.78),
         entry.glbBlaster
           ? Promise.resolve(entry.glbBlaster)
-          : loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.48),
+          : loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.62),
       ]);
       if (entry.glbReqSeq !== reqSeq || remoteActors.get(entry.state.id) !== entry) {
         inst?.dispose();
@@ -9005,6 +9023,7 @@ export default function App() {
         return;
       }
       game.firstPerson = fp;
+      game.snapCamera = true;
       if (fp) {
         game.fpvPitch = 0;
         showToast('First-Person View · 78° FOV', 1.8);
@@ -10951,6 +10970,7 @@ export default function App() {
     const _vRight = new THREE.Vector3();
     const _vProj = new THREE.Vector3();
     const _vCamTarget = new THREE.Vector3();
+    const _vCamTargetCur = new THREE.Vector3();
     const _vDesiredCam = new THREE.Vector3();
     const _vCamPivot = new THREE.Vector3();
 
@@ -11027,6 +11047,7 @@ export default function App() {
       const dt = Math.min(rawFrameMs / 1000, 0.05);
       const elapsed = (nowMs - startPerfMs) / 1000;
       frameCounter += 1;
+      let isMoving = false;
 
       const gp: XboxGamepadInput = pollXboxGamepad(gamepadEdge, nowMs);
       if (gp.connected !== gamepadConnectedRef.current) {
@@ -12448,7 +12469,7 @@ export default function App() {
         }
 
         const inputMag = Math.hypot(moveF, moveS);
-        const isMoving = inputMag > 0.08;
+        isMoving = inputMag > 0.08;
         if (!game.downed && !game.seatedSeatId && !game.modalLocked && gp.connected && gp.justPressedL3) {
           gpSprintToggleRef.current = !gpSprintToggleRef.current;
         }
@@ -12537,9 +12558,7 @@ export default function App() {
             }
           }
           if (orbitPointerId === null && !keys['KeyQ'] && !keys['KeyE'] && vs.speed > 2.5) {
-            let cDiff = vs.yaw - game.camYaw;
-            while (cDiff > Math.PI) cDiff -= Math.PI * 2;
-            while (cDiff < -Math.PI) cDiff += Math.PI * 2;
+            const cDiff = Math.atan2(Math.sin(vs.yaw - game.camYaw), Math.cos(vs.yaw - game.camYaw));
             game.camYaw += cDiff * Math.min(1, dt * 3.8);
           }
           game.px = vs.x;
@@ -12567,14 +12586,36 @@ export default function App() {
             game.px = rx;
             game.pz = rz;
 
-            const aimLockFacing =
-              !game.firstPerson &&
-              (game.adsHeld || game.aimTimer > 0 || game.gunDrawn || isCrouching);
-            const targetYaw = aimLockFacing ? game.camYaw + Math.PI : Math.atan2(vx, vz);
-            let diff = targetYaw - game.playerYaw;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            game.playerYaw += diff * Math.min(1, dt * (aimLockFacing ? 18 : 14));
+            if (!game.firstPerson && !game.downed && !game.seatedSeatId) {
+              const isAimingNow = game.adsHeld || game.aimTimer > 0;
+              if (isAimingNow) {
+                // Strafe mode while aiming down sights or shooting: align body with crosshair
+                const targetYaw = game.camYaw + Math.PI;
+                const diff = Math.atan2(Math.sin(targetYaw - game.playerYaw), Math.cos(targetYaw - game.playerYaw));
+                game.playerYaw += diff * Math.min(1, dt * 16);
+              } else {
+                // Free third-person locomotion: character faces travel heading
+                const moveAngle = Math.atan2(dirX, dirZ);
+                const diff = Math.atan2(Math.sin(moveAngle - game.playerYaw), Math.cos(moveAngle - game.playerYaw));
+                game.playerYaw += diff * Math.min(1, dt * 13);
+
+                // Camera smoothly pulls behind player's heading when moving
+                const isManualLooking =
+                  orbitPointerId !== null ||
+                  Boolean(keys['KeyQ']) ||
+                  Boolean(keys['KeyE']) ||
+                  Boolean(keys['ArrowLeft']) ||
+                  Boolean(keys['ArrowRight']) ||
+                  Math.abs(gp.lookX) > 0.08;
+
+                if (!isManualLooking) {
+                  const targetCamYaw = cameraYawForBodyYaw(game.playerYaw);
+                  const cDiff = Math.atan2(Math.sin(targetCamYaw - game.camYaw), Math.cos(targetCamYaw - game.camYaw));
+                  const pullRate = sprinting ? 4.2 : 3.0;
+                  game.camYaw += cDiff * Math.min(1, dt * pullRate);
+                }
+              }
+            }
 
             game.stridePhase += dt * (sprinting ? 10.6 : 6.8) * speedScale;
             if (Math.sin(game.stridePhase) * game.stepTrigger <= 0) {
@@ -12607,16 +12648,13 @@ export default function App() {
             game.stepTrigger = Math.sin(game.stridePhase) || 0.01;
           } else {
             game.stridePhase = 0;
-            if (
-              !game.firstPerson &&
-              !game.downed &&
-              !game.seatedSeatId &&
-              (game.adsHeld || game.aimTimer > 0 || isCrouching)
-            ) {
-              let diff = game.camYaw + Math.PI - game.playerYaw;
-              while (diff > Math.PI) diff -= Math.PI * 2;
-              while (diff < -Math.PI) diff += Math.PI * 2;
-              game.playerYaw += diff * Math.min(1, dt * 18);
+            if (!game.firstPerson && !game.downed && !game.seatedSeatId) {
+              const isAimingNow = game.adsHeld || game.aimTimer > 0;
+              if (isAimingNow) {
+                const targetYaw = game.camYaw + Math.PI;
+                const diff = Math.atan2(Math.sin(targetYaw - game.playerYaw), Math.cos(targetYaw - game.playerYaw));
+                game.playerYaw += diff * Math.min(1, dt * 16);
+              }
             }
           }
 
@@ -13442,7 +13480,9 @@ export default function App() {
             (game.vehicleState.speed / Math.max(1, VEHICLE_SPECS[game.vehicleKind].maxSpeed)) * 10 +
             (game.vehicleState.isBoosting ? 8 : 0)
         : game.firstPerson
-        ? 78
+        ? game.adsHeld && !game.downed && !seatedSeat
+          ? 52
+          : 72
         : isOnFootAds
         ? 48
         : isOnFootCombatCam
@@ -13786,24 +13826,26 @@ export default function App() {
         camera.lookAt(_vCamTarget);
 
         const rk = game.recoilKick;
-        const dDrop = (1 - game.drawBlend) * 0.34;
+        const dDrop = (1 - game.drawBlend) * 0.28;
         const vAmt = Math.sin(THREE.MathUtils.clamp(game.ventTimer / 0.55, 0, 1) * Math.PI);
-        const sprintTilt = isWalkingFpv && isSprintingNowRef.current ? 1 : 0;
-        const swayX = (isWalkingFpv ? Math.cos(game.stridePhase) * 0.015 : Math.sin(elapsed * 1.4) * 0.003) + game.lookSwayX;
-        const swayY = (isWalkingFpv ? Math.abs(Math.sin(game.stridePhase)) * -0.018 : Math.sin(elapsed * 2.1) * 0.003) - game.lookSwayY;
+        const sprintTilt = isWalkingFpv && isSprintingNowRef.current && !game.adsHeld ? 1 : 0;
+        const adsFpv = game.adsHeld && !game.downed && !isRidingFpv ? 1 : 0;
+        const swayMult = adsFpv ? 0.35 : 1.0;
+        const swayX = ((isWalkingFpv ? Math.cos(game.stridePhase) * 0.015 : Math.sin(elapsed * 1.4) * 0.003) + game.lookSwayX) * swayMult;
+        const swayY = ((isWalkingFpv ? Math.abs(Math.sin(game.stridePhase)) * -0.018 : Math.sin(elapsed * 2.1) * 0.003) - game.lookSwayY) * swayMult;
         fpvBlasterGroup.position.set(
-          0.24 + swayX - sprintTilt * 0.045 - vAmt * 0.03,
-          -0.2 + swayY + rk * 0.032 - dDrop - sprintTilt * 0.02 + vAmt * 0.02,
-          -0.5 + rk * 0.092
+          THREE.MathUtils.lerp(0.19, 0.08, adsFpv) + swayX - sprintTilt * 0.045 - vAmt * 0.03,
+          THREE.MathUtils.lerp(-0.155, -0.11, adsFpv) + swayY + rk * 0.028 - dDrop - sprintTilt * 0.02 + vAmt * 0.02,
+          THREE.MathUtils.lerp(-0.52, -0.44, adsFpv) + rk * 0.075
         );
         fpvBlasterGroup.rotation.set(
-          0.02 + rk * 0.24 - dDrop * 1.9 - sprintTilt * 0.14 + vAmt * 0.16,
-          0.06 + sprintTilt * 0.26 + vAmt * 0.36 - game.lookSwayX * 1.2,
-          rk * 0.08 * (Math.sin(elapsed * 42) >= 0 ? 1 : -1) - sprintTilt * 0.28 + vAmt * 0.38
+          0.02 + rk * 0.2 - dDrop * 1.5 - sprintTilt * 0.14 + vAmt * 0.16,
+          THREE.MathUtils.lerp(0.05, 0.01, adsFpv) + sprintTilt * 0.24 + vAmt * 0.34 - game.lookSwayX * 1.1 * swayMult,
+          rk * 0.07 * (Math.sin(elapsed * 42) >= 0 ? 1 : -1) - sprintTilt * 0.24 + vAmt * 0.34
         );
         fpvBlaster.gunSlide.position.z = -rk * 0.032;
-        // One-handed shooting only: never bring up the second hand
-        fpvBlaster.leftHand.visible = false;
+        // Two-handed Stormtrooper armored arms gripping the blaster
+        fpvBlaster.leftHand.visible = true;
         fpvBlasterGroup.visible = game.firstPerson && !seatedSeat && game.drawBlend > 0.03;
       } else {
         const isRidingChase = game.zone === 'jundland' && game.vehicleState.mounted;
@@ -13928,13 +13970,22 @@ export default function App() {
           }
         }
 
-        if (game.snapCamera) {
+        if (game.snapCamera || _vCamTargetCur.lengthSq() < 0.01) {
           camera.position.copy(_vDesiredCam);
+          _vCamTargetCur.copy(_vCamTarget);
           game.snapCamera = false;
         } else {
-          camera.position.lerp(_vDesiredCam, 1 - Math.exp(-(isRidingChase ? 11 : 18) * dt));
+          // Spring-arm follow: elastic trailing when running/walking, tighter when ADS
+          const posLerpRate = isRidingChase ? 8.5 : isOnFootAds ? 14.0 : isMoving ? 5.6 : 7.8;
+          camera.position.lerp(_vDesiredCam, 1 - Math.exp(-posLerpRate * dt));
         }
-        camera.lookAt(_vCamTarget);
+        if (game.zone !== 'cantina' && game.zone !== 'player_house' && game.zone !== 'casino' && game.zone !== 'jabbas_palace') {
+          const terrainMinY = getGroundHeight(game.zone, camera.position.x, camera.position.z) + 0.45;
+          if (camera.position.y < terrainMinY) camera.position.y = terrainMinY;
+        }
+        const lookLerpRate = isRidingChase ? 9.0 : isOnFootAds ? 16.0 : 8.5;
+        _vCamTargetCur.lerp(_vCamTarget, 1 - Math.exp(-lookLerpRate * dt));
+        camera.lookAt(_vCamTargetCur);
       }
 
       // Apply subtle high-frequency turbine vibration when pods blast past the stands

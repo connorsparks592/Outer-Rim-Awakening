@@ -1120,14 +1120,14 @@ export async function createGlbCharacterRigInstance(
           const reach = pMid.clone().sub(pH).normalize();
           const upGrip = pIdx.clone().sub(pPnk).normalize();
           const side = new THREE.Vector3().crossVectors(upGrip, reach).normalize();
-          const fwd = reach.clone().addScaledVector(upGrip, -0.15).addScaledVector(side, -0.14).normalize();
+          const fwd = reach.clone().addScaledVector(upGrip, -0.26).addScaledVector(side, -0.04).normalize();
           const right = new THREE.Vector3().crossVectors(upGrip, fwd).normalize();
           const upOrtho = new THREE.Vector3().crossVectors(fwd, right).normalize();
           const mSock = new THREE.Matrix4().makeBasis(right, upOrtho, fwd);
           const qSockWorld = new THREE.Quaternion().setFromRotationMatrix(mSock);
           handSocket.quaternion.copy(qHandRestWorld).invert().multiply(qSockWorld);
           const midLocal = restLocalPos.get(midBone) ?? midBone.position;
-          handSocket.position.copy(midLocal).multiplyScalar(0.56);
+          handSocket.position.copy(midLocal).multiplyScalar(0.48).add(new THREE.Vector3(0.004, -0.015, 0.005));
         } else {
           // Fallback orientation for hand rigs without finger knuckles
           const mChar = new THREE.Matrix4().makeBasis(charLeft, charUp, charForward);
