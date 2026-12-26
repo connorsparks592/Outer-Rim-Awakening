@@ -585,7 +585,7 @@ function buildStreetArchBridge(span: number, height: number, tex: TextureLibrary
   const g = new THREE.Group();
   const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xe07b34,
+    color: 0xdfcfb2,
     vertexColors: true,
   });
   const hw = span * 0.5;
@@ -641,7 +641,7 @@ function buildCornerTower(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const mat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xe07b34,
+    color: 0xdfcfb2,
     vertexColors: true,
   });
   const shaft = new THREE.Mesh(
@@ -745,12 +745,12 @@ function buildWaterTrough(tex: TextureLibrary): THREE.Group {
   const g = new THREE.Group();
   const stoneMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xe07b34,
+    color: 0xdfcfb2,
     vertexColors: true,
   });
   const plinthMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xb46230,
+    color: 0xc8b89c,
   });
   const metalMat = new THREE.MeshPhongMaterial({
     color: 0x4b5563,
@@ -1082,7 +1082,7 @@ function buildSandDrift(w: number, d: number, h: number, tex: TextureLibrary): T
     geo,
     new THREE.MeshLambertMaterial({
       map: tex.desertSand,
-      color: 0xe07b34,
+      color: 0xdfd0b4,
     })
   );
   mesh.receiveShadow = true;
@@ -1568,7 +1568,6 @@ export function buildMosEisleyExpansion(
 
   // Iconic Sandstone Street Arch Bridges — piers strictly OUTSIDE road curbs!
   [
-    { x: 0, z: 48, span: 12.6, h: 6.4, rot: 0 },
     { x: 0, z: 83, span: 12.6, h: 6.4, rot: 0 },
     { x: -22, z: 35, span: 11.4, h: 6.2, rot: Math.PI / 2 },
     { x: 22, z: 35, span: 11.4, h: 6.2, rot: Math.PI / 2 },

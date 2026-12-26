@@ -2540,14 +2540,14 @@ export async function loadMosEisleyPackDecor(
     { part: 'table.001', x: 7.8, z: -1.8, yaw: 0.15, scale: 1.35, r: 0.5 },
     { part: 'right chair', x: 8.6, z: -2.0, yaw: -Math.PI * 0.52, scale: 1.05 },
     { part: 'right chair.001', x: 7.0, z: -1.7, yaw: Math.PI * 0.48, scale: 1.05 },
-    // North boulevard flanking props toward Dune Gate
-    { part: 'box', x: -5.6, z: -17.5, yaw: 0.5, scale: 1.35, r: 0.6 },
-    { part: 'barrel1', x: -4.9, z: -17.9, yaw: 0.2, scale: 1.38 },
-    { part: 'barrel3', x: 5.4, z: -17.4, yaw: 1.2, scale: 1.42 },
-    { part: 'barrel2', x: 6.1, z: -17.0, yaw: -0.4, scale: 1.38 },
-    // Southwest Gate Market cluster
-    { part: 'box', x: -15.4, z: 24.4, yaw: 0.35, scale: 1.4, r: 0.62 },
-    { part: 'barrel4', x: -14.8, z: 25.1, yaw: 0.9, scale: 1.4 },
+    // North boulevard flanking props toward Dune Gate (recessed safely outside North Gate Road |x| > 5.5)
+    { part: 'box', x: -6.8, z: -17.5, yaw: 0.5, scale: 1.35, r: 0.6 },
+    { part: 'barrel1', x: -6.2, z: -17.9, yaw: 0.2, scale: 1.38 },
+    { part: 'barrel3', x: 6.2, z: -17.4, yaw: 1.2, scale: 1.42 },
+    { part: 'barrel2', x: 6.8, z: -17.0, yaw: -0.4, scale: 1.38 },
+    // Southwest Gate Market cluster (tucked against West walls, strictly clear of West Cantina Lane |x - (-12.6)| > 3.2)
+    { part: 'box', x: -17.2, z: 24.4, yaw: 0.35, scale: 1.4, r: 0.62 },
+    { part: 'barrel4', x: -16.6, z: 25.1, yaw: 0.9, scale: 1.4 },
     { part: 'small table', x: -19.2, z: 24.0, yaw: Math.PI * 0.5, scale: 1.18 },
   ];
   for (const pr of propPlacements) {
@@ -2836,18 +2836,25 @@ export async function loadMosEisleyBuildingsDecor(
       yaw = Math.PI / 2;
     }
 
-    const rotated90 = Math.abs(Math.sin(yaw)) > 0.7;
-    const targetW = rotated90 ? spec.d : spec.w;
-    const targetD = rotated90 ? spec.w : spec.d;
-
-    const sx = Math.max(0.45, Math.min(2.6, targetW / Math.max(0.1, tpl.size.x)));
-    const sz = Math.max(0.45, Math.min(2.6, targetD / Math.max(0.1, tpl.size.z)));
-    const baseXZ = (sx + sz) * 0.5;
-    const desiredSy = spec.h / Math.max(0.1, tpl.size.y);
-    const sy = Math.max(baseXZ * 0.72, Math.min(baseXZ * 1.42, desiredSy));
+    // Calibrate scale directly to human door heights (target door clearance: 2.28m - 2.38m for 1.78m-1.85m player):
+    // - mos_eisley_bldg_tatooine_2.glb: 2-building compound with front props has raw door lintel at y = 2.16m.
+    //   Scale 1.08 sets door height to 2.33m with full-sized human crates, moisture units, and domes!
+    // - mos_eisley_bldg_tatooine_styled_house_v2.glb: raw door at y = 2.26m -> scale 1.04 gives 2.35m door.
+    // - Kitbash SW house 1a + 1b: raw door at y = 1.98m -> scale 1.16 gives 2.30m door.
+    // - Kitbash SW house 2: raw height 1.80m -> scale 1.25 gives 2.28m door.
+    let uniformScale = 1.05;
+    if (tpl === compoundTpl) {
+      uniformScale = 1.08;
+    } else if (tpl === houseTpl) {
+      uniformScale = 1.04;
+    } else if (tpl === kbHouse1Tpl) {
+      uniformScale = 1.16;
+    } else if (tpl === kbHouse2Tpl) {
+      uniformScale = 1.25;
+    }
 
     const wrapper = new THREE.Group();
-    inst.scale.set(sx, sy, sz);
+    inst.scale.setScalar(uniformScale);
     wrapper.add(inst);
     wrapper.position.set(spec.x, spec.y, spec.z);
     wrapper.rotation.y = yaw;
@@ -2990,40 +2997,17 @@ export async function loadMosEisleyKitbashDecor(
     });
   }
 
-  // 4) Walkable Tatooine street archways spanning main approaches (7.75m clear road opening)
-  if (archTpl) {
-    [
-      { x: 0, z: -14.5, yaw: 0, scale: 1.35 },
-      { x: 0, z: 36.2, yaw: 0, scale: 1.35 },
-      { x: -45.5, z: 66.0, yaw: Math.PI * 0.5, scale: 1.35 },
-    ].forEach((ar) => {
-      const inst = archTpl.root.clone(true);
-      inst.scale.setScalar(ar.scale);
-      inst.position.set(ar.x, 0, ar.z);
-      inst.rotation.y = ar.yaw;
-      root.add(inst);
-      // Small colliders strictly on the left & right masonry piers outside the 7.75m opening
-      const pierOff = 5.45;
-      if (Math.abs(Math.sin(ar.yaw)) < 0.5) {
-        colliders.push({ x: ar.x - pierOff, z: ar.z, r: 1.25 });
-        colliders.push({ x: ar.x + pierOff, z: ar.z, r: 1.25 });
-      } else {
-        colliders.push({ x: ar.x, z: ar.z - pierOff, r: 1.25 });
-        colliders.push({ x: ar.x, z: ar.z + pierOff, r: 1.25 });
-      }
-      archCount += 1;
-    });
-  }
+  // 4) Walkable Tatooine street archways removed as requested
 
-  // 5) Authentic moisture vaporators flanking plaza aprons
+  // 5) Authentic moisture vaporators flanking plaza aprons (safely clear of streets & spokes)
   if (vapTpl) {
     [
       { x: -9.2, z: -18.5, yaw: 0.3 },
       { x: 9.2, z: -18.5, yaw: -0.5 },
-      { x: 12.2, z: 24.5, yaw: 0.8 },
-      { x: -12.8, z: 32.5, yaw: 1.4 },
-      { x: 12.8, z: 32.5, yaw: -1.1 },
-      { x: -12.2, z: 62.5, yaw: 0.2 },
+      { x: 17.5, z: 24.5, yaw: 0.8 },
+      { x: -18.5, z: 27.5, yaw: 1.4 },
+      { x: 18.5, z: 27.5, yaw: -1.1 },
+      { x: -9.2, z: 48.0, yaw: 0.2 },
     ].forEach((vp) => {
       const inst = vapTpl.root.clone(true);
       inst.scale.setScalar(1.12);
@@ -3035,13 +3019,13 @@ export async function loadMosEisleyKitbashDecor(
     });
   }
 
-  // 6) Shaded Tatooine market tents on open boulevard aprons
+  // 6) Shaded Tatooine market tents on open boulevard aprons (clears Grand Bazaar Ave & radial spokes)
   if (tentTpl) {
     [
-      { x: -14.2, z: 39.2, yaw: Math.PI * 0.5 },
-      { x: 15.8, z: 38.8, yaw: -Math.PI * 0.5 },
-      { x: -14.8, z: 74.0, yaw: 0.4 },
-      { x: 14.8, z: 74.0, yaw: -0.4 },
+      { x: -18.5, z: 43.5, yaw: Math.PI * 0.5 },
+      { x: 18.5, z: 43.5, yaw: -Math.PI * 0.5 },
+      { x: -32.0, z: 74.0, yaw: 0.4 },
+      { x: 32.0, z: 74.0, yaw: -0.4 },
     ].forEach((tn) => {
       const inst = tentTpl.root.clone(true);
       inst.scale.setScalar(0.95);
@@ -3052,18 +3036,18 @@ export async function loadMosEisleyKitbashDecor(
     });
   }
 
-  // 7) Star Wars cargo crates tucked alongside vaporators & tents
+  // 7) Star Wars cargo crates tucked alongside vaporators & tents (strictly outside roads)
   const cratePool = [crate1Tpl, crate2Tpl].filter((t): t is PreparedTpl => Boolean(t));
   if (cratePool.length > 0) {
     [
       { x: -10.3, z: -18.0, yaw: 0.4 },
       { x: 10.2, z: -18.1, yaw: -0.6 },
-      { x: 13.2, z: 24.1, yaw: 0.9 },
-      { x: -13.9, z: 31.8, yaw: 0.2 },
-      { x: 13.9, z: 31.9, yaw: -0.3 },
-      { x: -13.4, z: 62.2, yaw: 0.7 },
-      { x: -15.6, z: 75.2, yaw: 1.1 },
-      { x: 15.5, z: 75.1, yaw: -0.8 },
+      { x: 18.2, z: 24.1, yaw: 0.9 },
+      { x: -19.2, z: 27.2, yaw: 0.2 },
+      { x: 19.2, z: 27.2, yaw: -0.3 },
+      { x: -10.2, z: 48.5, yaw: 0.7 },
+      { x: -32.8, z: 75.2, yaw: 1.1 },
+      { x: 32.8, z: 75.1, yaw: -0.8 },
     ].forEach((cr, idx) => {
       const inst = cratePool[idx % cratePool.length].root.clone(true);
       inst.scale.setScalar(1.18);

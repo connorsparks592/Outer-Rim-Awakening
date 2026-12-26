@@ -191,17 +191,17 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
       const cx = x + w * 0.5;
       const cy = y + h * 0.5;
 
-      // Sun-baked orange sandstone & apricot-ochre slab tones
-      const tone = (rand() - 0.5) * 26;
-      const warm = rand() * 16;
-      const baseR = Math.round(226 + tone * 0.8 + warm * 0.45);
-      const baseG = Math.round(132 + tone * 0.75 + warm * 0.25);
-      const baseB = Math.round(62 + tone * 0.5);
+      // Sun-baked pale desert sandstone & warm limestone slab tones matching new GLB buildings
+      const tone = (rand() - 0.5) * 18;
+      const warm = rand() * 10;
+      const baseR = Math.round(218 + tone * 0.5 + warm * 0.35);
+      const baseG = Math.round(204 + tone * 0.45 + warm * 0.25);
+      const baseB = Math.round(180 + tone * 0.4);
 
       const sg = cb.createLinearGradient(x, y, x + w, y + h);
-      sg.addColorStop(0, `rgb(${Math.min(248, baseR + 14)}, ${Math.min(182, baseG + 14)}, ${Math.min(118, baseB + 12)})`);
+      sg.addColorStop(0, `rgb(${Math.min(242, baseR + 12)}, ${Math.min(230, baseG + 12)}, ${Math.min(208, baseB + 10)})`);
       sg.addColorStop(0.55, `rgb(${baseR}, ${baseG}, ${baseB})`);
-      sg.addColorStop(1, `rgb(${Math.max(145, baseR - 22)}, ${Math.max(72, baseG - 18)}, ${Math.max(28, baseB - 12)})`);
+      sg.addColorStop(1, `rgb(${Math.max(168, baseR - 22)}, ${Math.max(154, baseG - 20)}, ${Math.max(132, baseB - 16)})`);
 
       const drawRoundedSlab = (ctx: CanvasRenderingContext2D, sx: number, sy: number, sw: number, sh: number, rad: number) => {
         ctx.beginPath();
@@ -330,11 +330,11 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   const [swSC, swS] = makeCanvas(512, 512);
 
   const swGrad = sw.createLinearGradient(0, 0, 0, 512);
-  swGrad.addColorStop(0.0, '#f2a860'); // Sun-lit apricot upper parapet plaster
-  swGrad.addColorStop(0.14, '#e5883e'); // Warm orange cornice band
-  swGrad.addColorStop(0.48, '#d8722c'); // Rich orange-sand Tatooine stucco
-  swGrad.addColorStop(0.78, '#b85822'); // Weathered ochre mid wall
-  swGrad.addColorStop(1.0, '#8e4018'); // Terracotta dusty plinth base
+  swGrad.addColorStop(0.0, '#eae0cf'); // Pale sun-bleached upper parapet plaster
+  swGrad.addColorStop(0.14, '#dfd3bf'); // Soft sand-beige cornice band
+  swGrad.addColorStop(0.48, '#d6c8b2'); // Natural sun-baked Tatooine plaster
+  swGrad.addColorStop(0.78, '#c8b8a0'); // Weathered warm desert stone mid wall
+  swGrad.addColorStop(1.0, '#baa88e'); // Natural dusty sandstone plinth base
   sw.fillStyle = swGrad;
   sw.fillRect(0, 0, 512, 512);
 
@@ -357,7 +357,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
     const r = 24 + rand() * 68;
     const mg = sw.createRadialGradient(px, py, 2, px, py, r);
     const light = rand() > 0.45;
-    mg.addColorStop(0, light ? 'rgba(255, 204, 146, 0.18)' : 'rgba(136, 58, 22, 0.16)');
+    mg.addColorStop(0, light ? 'rgba(245, 238, 224, 0.18)' : 'rgba(142, 126, 106, 0.16)');
     mg.addColorStop(1, 'rgba(0,0,0,0)');
     sw.fillStyle = mg;
     sw.fillRect(px - r, py - r, r * 2, r * 2);
@@ -379,9 +379,9 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
 
   // Subtle horizontal adobe courses & carved seam AO grooves
   for (let y = 0; y < 512; y += 64) {
-    sw.fillStyle = 'rgba(84, 58, 34, 0.18)';
+    sw.fillStyle = 'rgba(110, 96, 78, 0.18)';
     sw.fillRect(0, y, 512, 3);
-    sw.fillStyle = 'rgba(252, 238, 212, 0.12)';
+    sw.fillStyle = 'rgba(252, 246, 236, 0.12)';
     sw.fillRect(0, y + 3, 512, 2);
     swH.fillStyle = '#7e7e7e';
     swH.fillRect(0, y, 512, 2);
@@ -393,7 +393,7 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
     const py = 24 + rand() * 464;
     const rx = 14 + rand() * 32;
     const ry = 8 + rand() * 14;
-    sw.fillStyle = 'rgba(142, 66, 28, 0.28)';
+    sw.fillStyle = 'rgba(148, 134, 114, 0.26)';
     sw.beginPath();
     sw.ellipse(px, py, rx, ry, (rand() - 0.5) * 0.25, 0, Math.PI * 2);
     sw.fill();
@@ -411,23 +411,23 @@ export function createProceduralTextures(maxAnisotropy: number): TextureLibrary 
   for (let x = 18; x < 512; x += 38 + rand() * 32) {
     const len = 85 + rand() * 155;
     const drip = sw.createLinearGradient(0, 0, 0, len);
-    drip.addColorStop(0, 'rgba(116, 52, 22, 0.28)');
-    drip.addColorStop(1, 'rgba(116, 52, 22, 0)');
+    drip.addColorStop(0, 'rgba(132, 118, 98, 0.24)');
+    drip.addColorStop(1, 'rgba(132, 118, 98, 0)');
     sw.fillStyle = drip;
     sw.fillRect(x, 0, 8 + rand() * 14, len);
   }
 
   // Baked lower sand-splash gradient + fine stucco sand grain
   const dustWall = sw.createLinearGradient(0, 340, 0, 512);
-  dustWall.addColorStop(0, 'rgba(220, 120, 52, 0)');
-  dustWall.addColorStop(1, 'rgba(168, 76, 30, 0.36)');
+  dustWall.addColorStop(0, 'rgba(216, 200, 178, 0)');
+  dustWall.addColorStop(1, 'rgba(178, 160, 136, 0.32)');
   sw.fillStyle = dustWall;
   sw.fillRect(0, 340, 512, 172);
 
   for (let i = 0; i < 8500; i++) {
     const px = rand() * 512;
     const py = rand() * 512;
-    sw.fillStyle = rand() > 0.48 ? 'rgba(255, 204, 146, 0.12)' : 'rgba(132, 62, 26, 0.12)';
+    sw.fillStyle = rand() > 0.48 ? 'rgba(245, 238, 224, 0.14)' : 'rgba(138, 122, 102, 0.12)';
     sw.fillRect(px, py, 1.5 + rand() * 2, 1.5 + rand() * 2);
     const hv = 128 + Math.floor(rand() * 75);
     swH.fillStyle = `rgba(${hv},${hv},${hv},0.28)`;
