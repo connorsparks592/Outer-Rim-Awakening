@@ -35,6 +35,8 @@ export interface ModelManagerModalProps {
   onDuplicatePlacement: (id: string) => void;
   onDeletePlacement: (id: string) => void;
   onSnapPlacementToGround: (id: string) => void;
+  customCharacterName?: string | null;
+  onResetCharacterToDefault?: () => void;
 }
 
 const CLIP_ROLES: Array<{ key: GlbClipRole; label: string }> = [
@@ -95,6 +97,8 @@ export function ModelManagerModal({
   onDuplicatePlacement,
   onDeletePlacement,
   onSnapPlacementToGround,
+  customCharacterName,
+  onResetCharacterToDefault,
 }: ModelManagerModalProps) {
   const [tab, setTab] = useState<'library' | 'characters' | 'world'>('library');
   const [uploadCategory, setUploadCategory] = useState<GlbCategory>('character');
@@ -287,8 +291,29 @@ export function ModelManagerModal({
                   >
                     Load .fbx / .zip Pack
                   </button>
+                  {onResetCharacterToDefault && (
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={onResetCharacterToDefault}
+                      className="px-3 py-1.5 text-xs font-bold bg-red-950/90 hover:bg-red-800 disabled:opacity-50 border border-red-400/80 text-red-100 cursor-pointer"
+                    >
+                      Reset to Default
+                    </button>
+                  )}
                 </div>
-                <div className="text-[10px] text-amber-200/65 mt-2">
+                <div className="text-[10px] text-amber-200/75 mt-2">
+                  {customCharacterName ? (
+                    <span className="text-emerald-300 font-hud-mono">
+                      Active IndexedDB Character Override: {customCharacterName} (persists across reloads)
+                    </span>
+                  ) : (
+                    <span>
+                      No upload limit · Character .glb uploads save to IndexedDB &amp; swap immediately. Default skin: Stormtrooper.
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-amber-200/60 mt-1">
                   Supports binary/ASCII .fbx, .glb, and .zip animation packs (Mixamo, UE4, Blender). Zips unpack automatically and wire cleanly in Characters &amp; NPCs.
                 </div>
               </div>
@@ -396,15 +421,26 @@ export function ModelManagerModal({
                   <div className="text-xs font-bold text-amber-200">
                     {GLB_CHARACTER_SLOT_LABELS[activeSlot]}
                   </div>
-                  {slotCfg && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdateSlot(activeSlot, null)}
-                      className="px-2 py-1 text-[10px] bg-red-950/80 hover:bg-red-800 border border-red-500/70 text-red-100 cursor-pointer"
-                    >
-                      Reset to Built-In Rig
-                    </button>
-                  )}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeSlot === 'player' && onResetCharacterToDefault && (
+                      <button
+                        type="button"
+                        onClick={onResetCharacterToDefault}
+                        className="px-2 py-1 text-[10px] bg-amber-900/80 hover:bg-amber-800 border border-amber-400/70 text-amber-100 cursor-pointer"
+                      >
+                        Reset to Default
+                      </button>
+                    )}
+                    {slotCfg && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSlot(activeSlot, null)}
+                        className="px-2 py-1 text-[10px] bg-red-950/80 hover:bg-red-800 border border-red-500/70 text-red-100 cursor-pointer"
+                      >
+                        Reset to Built-In Rig
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div>

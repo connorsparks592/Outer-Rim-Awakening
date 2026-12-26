@@ -26,6 +26,14 @@ export default defineConfig(({command}) => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const srcDraco = path.resolve(
+            __dirname,
+            'node_modules/three/examples/jsm/libs/draco/gltf'
+          );
+          const distDraco = path.resolve(distDir, 'draco');
+          if (fs.existsSync(distDir) && fs.existsSync(srcDraco)) {
+            fs.cpSync(srcDraco, distDraco, {recursive: true, force: true});
+          }
         },
       },
     ],

@@ -1,10 +1,22 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinnedObject } from 'three/addons/utils/SkeletonUtils.js';
 import {
+  ACTIVE_CHARACTER_IDB_SLOT,
+  DEFAULT_CANTINA_GLB_ASSET_ID,
+  DEFAULT_PLAYER_GLB_ASSET_ID,
+  getGlbAssetUrl,
+  INDEXEDDB_PLAYER_ASSET_ID,
   loadGlbArrayBuffer,
+  loadSavedCharacterGlbRecord,
   parseExternalClipRef,
+  PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS,
+  PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS,
+  PERMANENT_DEFAULT_STORMTROOPER_URL,
+  type GlbCharacterSlot,
   type GlbClipRole,
   type GlbSlotAssignment,
   type GlbZonePlacement,
@@ -15,12 +27,37 @@ export interface ParsedModelBundle {
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
   format: 'glb' | 'fbx';
+  loadedFromIndexedDb?: boolean;
 }
 
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('./draco/');
+
 const loader = new GLTFLoader();
+loader.setCrossOrigin('anonymous');
+loader.setDRACOLoader(dracoLoader);
+loader.setMeshoptDecoder(MeshoptDecoder);
+
 const fbxLoader = new FBXLoader();
+fbxLoader.setCrossOrigin('anonymous');
 const gltfCache = new Map<string, Promise<ParsedModelBundle | null>>();
 const retargetedClipCache = new Map<string, THREE.AnimationClip>();
+const activeSlotObjectUrls = new Map<string, string>();
+
+export function revokeSlotObjectUrl(slot: string): void {
+  const prev = activeSlotObjectUrls.get(slot);
+  if (prev) {
+    URL.revokeObjectURL(prev);
+    activeSlotObjectUrls.delete(slot);
+  }
+}
+
+export function revokeAllGlbObjectUrls(): void {
+  for (const url of activeSlotObjectUrls.values()) {
+    URL.revokeObjectURL(url);
+  }
+  activeSlotObjectUrls.clear();
+}
 
 export interface GlbInspectResult {
   format: 'glb' | 'fbx';
@@ -64,6 +101,7 @@ export interface GlbCharacterInstance {
   bones: DetectedHumanoidBones;
   restRotations: Map<THREE.Object3D, THREE.Euler>;
   hasEmbeddedAnimations: boolean;
+  loadedFromIndexedDb: boolean;
   attachWeaponToHand: (weapon: GlbBlasterInstance | null) => boolean;
   updateAnimation: (
     dt: number,
@@ -167,6 +205,12 @@ function parseArrayBuffer(buffer: ArrayBuffer, filenameHint?: string): Promise<P
 export function clearGlbCache(assetId?: string): void {
   if (assetId) {
     gltfCache.delete(assetId);
+    gltfCache.delete(`player::${assetId}`);
+    if (assetId === INDEXEDDB_PLAYER_ASSET_ID || assetId === DEFAULT_PLAYER_GLB_ASSET_ID) {
+      gltfCache.delete(INDEXEDDB_PLAYER_ASSET_ID);
+      gltfCache.delete(`player::${INDEXEDDB_PLAYER_ASSET_ID}`);
+      gltfCache.delete(`player::${DEFAULT_PLAYER_GLB_ASSET_ID}`);
+    }
     for (const key of Array.from(retargetedClipCache.keys())) {
       if (key.includes(`::${assetId}::`) || key.startsWith(`${assetId}::`)) {
         retargetedClipCache.delete(key);
@@ -178,18 +222,125 @@ export function clearGlbCache(assetId?: string): void {
   }
 }
 
-export async function loadCachedGltf(assetId: string): Promise<ParsedModelBundle | null> {
-  const existing = gltfCache.get(assetId);
-  if (existing) return existing;
+async function loadBundleFromIndexedDbBuffer(
+  slotKey: string,
+  buffer: ArrayBuffer,
+  filenameHint?: string
+): Promise<ParsedModelBundle> {
+  const fmt = detectModelFormat(buffer, filenameHint);
+  if (fmt === 'fbx') {
+    return parseArrayBuffer(buffer, filenameHint);
+  }
+  revokeSlotObjectUrl(slotKey);
+  const blob = new Blob([buffer], { type: 'model/gltf-binary' });
+  const objectUrl = URL.createObjectURL(blob);
+  activeSlotObjectUrls.set(slotKey, objectUrl);
+  const gltf = await loader.loadAsync(objectUrl);
+  return {
+    scene: gltf.scene,
+    animations: gltf.animations ?? [],
+    format: 'glb',
+  };
+}
+
+export async function loadCachedGltf(
+  assetId: string,
+  opts?: { slot?: GlbCharacterSlot; forceReload?: boolean }
+): Promise<ParsedModelBundle | null> {
+  const isPlayerSlot = opts?.slot === 'player' || assetId === INDEXEDDB_PLAYER_ASSET_ID;
+  const cacheKey = isPlayerSlot ? `player::${assetId}` : assetId;
+
+  if (opts?.forceReload) {
+    gltfCache.delete(cacheKey);
+  } else {
+    const existing = gltfCache.get(cacheKey);
+    if (existing) return existing;
+  }
+
   const p = (async () => {
     try {
-      const buf = await loadGlbArrayBuffer(assetId);
-      if (!buf || buf.byteLength < 12) return null;
-      const bundle = await parseArrayBuffer(buf);
+      await MeshoptDecoder.ready;
+      let bundle: ParsedModelBundle | null = null;
+      let loadedFromIndexedDb = false;
+
+      if (isPlayerSlot) {
+        const savedRecord = await loadSavedCharacterGlbRecord();
+        if (savedRecord && savedRecord.arrayBuffer.byteLength >= 12) {
+          bundle = await loadBundleFromIndexedDbBuffer(
+            ACTIVE_CHARACTER_IDB_SLOT,
+            savedRecord.arrayBuffer,
+            savedRecord.meta.filename
+          );
+          loadedFromIndexedDb = true;
+        } else {
+          revokeSlotObjectUrl(ACTIVE_CHARACTER_IDB_SLOT);
+        }
+      }
+
+      if (!bundle) {
+        const primaryUrl =
+          assetId === INDEXEDDB_PLAYER_ASSET_ID
+            ? PERMANENT_DEFAULT_STORMTROOPER_URL
+            : await getGlbAssetUrl(assetId);
+        const isDefaultStormtrooper =
+          isPlayerSlot || assetId === DEFAULT_PLAYER_GLB_ASSET_ID;
+        const isDefaultCantina = assetId === DEFAULT_CANTINA_GLB_ASSET_ID;
+        const candidateUrls = Array.from(
+          new Set(
+            [
+              primaryUrl,
+              ...(isDefaultStormtrooper ? PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS : []),
+              ...(isDefaultCantina ? PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS : []),
+            ].filter((u): u is string => Boolean(u && typeof u === 'string'))
+          )
+        );
+
+        let lastErr: unknown = null;
+        for (const url of candidateUrls) {
+          try {
+            if (/\.fbx(?:$|\?)/i.test(url)) {
+              const group = await fbxLoader.loadAsync(url);
+              bundle = {
+                scene: group,
+                animations: Array.isArray(group.animations) ? group.animations : [],
+                format: 'fbx',
+              };
+            } else {
+              const gltf = await loader.loadAsync(url);
+              bundle = {
+                scene: gltf.scene,
+                animations: gltf.animations ?? [],
+                format: 'glb',
+              };
+            }
+            break;
+          } catch (err) {
+            lastErr = err;
+          }
+        }
+
+        if (!bundle) {
+          const buf = await loadGlbArrayBuffer(assetId);
+          if (buf && buf.byteLength >= 12) {
+            bundle = await parseArrayBuffer(buf);
+          } else {
+            if (lastErr) throw lastErr;
+            return null;
+          }
+        }
+      }
+
       bundle.animations = (bundle.animations ?? []).filter(
         (c) => c.duration > 0.01 && c.tracks.length > 0
       );
-      if (assetId === 'model_ue4_storm_trooper_rigged__game_ready') {
+
+      const hasUe4PelvisBone = Boolean(bundle.scene.getObjectByName('pelvis_01'));
+      const attachBakedTrooperClips =
+        (bundle.animations.length === 0 && hasUe4PelvisBone) ||
+        (!loadedFromIndexedDb &&
+          (assetId === DEFAULT_PLAYER_GLB_ASSET_ID ||
+            (isPlayerSlot && assetId === INDEXEDDB_PLAYER_ASSET_ID)));
+      if (attachBakedTrooperClips) {
         const existingNames = new Set(bundle.animations.map((c) => c.name));
         for (const bakedClip of createAllBakedStormtrooperClips()) {
           if (!existingNames.has(bakedClip.name)) {
@@ -197,21 +348,220 @@ export async function loadCachedGltf(assetId: string): Promise<ParsedModelBundle
           }
         }
       }
+      bundle.loadedFromIndexedDb = loadedFromIndexedDb;
       return bundle;
     } catch (err) {
       console.warn('[ModelLoader] Failed to load asset:', assetId, err);
-      gltfCache.delete(assetId);
+      gltfCache.delete(cacheKey);
       return null;
     }
   })();
-  gltfCache.set(assetId, p);
+  gltfCache.set(cacheKey, p);
   return p;
+}
+
+interface RawGltfJson {
+  scenes?: Array<{ nodes?: number[] }>;
+  scene?: number;
+  nodes?: Array<{
+    name?: string;
+    mesh?: number;
+    children?: number[];
+    matrix?: number[];
+    translation?: number[];
+    rotation?: number[];
+    scale?: number[];
+  }>;
+  meshes?: Array<{
+    primitives?: Array<{
+      mode?: number;
+      indices?: number;
+      attributes?: Record<string, number>;
+    }>;
+  }>;
+  accessors?: Array<{
+    count?: number;
+    min?: number[];
+    max?: number[];
+  }>;
+  skins?: Array<{ joints?: number[] }>;
+  animations?: Array<{ name?: string; channels?: unknown[] }>;
+}
+
+function inspectGlbJsonBytes(jsonBytes: Uint8Array): GlbInspectResult {
+  const jsonText = new TextDecoder('utf-8', { fatal: false }).decode(jsonBytes);
+  const gltf = JSON.parse(jsonText) as RawGltfJson;
+  const accessors = Array.isArray(gltf.accessors) ? gltf.accessors : [];
+  const meshes = Array.isArray(gltf.meshes) ? gltf.meshes : [];
+  const nodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
+
+  const getPrimitiveTriCount = (prim: { mode?: number; indices?: number; attributes?: Record<string, number> }): number => {
+    const mode = prim.mode ?? 4; // TRIANGLES
+    let vertCount = 0;
+    if (typeof prim.indices === 'number' && accessors[prim.indices]?.count) {
+      vertCount = accessors[prim.indices].count ?? 0;
+    } else if (typeof prim.attributes?.POSITION === 'number' && accessors[prim.attributes.POSITION]?.count) {
+      vertCount = accessors[prim.attributes.POSITION].count ?? 0;
+    }
+    if (mode === 4) return vertCount / 3;
+    if (mode === 5 || mode === 6) return Math.max(0, vertCount - 2);
+    return 0;
+  };
+
+  let triangles = 0;
+  const worldBox = new THREE.Box3();
+  const tmpBox = new THREE.Box3();
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpScale = new THREE.Vector3(1, 1, 1);
+  const localMat = new THREE.Matrix4();
+
+  const walkNode = (nodeIdx: number, parentMat: THREE.Matrix4, depth = 0) => {
+    if (depth > 64) return;
+    const node = nodes[nodeIdx];
+    if (!node) return;
+    const worldMat = parentMat.clone();
+    if (Array.isArray(node.matrix) && node.matrix.length === 16) {
+      localMat.fromArray(node.matrix);
+      worldMat.multiply(localMat);
+    } else if (node.translation || node.rotation || node.scale) {
+      tmpPos.set(node.translation?.[0] ?? 0, node.translation?.[1] ?? 0, node.translation?.[2] ?? 0);
+      tmpQuat.set(
+        node.rotation?.[0] ?? 0,
+        node.rotation?.[1] ?? 0,
+        node.rotation?.[2] ?? 0,
+        node.rotation?.[3] ?? 1
+      );
+      tmpScale.set(node.scale?.[0] ?? 1, node.scale?.[1] ?? 1, node.scale?.[2] ?? 1);
+      localMat.compose(tmpPos, tmpQuat, tmpScale);
+      worldMat.multiply(localMat);
+    }
+
+    if (typeof node.mesh === 'number' && meshes[node.mesh]) {
+      for (const prim of meshes[node.mesh].primitives ?? []) {
+        triangles += getPrimitiveTriCount(prim);
+        const posAccIdx = prim.attributes?.POSITION;
+        if (typeof posAccIdx === 'number' && accessors[posAccIdx]) {
+          const acc = accessors[posAccIdx];
+          if (Array.isArray(acc.min) && acc.min.length >= 3 && Array.isArray(acc.max) && acc.max.length >= 3) {
+            tmpBox.min.set(acc.min[0], acc.min[1], acc.min[2]);
+            tmpBox.max.set(acc.max[0], acc.max[1], acc.max[2]);
+            tmpBox.applyMatrix4(worldMat);
+            worldBox.union(tmpBox);
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(node.children)) {
+      for (const childIdx of node.children) {
+        walkNode(childIdx, worldMat, depth + 1);
+      }
+    }
+  };
+
+  const sceneList = Array.isArray(gltf.scenes) ? gltf.scenes : [];
+  const rootScene = sceneList[typeof gltf.scene === 'number' ? gltf.scene : 0];
+  const rootNodes = Array.isArray(rootScene?.nodes) ? rootScene.nodes : [];
+  if (rootNodes.length > 0) {
+    const idMat = new THREE.Matrix4();
+    for (const rn of rootNodes) {
+      walkNode(rn, idMat);
+    }
+  } else {
+    for (const mesh of meshes) {
+      for (const prim of mesh.primitives ?? []) {
+        triangles += getPrimitiveTriCount(prim);
+        const posAccIdx = prim.attributes?.POSITION;
+        if (typeof posAccIdx === 'number' && accessors[posAccIdx]) {
+          const acc = accessors[posAccIdx];
+          if (Array.isArray(acc.min) && acc.min.length >= 3 && Array.isArray(acc.max) && acc.max.length >= 3) {
+            tmpBox.min.set(acc.min[0], acc.min[1], acc.min[2]);
+            tmpBox.max.set(acc.max[0], acc.max[1], acc.max[2]);
+            worldBox.union(tmpBox);
+          }
+        }
+      }
+    }
+  }
+
+  const size = new THREE.Vector3(1, 1, 1);
+  if (!worldBox.isEmpty()) {
+    worldBox.getSize(size);
+  }
+
+  const boneSet = new Set<string>();
+  for (const skin of gltf.skins ?? []) {
+    for (const jointIdx of skin.joints ?? []) {
+      const jointName = nodes[jointIdx]?.name;
+      if (jointName) boneSet.add(jointName);
+    }
+  }
+
+  const clipNames = (gltf.animations ?? [])
+    .filter((a) => !a.channels || a.channels.length > 0)
+    .map((a, idx) => a.name || `Clip ${idx + 1}`);
+
+  return {
+    format: 'glb',
+    triangles: Math.max(0, Math.round(triangles)),
+    dimensions: [
+      Math.max(0.01, Math.round(size.x * 100) / 100),
+      Math.max(0.01, Math.round(size.y * 100) / 100),
+      Math.max(0.01, Math.round(size.z * 100) / 100),
+    ],
+    boneNames: Array.from(boneSet),
+    clipNames,
+  };
+}
+
+/**
+ * Inspects a .glb or .fbx Blob/File or ArrayBuffer without decoding 100+ MB of textures into RAM.
+ * For .glb files, reads only the 20-byte header + Chunk 0 JSON (< 2 MB even on a 130 MB Cantina GLB).
+ */
+export async function inspectModelFile(
+  input: Blob | ArrayBuffer,
+  filenameHint?: string
+): Promise<GlbInspectResult> {
+  if (input instanceof Blob) {
+    if (input.size >= 20) {
+      const headBuf = await input.slice(0, 20).arrayBuffer();
+      const headView = new DataView(headBuf);
+      const magic = headView.getUint32(0, true);
+      if (magic === 0x46546c67) {
+        const chunk0Len = headView.getUint32(12, true);
+        const chunk0Type = headView.getUint32(16, true);
+        if (chunk0Type === 0x4e4f534a && chunk0Len > 0 && 20 + chunk0Len <= input.size) {
+          const jsonBuf = await input.slice(20, 20 + chunk0Len).arrayBuffer();
+          return inspectGlbJsonBytes(new Uint8Array(jsonBuf));
+        }
+      }
+    }
+    const fullBuf = await input.arrayBuffer();
+    return inspectGlbArrayBuffer(fullBuf, filenameHint);
+  }
+  return inspectGlbArrayBuffer(input, filenameHint);
 }
 
 export async function inspectGlbArrayBuffer(
   buffer: ArrayBuffer,
   filenameHint?: string
 ): Promise<GlbInspectResult> {
+  if (buffer.byteLength >= 20) {
+    const view = new DataView(buffer);
+    if (view.getUint32(0, true) === 0x46546c67) {
+      const chunk0Len = view.getUint32(12, true);
+      const chunk0Type = view.getUint32(16, true);
+      if (chunk0Type === 0x4e4f534a && chunk0Len > 0 && 20 + chunk0Len <= buffer.byteLength) {
+        try {
+          return inspectGlbJsonBytes(new Uint8Array(buffer, 20, chunk0Len));
+        } catch {
+          // Fall through to full GLTFLoader parse if custom non-standard chunk
+        }
+      }
+    }
+  }
+
   const bundle = await parseArrayBuffer(buffer, filenameHint);
   let triangles = 0;
   const boneSet = new Set<string>();
@@ -264,56 +614,84 @@ export async function inspectGlbArrayBuffer(
  * - Prevents plastic mirror glare on clothes/stone downloaded from mixed exporters.
  * - Preserves skinning, textures, alpha cutouts, and double-sided cloaks safely.
  */
-function normalizeGlbMaterials(root: THREE.Object3D): void {
+function normalizeGlbMaterials(
+  root: THREE.Object3D,
+  opts?: { isInteriorShell?: boolean }
+): void {
+  const clonedByUuid = new Map<string, THREE.Material>();
+  const isInteriorShell = Boolean(opts?.isInteriorShell);
+
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = true;
+    const lowerName = (mesh.name || '').toLowerCase();
+    // Enclosed room shells (floor/walls/ceiling) shouldn't cast opaque sun shadows into the interior
+    const isShellSurface =
+      isInteriorShell &&
+      /(chao|solo|parede|teto|floor|wall|ceil|roof)/.test(lowerName);
+    mesh.castShadow = !isShellSurface;
     mesh.receiveShadow = true;
     mesh.frustumCulled = !(mesh as THREE.SkinnedMesh).isSkinnedMesh;
 
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const clonedMats = mats.map((m) => {
       if (!m) return m;
-      const clone = m.clone();
-      const std = clone as THREE.MeshStandardMaterial;
-      if (std.isMeshStandardMaterial) {
-        if (!std.metalnessMap && std.metalness < 0.35) {
-          std.roughness = Math.max(std.roughness, 0.58);
+      let clone = clonedByUuid.get(m.uuid);
+      if (!clone) {
+        clone = m.clone();
+        const std = clone as THREE.MeshStandardMaterial;
+        const phys = clone as THREE.MeshPhysicalMaterial;
+        let isTransmissiveGlass = false;
+
+        if (phys.isMeshPhysicalMaterial && phys.transmission > 0) {
+          // Neutralize KHR_materials_transmission to avoid an expensive extra full-scene render pass
+          // inside the 640x480 WebGLRenderTarget pipeline (which can stall or glitch WebGL/WebView).
+          isTransmissiveGlass = true;
+          phys.transmission = 0;
+          phys.thickness = 0;
+          phys.transparent = true;
+          phys.opacity = Math.min(phys.opacity > 0 ? phys.opacity : 0.55, 0.55);
+          phys.depthWrite = false;
         }
-        // Subtle safety so dark hair/robes don't clip to flat black
-        std.envMapIntensity = Math.min(std.envMapIntensity ?? 1, 0.85);
-      } else if ((clone as THREE.MeshPhongMaterial).isMeshPhongMaterial) {
-        const phong = clone as THREE.MeshPhongMaterial;
-        phong.shininess = Math.min(phong.shininess ?? 30, 26);
-        if (phong.specular) {
-          phong.specular.multiplyScalar(0.35);
+
+        if (std.isMeshStandardMaterial) {
+          if (!std.metalnessMap && std.metalness < 0.35) {
+            std.roughness = Math.max(std.roughness, 0.58);
+          }
+          // Subtle safety so dark hair/robes don't clip to flat black
+          std.envMapIntensity = Math.min(std.envMapIntensity ?? 1, 0.85);
+        } else if ((clone as THREE.MeshPhongMaterial).isMeshPhongMaterial) {
+          const phong = clone as THREE.MeshPhongMaterial;
+          phong.shininess = Math.min(phong.shininess ?? 30, 26);
+          if (phong.specular) {
+            phong.specular.multiplyScalar(0.35);
+          }
+          if (phong.map) {
+            phong.map.colorSpace = THREE.SRGBColorSpace;
+            phong.map.needsUpdate = true;
+          }
+        } else if ((clone as THREE.MeshLambertMaterial).isMeshLambertMaterial) {
+          const lamb = clone as THREE.MeshLambertMaterial;
+          if (lamb.map) {
+            lamb.map.colorSpace = THREE.SRGBColorSpace;
+            lamb.map.needsUpdate = true;
+          }
         }
-        if (phong.map) {
-          phong.map.colorSpace = THREE.SRGBColorSpace;
-          phong.map.needsUpdate = true;
+        if (!isTransmissiveGlass && std.transparent && std.opacity < 0.98) {
+          std.alphaTest = Math.max(std.alphaTest || 0, 0.05);
         }
-      } else if ((clone as THREE.MeshLambertMaterial).isMeshLambertMaterial) {
-        const lamb = clone as THREE.MeshLambertMaterial;
-        if (lamb.map) {
-          lamb.map.colorSpace = THREE.SRGBColorSpace;
-          lamb.map.needsUpdate = true;
+        if (
+          lowerName.includes('cape') ||
+          lowerName.includes('cloak') ||
+          lowerName.includes('robe') ||
+          lowerName.includes('cloth') ||
+          lowerName.includes('fabric') ||
+          lowerName.includes('leaf') ||
+          lowerName.includes('tarp')
+        ) {
+          clone.side = THREE.DoubleSide;
         }
-      }
-      if (std.transparent && std.opacity < 0.98) {
-        std.alphaTest = Math.max(std.alphaTest || 0, 0.05);
-      }
-      const lowerName = (mesh.name || '').toLowerCase();
-      if (
-        lowerName.includes('cape') ||
-        lowerName.includes('cloak') ||
-        lowerName.includes('robe') ||
-        lowerName.includes('cloth') ||
-        lowerName.includes('fabric') ||
-        lowerName.includes('leaf') ||
-        lowerName.includes('tarp')
-      ) {
-        clone.side = THREE.DoubleSide;
+        clonedByUuid.set(m.uuid, clone);
       }
       return clone;
     });
@@ -849,9 +1227,10 @@ export async function createGlbCharacterRigInstance(
   assetId: string,
   slotCfg: GlbSlotAssignment,
   blobShadowTex: THREE.CanvasTexture,
-  targetBaseHeight = 1.78
+  targetBaseHeight = 1.78,
+  opts?: { slot?: GlbCharacterSlot; forceReload?: boolean }
 ): Promise<GlbCharacterInstance | null> {
-  const gltf = await loadCachedGltf(assetId);
+  const gltf = await loadCachedGltf(assetId, opts);
   if (!gltf) return null;
 
   const group = new THREE.Group();
@@ -1638,6 +2017,7 @@ export async function createGlbCharacterRigInstance(
     bones,
     restRotations,
     hasEmbeddedAnimations: clips.length > 0,
+    loadedFromIndexedDb: Boolean(gltf.loadedFromIndexedDb),
     attachWeaponToHand,
     updateAnimation,
     applySlotTransform,
@@ -1771,8 +2151,15 @@ export async function createGlbStaticInstance(
 
   const group = new THREE.Group();
   const innerRoot = new THREE.Group();
-  const cloned = cloneSkinnedObject(gltf.scene);
-  normalizeGlbMaterials(cloned);
+  let hasSkinned = false;
+  gltf.scene.traverse((obj) => {
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) hasSkinned = true;
+  });
+  const cloned = hasSkinned ? cloneSkinnedObject(gltf.scene) : gltf.scene.clone(true);
+  const isInteriorShell =
+    placement.assetId === DEFAULT_CANTINA_GLB_ASSET_ID ||
+    (placement.zone === 'cantina' && !placement.collidable);
+  normalizeGlbMaterials(cloned, { isInteriorShell });
   innerRoot.add(cloned);
   group.add(innerRoot);
 
@@ -1829,11 +2216,17 @@ export async function createGlbStaticInstance(
     },
     dispose() {
       mixer?.stopAllAction();
+      const disposedMats = new Set<THREE.Material>();
       cloned.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (m.isMesh && m.material) {
           const mats = Array.isArray(m.material) ? m.material : [m.material];
-          mats.forEach((mat) => mat?.dispose?.());
+          mats.forEach((mat) => {
+            if (mat && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose?.();
+            }
+          });
         }
       });
     },

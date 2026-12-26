@@ -11,9 +11,6 @@ export interface ExtractZipPackResult {
   skippedTooLargeCount: number;
 }
 
-const MAX_SINGLE_ENTRY_BYTES = 80 * 1024 * 1024;
-const MAX_TOTAL_PACK_BYTES = 512 * 1024 * 1024;
-
 export function isZipArchiveFile(file: File, headBytes?: Uint8Array): boolean {
   if (/\.zip$/i.test(file.name)) return true;
   if (headBytes && headBytes.length >= 4) {
@@ -50,8 +47,7 @@ export async function extractModelFilesFromZip(
   }
 
   let skippedNonModelCount = 0;
-  let skippedTooLargeCount = 0;
-  let totalDecompressed = 0;
+  const skippedTooLargeCount = 0;
 
   const rawFiles = await new Promise<Record<string, Uint8Array>>((resolve, reject) => {
     unzip(
@@ -73,15 +69,7 @@ export async function extractModelFilesFromZip(
             skippedNonModelCount += 1;
             return false;
           }
-          if (info.originalSize > MAX_SINGLE_ENTRY_BYTES) {
-            skippedTooLargeCount += 1;
-            return false;
-          }
-          if (totalDecompressed + info.originalSize > MAX_TOTAL_PACK_BYTES) {
-            skippedTooLargeCount += 1;
-            return false;
-          }
-          totalDecompressed += info.originalSize;
+          void info.originalSize;
           return true;
         },
       },

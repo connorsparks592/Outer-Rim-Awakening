@@ -257,16 +257,40 @@ async function startServer() {
   const ensureModelsDir = () => {
     if (!fs.existsSync(modelsDir)) fs.mkdirSync(modelsDir, { recursive: true });
   };
-  const syncDistModels = () => {
-    if (fs.existsSync(path.resolve(__dirname, 'dist')) && fs.existsSync(modelsDir)) {
-      try {
-        fs.cpSync(modelsDir, distModelsDir, { recursive: true, force: true });
-      } catch {
-        // non-fatal mirror warning ignored
+  const syncDistModels = (onlyFilename?: string) => {
+    const distRoot = path.resolve(__dirname, 'dist');
+    if (!fs.existsSync(distRoot) || !fs.existsSync(modelsDir)) return;
+    try {
+      if (!fs.existsSync(distModelsDir)) fs.mkdirSync(distModelsDir, { recursive: true });
+      const distManifest = path.join(distModelsDir, 'manifest.json');
+      if (fs.existsSync(manifestPath)) {
+        fs.copyFileSync(manifestPath, distManifest);
       }
+      if (onlyFilename) {
+        const srcFile = path.join(modelsDir, onlyFilename);
+        const dstFile = path.join(distModelsDir, onlyFilename);
+        if (fs.existsSync(srcFile)) {
+          fs.copyFileSync(srcFile, dstFile);
+        }
+        return;
+      }
+      for (const f of fs.readdirSync(modelsDir)) {
+        if (f.startsWith('.tmp_upload_')) continue;
+        const srcFile = path.join(modelsDir, f);
+        const dstFile = path.join(distModelsDir, f);
+        const srcStat = fs.statSync(srcFile);
+        if (!srcStat.isFile()) continue;
+        if (fs.existsSync(dstFile)) {
+          const dstStat = fs.statSync(dstFile);
+          if (dstStat.size === srcStat.size && dstStat.mtimeMs >= srcStat.mtimeMs - 5) continue;
+        }
+        fs.copyFileSync(srcFile, dstFile);
+      }
+    } catch {
+      // non-fatal mirror warning ignored
     }
   };
-  const isModelExt = (name: string): boolean => /\.(glb|fbx)$/i.test(name);
+  const isModelExt = (name: string): boolean => !name.startsWith('.tmp_upload_') && /\.(glb|fbx)$/i.test(name);
   const safeModelFilename = (raw: string, fallbackExt: '.glb' | '.fbx' = '.glb'): string => {
     const cleanRaw = path.basename(raw || `model${fallbackExt}`);
     const ext = /\.fbx$/i.test(cleanRaw) ? '.fbx' : /\.glb$/i.test(cleanRaw) ? '.glb' : fallbackExt;
@@ -321,10 +345,11 @@ async function startServer() {
       const isFbx = /\.fbx$/i.test(file);
       const baseName = file.replace(/\.(glb|fbx)$/i, '');
       const isCharName = /trooper|character|rigged|player|npc|droid/i.test(baseName);
+      const isBuildingName = /cantina|palace|building|interior|arena|spaceport/i.test(baseName);
       assets.push({
         id: `model_${baseName}`,
         name: baseName.replace(/[_-]+/g, ' '),
-        category: isFbx ? 'animation' : isCharName ? 'character' : 'prop',
+        category: isFbx ? 'animation' : isCharName ? 'character' : isBuildingName ? 'building' : 'prop',
         format: isFbx ? 'fbx' : 'glb',
         source: 'bundled',
         url: `./models/${file}`,
@@ -340,7 +365,7 @@ async function startServer() {
     }
     const cleanAssetsRaw = assets.filter((a) => {
       const f = path.basename(a.filename || a.url || '');
-      return Boolean(f && fs.existsSync(path.join(modelsDir, f)));
+      return Boolean(f && !f.startsWith('.tmp_upload_') && fs.existsSync(path.join(modelsDir, f)));
     });
     // Deduplicate by id, keeping the richer metadata entry (bones/clips/triangles)
     const dedupMap = new Map<string, DiskManifest['assets'][number]>();
@@ -367,14 +392,127 @@ async function startServer() {
     }
     return result;
   };
-  const writeDiskManifest = (m: DiskManifest) => {
+  const writeDiskManifest = (m: DiskManifest, changedModelFilename?: string) => {
     ensureModelsDir();
     fs.writeFileSync(manifestPath, JSON.stringify(m, null, 2), 'utf8');
-    syncDistModels();
+    syncDistModels(changedModelFilename);
   };
 
-  // Serve permanent project models cleanly in both dev and production
+  const detectModelMagic = (head: Buffer): { ok: boolean; isGlb: boolean; detectedExt: '.glb' | '.fbx' } => {
+    if (head.length < 16) return { ok: false, isGlb: false, detectedExt: '.glb' };
+    const isGlb = head.readUInt32LE(0) === 0x46546c67;
+    const isBinaryFbx = head.subarray(0, 18).toString('ascii') === 'Kaydara FBX Binary';
+    const headText = !isGlb && !isBinaryFbx ? head.subarray(0, Math.min(2048, head.length)).toString('utf8') : '';
+    const isAsciiFbx = !isGlb && !isBinaryFbx && (/^;\s*FBX\s+/m.test(headText) || headText.includes('FBXHeaderExtension'));
+    return {
+      ok: isGlb || isBinaryFbx || isAsciiFbx,
+      isGlb,
+      detectedExt: isGlb ? '.glb' : '.fbx',
+    };
+  };
+
+  const commitUploadedModel = (
+    metaIn: Record<string, unknown>,
+    detectedExt: '.glb' | '.fbx',
+    isGlb: boolean,
+    sizeBytes: number,
+    writeDestFile: (destPath: string) => void
+  ) => {
+    ensureModelsDir();
+    const requestedName = typeof metaIn.filename === 'string' ? metaIn.filename : `model${detectedExt}`;
+    let filename = safeModelFilename(requestedName, detectedExt);
+    let dest = resolveSafeModelFile(filename);
+    if (!dest) {
+      throw new Error('Invalid filename.');
+    }
+    if (fs.existsSync(dest)) {
+      const stem = filename.replace(/\.(glb|fbx)$/i, '');
+      const ext = /\.fbx$/i.test(filename) ? '.fbx' : '.glb';
+      filename = `${stem}_${Date.now().toString(36).slice(-4)}${ext}`;
+      dest = resolveSafeModelFile(filename)!;
+    }
+    // Read manifest BEFORE placing file so auto-discovery doesn't insert a duplicate stub
+    const manifest = readDiskManifest();
+    writeDestFile(dest);
+
+    const allowedCats = ['character', 'prop', 'building', 'animation'] as const;
+    const cat =
+      typeof metaIn.category === 'string' && (allowedCats as readonly string[]).includes(metaIn.category)
+        ? (metaIn.category as 'character' | 'prop' | 'building' | 'animation')
+        : isGlb
+        ? 'character'
+        : 'animation';
+
+    const dimsRaw = Array.isArray(metaIn.dimensions) ? metaIn.dimensions : [1, 1, 1];
+    const stemName = filename.replace(/\.(glb|fbx)$/i, '');
+    const asset = {
+      id: `model_${stemName}`,
+      name: typeof metaIn.name === 'string' && metaIn.name.trim() ? metaIn.name.trim().slice(0, 80) : stemName,
+      category: cat,
+      format: (isGlb ? 'glb' : 'fbx') as 'glb' | 'fbx',
+      source: 'bundled' as const,
+      url: `./models/${filename}`,
+      filename,
+      sizeBytes,
+      addedAt: Date.now(),
+      triangles: typeof metaIn.triangles === 'number' && Number.isFinite(metaIn.triangles) ? Math.max(0, Math.round(metaIn.triangles)) : 0,
+      dimensions: [
+        Number(dimsRaw[0]) || 1,
+        Number(dimsRaw[1]) || 1,
+        Number(dimsRaw[2]) || 1,
+      ] as [number, number, number],
+      boneNames: Array.isArray(metaIn.boneNames) ? metaIn.boneNames.filter((b): b is string => typeof b === 'string').slice(0, 200) : [],
+      clipNames: Array.isArray(metaIn.clipNames) ? metaIn.clipNames.filter((c): c is string => typeof c === 'string').slice(0, 64) : [],
+    };
+    manifest.assets = manifest.assets.filter(
+      (a) => a.id !== asset.id && path.basename(a.filename || a.url || '') !== filename
+    );
+    manifest.assets.unshift(asset);
+    writeDiskManifest(manifest, filename);
+    return { asset, manifest };
+  };
+
+  interface ChunkedUploadSession {
+    tmpPath: string;
+    metaIn: Record<string, unknown>;
+    expectedSize: number;
+    receivedBytes: number;
+    isGlb: boolean;
+    detectedExt: '.glb' | '.fbx';
+    updatedAt: number;
+  }
+  const activeChunkUploads = new Map<string, ChunkedUploadSession>();
+  const cleanupStaleChunkUploads = () => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    activeChunkUploads.forEach((sess, id) => {
+      if (sess.updatedAt < cutoff) {
+        try {
+          if (fs.existsSync(sess.tmpPath)) fs.unlinkSync(sess.tmpPath);
+        } catch {
+          // ignore
+        }
+        activeChunkUploads.delete(id);
+      }
+    });
+    if (fs.existsSync(modelsDir)) {
+      for (const f of fs.readdirSync(modelsDir)) {
+        if (!f.startsWith('.tmp_upload_')) continue;
+        const p = path.join(modelsDir, f);
+        try {
+          if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  // Serve permanent project models + Three.js Draco glTF decoders cleanly in both dev and production
   app.use('/models', express.static(modelsDir));
+  const dracoGltfDir = path.resolve(__dirname, 'node_modules', 'three', 'examples', 'jsm', 'libs', 'draco', 'gltf');
+  if (fs.existsSync(dracoGltfDir)) {
+    app.use('/draco', express.static(dracoGltfDir));
+  }
 
   app.get('/api/models', (_req, res) => {
     try {
@@ -384,25 +522,142 @@ async function startServer() {
     }
   });
 
+  app.post('/api/models/upload/init', (req, res) => {
+    try {
+      cleanupStaleChunkUploads();
+      ensureModelsDir();
+      const body = (req.body ?? {}) as { totalSize?: number; meta?: Record<string, unknown> };
+      const totalSize = Number(body.totalSize || 0);
+      if (!Number.isFinite(totalSize) || totalSize < 16) {
+        res.status(400).json({ error: 'Empty or truncated 3D model file.' });
+        return;
+      }
+      const uploadId = crypto.randomUUID();
+      const tmpPath = path.join(modelsDir, `.tmp_upload_${uploadId}`);
+      fs.writeFileSync(tmpPath, Buffer.alloc(0));
+      activeChunkUploads.set(uploadId, {
+        tmpPath,
+        metaIn: body.meta && typeof body.meta === 'object' ? body.meta : {},
+        expectedSize: totalSize,
+        receivedBytes: 0,
+        isGlb: true,
+        detectedExt: '.glb',
+        updatedAt: Date.now(),
+      });
+      res.json({ ok: true, uploadId });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to initialize model upload.' });
+    }
+  });
+
+  app.post(
+    '/api/models/upload/chunk/:uploadId',
+    express.raw({ type: ['application/octet-stream', 'model/gltf-binary', 'application/x-fbx'], limit: '16mb' }),
+    (req, res) => {
+      const uploadId = String(req.params.uploadId || '');
+      const sess = activeChunkUploads.get(uploadId);
+      if (!sess) {
+        res.status(404).json({ error: 'Upload session not found or expired.' });
+        return;
+      }
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (buf.length === 0) {
+          res.status(400).json({ error: 'Empty upload chunk.' });
+          return;
+        }
+        if (sess.receivedBytes === 0) {
+          const magic = detectModelMagic(buf);
+          if (!magic.ok) {
+            try {
+              if (fs.existsSync(sess.tmpPath)) fs.unlinkSync(sess.tmpPath);
+            } catch {
+              // ignore
+            }
+            activeChunkUploads.delete(uploadId);
+            res.status(400).json({ error: 'Unsupported 3D file (must be a valid .glb or .fbx binary/ASCII file).' });
+            return;
+          }
+          sess.isGlb = magic.isGlb;
+          sess.detectedExt = magic.detectedExt;
+        }
+        fs.appendFileSync(sess.tmpPath, buf);
+        sess.receivedBytes += buf.length;
+        sess.updatedAt = Date.now();
+        res.json({ ok: true, receivedBytes: sess.receivedBytes });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to write upload chunk.' });
+      }
+    }
+  );
+
+  app.post('/api/models/upload/complete/:uploadId', (req, res) => {
+    const uploadId = String(req.params.uploadId || '');
+    const sess = activeChunkUploads.get(uploadId);
+    if (!sess) {
+      res.status(404).json({ error: 'Upload session not found or expired.' });
+      return;
+    }
+    try {
+      if (!fs.existsSync(sess.tmpPath)) {
+        activeChunkUploads.delete(uploadId);
+        res.status(400).json({ error: 'Uploaded temp file missing.' });
+        return;
+      }
+      const stat = fs.statSync(sess.tmpPath);
+      if (stat.size < 16 || stat.size !== sess.expectedSize) {
+        fs.unlinkSync(sess.tmpPath);
+        activeChunkUploads.delete(uploadId);
+        res.status(400).json({
+          error: `Upload size mismatch (${stat.size} of ${sess.expectedSize} bytes received).`,
+        });
+        return;
+      }
+      const result = commitUploadedModel(sess.metaIn, sess.detectedExt, sess.isGlb, stat.size, (destPath) => {
+        fs.renameSync(sess.tmpPath, destPath);
+      });
+      activeChunkUploads.delete(uploadId);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      try {
+        if (fs.existsSync(sess.tmpPath)) fs.unlinkSync(sess.tmpPath);
+      } catch {
+        // ignore
+      }
+      activeChunkUploads.delete(uploadId);
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to finalize 3D model upload.' });
+    }
+  });
+
+  app.delete('/api/models/upload/chunk/:uploadId', (req, res) => {
+    const uploadId = String(req.params.uploadId || '');
+    const sess = activeChunkUploads.get(uploadId);
+    if (sess) {
+      try {
+        if (fs.existsSync(sess.tmpPath)) fs.unlinkSync(sess.tmpPath);
+      } catch {
+        // ignore
+      }
+      activeChunkUploads.delete(uploadId);
+    }
+    res.json({ ok: true });
+  });
+
   app.post(
     '/api/models/upload',
-    express.raw({ type: ['application/octet-stream', 'model/gltf-binary', 'application/x-fbx'], limit: '80mb' }),
+    express.raw({ type: ['application/octet-stream', 'model/gltf-binary', 'application/x-fbx'], limit: '2gb' }),
     (req, res) => {
       try {
         const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        const magic = detectModelMagic(buf);
         if (buf.length < 16) {
           res.status(400).json({ error: 'Empty or truncated 3D model file.' });
           return;
         }
-        const isGlb = buf.readUInt32LE(0) === 0x46546c67;
-        const isBinaryFbx = buf.subarray(0, 18).toString('ascii') === 'Kaydara FBX Binary';
-        const headText = !isGlb && !isBinaryFbx ? buf.subarray(0, Math.min(2048, buf.length)).toString('utf8') : '';
-        const isAsciiFbx = !isGlb && !isBinaryFbx && (/^;\s*FBX\s+/m.test(headText) || headText.includes('FBXHeaderExtension'));
-        if (!isGlb && !isBinaryFbx && !isAsciiFbx) {
+        if (!magic.ok) {
           res.status(400).json({ error: 'Unsupported 3D file (must be a valid .glb or .fbx binary/ASCII file).' });
           return;
         }
-        const detectedExt: '.glb' | '.fbx' = isGlb ? '.glb' : '.fbx';
         const rawHeader = typeof req.headers['x-model-meta'] === 'string' ? req.headers['x-model-meta'] : '{}';
         let metaIn: Record<string, unknown> = {};
         try {
@@ -410,60 +665,10 @@ async function startServer() {
         } catch {
           metaIn = {};
         }
-        ensureModelsDir();
-        const requestedName = typeof metaIn.filename === 'string' ? metaIn.filename : `model${detectedExt}`;
-        let filename = safeModelFilename(requestedName, detectedExt);
-        let dest = resolveSafeModelFile(filename);
-        if (!dest) {
-          res.status(400).json({ error: 'Invalid filename.' });
-          return;
-        }
-        // Deduplicate filename if a different model already uses it
-        if (fs.existsSync(dest)) {
-          const stem = filename.replace(/\.(glb|fbx)$/i, '');
-          const ext = /\.fbx$/i.test(filename) ? '.fbx' : '.glb';
-          filename = `${stem}_${Date.now().toString(36).slice(-4)}${ext}`;
-          dest = resolveSafeModelFile(filename)!;
-        }
-        // Read manifest BEFORE writing file so auto-discovery doesn't insert a duplicate stub
-        const manifest = readDiskManifest();
-        fs.writeFileSync(dest, buf);
-
-        const allowedCats = ['character', 'prop', 'building', 'animation'] as const;
-        const cat =
-          typeof metaIn.category === 'string' && (allowedCats as readonly string[]).includes(metaIn.category)
-            ? (metaIn.category as 'character' | 'prop' | 'building' | 'animation')
-            : isGlb
-            ? 'character'
-            : 'animation';
-
-        const dimsRaw = Array.isArray(metaIn.dimensions) ? metaIn.dimensions : [1, 1, 1];
-        const stemName = filename.replace(/\.(glb|fbx)$/i, '');
-        const asset = {
-          id: `model_${stemName}`,
-          name: typeof metaIn.name === 'string' && metaIn.name.trim() ? metaIn.name.trim().slice(0, 80) : stemName,
-          category: cat,
-          format: (isGlb ? 'glb' : 'fbx') as 'glb' | 'fbx',
-          source: 'bundled' as const,
-          url: `./models/${filename}`,
-          filename,
-          sizeBytes: buf.length,
-          addedAt: Date.now(),
-          triangles: typeof metaIn.triangles === 'number' && Number.isFinite(metaIn.triangles) ? Math.max(0, Math.round(metaIn.triangles)) : 0,
-          dimensions: [
-            Number(dimsRaw[0]) || 1,
-            Number(dimsRaw[1]) || 1,
-            Number(dimsRaw[2]) || 1,
-          ] as [number, number, number],
-          boneNames: Array.isArray(metaIn.boneNames) ? metaIn.boneNames.filter((b): b is string => typeof b === 'string').slice(0, 200) : [],
-          clipNames: Array.isArray(metaIn.clipNames) ? metaIn.clipNames.filter((c): c is string => typeof c === 'string').slice(0, 64) : [],
-        };
-        manifest.assets = manifest.assets.filter(
-          (a) => a.id !== asset.id && path.basename(a.filename || a.url || '') !== filename
-        );
-        manifest.assets.unshift(asset);
-        writeDiskManifest(manifest);
-        res.json({ ok: true, asset, manifest });
+        const result = commitUploadedModel(metaIn, magic.detectedExt, magic.isGlb, buf.length, (destPath) => {
+          fs.writeFileSync(destPath, buf);
+        });
+        res.json({ ok: true, ...result });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save 3D model file.' });
       }

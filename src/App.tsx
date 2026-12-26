@@ -224,12 +224,22 @@ import type {
 import { MenuModal } from './components/MenuModal';
 import { ModelManagerModal, type ModelUploadWireTarget } from './components/ModelManagerModal';
 import {
+  ACTIVE_CHARACTER_IDB_SLOT,
+  clearSavedCharacterGlb,
+  DEFAULT_BUNDLED_MANIFEST,
+  DEFAULT_CANTINA_GLB_ASSET_ID,
+  DEFAULT_CANTINA_PLACEMENT_ID,
+  DEFAULT_PLAYER_GLB_ASSET_ID,
   deleteGlbAsset,
   encodeExternalClipRef,
   fetchPermanentModels,
+  INDEXEDDB_PLAYER_ASSET_ID,
+  isCantinaShellReplacementPlacement,
   loadGlbManifest,
+  loadSavedCharacterGlbRecord,
   makeGlbId,
   saveGlbManifest,
+  storeGlbModel,
   updateGlbAssetCategory,
   uploadPermanentGlbAsset,
   type GlbAssetMeta,
@@ -245,8 +255,10 @@ import {
   clearGlbCache,
   createGlbCharacterRigInstance,
   createGlbStaticInstance,
-  inspectGlbArrayBuffer,
+  inspectModelFile,
   loadE11BlasterInstance,
+  revokeAllGlbObjectUrls,
+  revokeSlotObjectUrl,
   type GlbBlasterInstance,
   type GlbCharacterInstance,
   type GlbStaticInstance,
@@ -370,8 +382,8 @@ export const ZONES: Record<ZoneId, ZoneDef> = {
     id: 'cantina',
     name: "Chalmun's Cantina",
     subtitle: 'Mos Eisley · Spacer Lounge',
-    spawnPos: [0, 0, 5.5],
-    spawnYaw: Math.PI,
+    spawnPos: [-2.0, 0, -6.5],
+    spawnYaw: 0,
     skyColor: 0x1e1610,
     fogType: 'exp2',
     fogColor: 0x221912,
@@ -498,10 +510,10 @@ export const NPCS: Record<string, NpcDef> = {
     name: 'WA-7 "Copper"',
     title: 'Cantina Bartender Droid',
     zone: 'cantina',
-    pos: [0, 0, -0.4],
-    yaw: 0,
+    pos: [-2.0, 0, -3.6],
+    yaw: Math.PI,
     voicePitch: 520,
-    interactRadius: 4.1,
+    interactRadius: 4.2,
     nodes: {
       start_0: {
         text: 'Optical sensors detect a capable scoundrel. Dune Raiders led by Captain Skar hijacked my freighter shipment out past the moisture vaporators. Bring back my Hyperdrive Coil and 350 Credits are yours.',
@@ -549,8 +561,8 @@ export const NPCS: Record<string, NpcDef> = {
     name: 'Vex Talon',
     title: 'Hooded Bounty Hunter',
     zone: 'cantina',
-    pos: [-8.6, 0, -4.6],
-    yaw: Math.PI * 0.35,
+    pos: [-6.2, 0, -6.2],
+    yaw: Math.PI * 0.25,
     voicePitch: 210,
     interactRadius: 3.4,
     nodes: {
@@ -572,7 +584,7 @@ export const NPCS: Record<string, NpcDef> = {
     name: 'Sector Holo-Terminal',
     title: 'Mos Eisley Tactical Uplink',
     zone: 'cantina',
-    pos: [8.4, 0, -4.5],
+    pos: [5.2, 0, -6.2],
     yaw: -Math.PI * 0.35,
     voicePitch: 680,
     interactRadius: 3.4,
@@ -2277,6 +2289,7 @@ export default function App() {
   const [glbUploading, setGlbUploading] = useState(false);
   const [glbUploadStatus, setGlbUploadStatus] = useState<string | null>(null);
   const [glbError, setGlbError] = useState<string | null>(null);
+  const [customCharOverrideName, setCustomCharOverrideName] = useState<string | null>(null);
   const firstPersonRef = useRef(firstPerson);
   const [touchKnob, setTouchKnob] = useState<{ x: number; y: number; active: boolean }>({
     x: 0,
@@ -2489,7 +2502,7 @@ export default function App() {
     setFirstPersonFlag?: (fp: boolean) => void;
     restoreFirstPersonPreference?: (fp: boolean) => void;
     setXbox360Lighting?: (enabled: boolean) => void;
-    syncGlbPlayer?: (cfg: GlbSlotAssignment | null) => void;
+    syncGlbPlayer?: (cfg: GlbSlotAssignment | null, opts?: { forceReload?: boolean }) => void;
     syncGlbNpcRole?: (slot: GlbCharacterSlot, cfg: GlbSlotAssignment | null) => void;
     syncGlbPlacements?: (placements: GlbZonePlacement[]) => void;
     getPlayerFrontSpawn?: () => { x: number; y: number; z: number; yawDeg: number; zone: ZoneId };
@@ -3312,26 +3325,64 @@ export default function App() {
     });
   }, []);
 
-  // Load permanent project GLB models & manifest (public/models/manifest.json) on mount
+  // Load permanent project GLB models & check IndexedDB binary override on mount
   useEffect(() => {
     let active = true;
-    void fetchPermanentModels().then((payload) => {
-      if (!active) return;
-      setGlbAssets(payload.assets);
-      const nextManifest: GlbManifest = {
-        slots: payload.slots,
-        placements: payload.placements,
-      };
-      glbManifestRef.current = nextManifest;
-      setGlbManifest(nextManifest);
-      engineBridgeRef.current.syncGlbPlayer?.(nextManifest.slots.player ?? null);
-      (Object.keys(nextManifest.slots) as GlbCharacterSlot[]).forEach((slot) => {
-        if (slot !== 'player') {
-          engineBridgeRef.current.syncGlbNpcRole?.(slot, nextManifest.slots[slot] ?? null);
+    void Promise.all([fetchPermanentModels(), loadSavedCharacterGlbRecord()]).then(
+      ([payload, savedIdbRecord]) => {
+        if (!active) return;
+        let nextAssets = payload.assets;
+        const nextSlots = { ...payload.slots };
+
+        if (savedIdbRecord && savedIdbRecord.arrayBuffer.byteLength >= 12) {
+          const overrideName =
+            savedIdbRecord.meta.name ||
+            savedIdbRecord.meta.filename?.replace(/\.(glb|fbx)$/i, '') ||
+            'Custom Character';
+          setCustomCharOverrideName(overrideName);
+
+          const idbAsset: GlbAssetMeta = {
+            id: INDEXEDDB_PLAYER_ASSET_ID,
+            name: `${overrideName} (Saved in IndexedDB)`,
+            category: 'character',
+            format: savedIdbRecord.meta.format ?? 'glb',
+            source: 'upload',
+            filename: savedIdbRecord.meta.filename || 'custom_character.glb',
+            sizeBytes: savedIdbRecord.arrayBuffer.byteLength,
+            addedAt: savedIdbRecord.meta.updatedAt || Date.now(),
+            triangles: savedIdbRecord.meta.triangles ?? 0,
+            dimensions: savedIdbRecord.meta.dimensions ?? [1, 1.78, 1],
+            boneNames: savedIdbRecord.meta.boneNames ?? [],
+            clipNames: savedIdbRecord.meta.clipNames ?? [],
+          };
+          nextAssets = [idbAsset, ...nextAssets.filter((a) => a.id !== INDEXEDDB_PLAYER_ASSET_ID)];
+          nextSlots.player = {
+            assetId: INDEXEDDB_PLAYER_ASSET_ID,
+            scale: 1,
+            yOffset: 0,
+            yawOffsetDeg: 0,
+            clipMap: {},
+          };
+        } else {
+          setCustomCharOverrideName(null);
         }
-      });
-      engineBridgeRef.current.syncGlbPlacements?.(nextManifest.placements);
-    });
+
+        setGlbAssets(nextAssets);
+        const nextManifest: GlbManifest = {
+          slots: nextSlots,
+          placements: payload.placements,
+        };
+        glbManifestRef.current = nextManifest;
+        setGlbManifest(nextManifest);
+        engineBridgeRef.current.syncGlbPlayer?.(nextManifest.slots.player ?? null);
+        (Object.keys(nextManifest.slots) as GlbCharacterSlot[]).forEach((slot) => {
+          if (slot !== 'player') {
+            engineBridgeRef.current.syncGlbNpcRole?.(slot, nextManifest.slots[slot] ?? null);
+          }
+        });
+        engineBridgeRef.current.syncGlbPlacements?.(nextManifest.placements);
+      }
+    );
     return () => {
       active = false;
     };
@@ -3357,17 +3408,18 @@ export default function App() {
       setGlbUploadStatus('Reading selected files...');
       setGlbUploading(true);
       try {
-        const items: Array<{ name: string; buffer: ArrayBuffer }> = [];
+        const items: Array<{ name: string; data: Blob | ArrayBuffer; sizeBytes: number }> = [];
         const notes: string[] = [];
 
         for (const file of files) {
-          const buffer = await file.arrayBuffer();
-          const head = new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength));
+          const headBuf = await file.slice(0, Math.min(4, file.size)).arrayBuffer();
+          const head = new Uint8Array(headBuf);
           if (isZipArchiveFile(file, head)) {
             setGlbUploadStatus(`Unzipping ${file.name}...`);
+            const buffer = await file.arrayBuffer();
             const extracted = await extractModelFilesFromZip(buffer);
             for (const entry of extracted.entries) {
-              items.push({ name: entry.name, buffer: entry.buffer });
+              items.push({ name: entry.name, data: entry.buffer, sizeBytes: entry.buffer.byteLength });
             }
             if (extracted.entries.length === 0) {
               notes.push(`No .fbx or .glb files found in ${file.name}`);
@@ -3377,7 +3429,7 @@ export default function App() {
               );
             }
           } else if (/\.(glb|fbx)$/i.test(file.name)) {
-            items.push({ name: file.name, buffer });
+            items.push({ name: file.name, data: file, sizeBytes: file.size });
           } else {
             notes.push(`Skipped unsupported file ${file.name}`);
           }
@@ -3393,32 +3445,131 @@ export default function App() {
 
         const uploadedAssets: Array<{ asset: GlbAssetMeta; filename: string }> = [];
         let latestPayload: PermanentModelsPayload | null = null;
+        let savedCharacterOverrideMeta: GlbAssetMeta | null = null;
         const failedItems: string[] = [];
 
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
-          setGlbUploadStatus(`Importing ${i + 1} / ${items.length}: ${item.name}`);
+          const prefix = items.length > 1 ? `[${i + 1}/${items.length}] ` : '';
+          setGlbUploadStatus(`${prefix}Inspecting ${item.name}...`);
           try {
-            const info = await inspectGlbArrayBuffer(item.buffer, item.name);
+            const info = await inspectModelFile(item.data, item.name);
             const effectiveCategory: GlbCategory =
               category === 'animation'
                 ? 'animation'
                 : info.format === 'fbx' && info.triangles === 0 && info.clipNames.length > 0
                 ? 'animation'
                 : category;
+
+            // When uploading a character .glb, persist its binary ArrayBuffer to IndexedDB and swap immediately
+            if (effectiveCategory === 'character' && info.format === 'glb') {
+              setGlbUploadStatus(`${prefix}Saving ${item.name} to IndexedDB...`);
+              const rawBuffer =
+                item.data instanceof ArrayBuffer ? item.data : await item.data.arrayBuffer();
+              const cleanTitle = item.name.replace(/\.(glb|fbx)$/i, '');
+              await storeGlbModel(ACTIVE_CHARACTER_IDB_SLOT, rawBuffer, {
+                filename: item.name,
+                name: cleanTitle,
+                format: 'glb',
+                triangles: info.triangles,
+                dimensions: info.dimensions,
+                boneNames: info.boneNames,
+                clipNames: info.clipNames,
+              });
+              clearGlbCache(INDEXEDDB_PLAYER_ASSET_ID);
+              setCustomCharOverrideName(cleanTitle);
+
+              savedCharacterOverrideMeta = {
+                id: INDEXEDDB_PLAYER_ASSET_ID,
+                name: `${cleanTitle} (Saved in IndexedDB)`,
+                category: 'character',
+                format: 'glb',
+                source: 'upload',
+                filename: item.name,
+                sizeBytes: rawBuffer.byteLength,
+                addedAt: Date.now(),
+                triangles: info.triangles,
+                dimensions: info.dimensions,
+                boneNames: info.boneNames,
+                clipNames: info.clipNames,
+              };
+
+              const overridePlayerSlot: GlbSlotAssignment = {
+                assetId: INDEXEDDB_PLAYER_ASSET_ID,
+                scale: 1,
+                yOffset: 0,
+                yawOffsetDeg: 0,
+                clipMap: {},
+              };
+              const curManifest = glbManifestRef.current;
+              const nextManifest: GlbManifest = {
+                ...curManifest,
+                slots: {
+                  ...curManifest.slots,
+                  player: overridePlayerSlot,
+                },
+              };
+              glbManifestRef.current = nextManifest;
+              setGlbManifest(nextManifest);
+              engineBridgeRef.current.syncGlbPlayer?.(overridePlayerSlot, { forceReload: true });
+
+              // Also mirror to dev server disk library when running with Express backend (ignore if offline/APK)
+              try {
+                const res = await uploadPermanentGlbAsset(
+                  {
+                    name: cleanTitle,
+                    category: effectiveCategory,
+                    format: info.format,
+                    sizeBytes: item.sizeBytes,
+                    triangles: info.triangles,
+                    dimensions: info.dimensions,
+                    boneNames: info.boneNames,
+                    clipNames: info.clipNames,
+                  },
+                  item.name,
+                  rawBuffer,
+                  (pct, loaded, total) => {
+                    const totalMb = (total / (1024 * 1024)).toFixed(1);
+                    const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+                    setGlbUploadStatus(
+                      total > 8 * 1024 * 1024
+                        ? `${prefix}Syncing ${item.name}... ${pct}% (${loadedMb} / ${totalMb} MB)`
+                        : `${prefix}Syncing ${item.name}... ${pct}%`
+                    );
+                  }
+                );
+                clearGlbCache(res.asset.id);
+                latestPayload = res.payload;
+              } catch {
+                // Offline / APK environment has no /api/models/upload backend; IndexedDB persistence already succeeded
+              }
+
+              uploadedAssets.push({ asset: savedCharacterOverrideMeta, filename: item.name });
+              continue;
+            }
+
             const res = await uploadPermanentGlbAsset(
               {
                 name: item.name.replace(/\.(glb|fbx)$/i, ''),
                 category: effectiveCategory,
                 format: info.format,
-                sizeBytes: item.buffer.byteLength,
+                sizeBytes: item.sizeBytes,
                 triangles: info.triangles,
                 dimensions: info.dimensions,
                 boneNames: info.boneNames,
                 clipNames: info.clipNames,
               },
               item.name,
-              item.buffer
+              item.data,
+              (pct, loaded, total) => {
+                const totalMb = (total / (1024 * 1024)).toFixed(1);
+                const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+                setGlbUploadStatus(
+                  total > 8 * 1024 * 1024
+                    ? `${prefix}Uploading ${item.name}... ${pct}% (${loadedMb} / ${totalMb} MB)`
+                    : `${prefix}Uploading ${item.name}... ${pct}%`
+                );
+              }
             );
             clearGlbCache(res.asset.id);
             latestPayload = res.payload;
@@ -3431,9 +3582,17 @@ export default function App() {
         }
 
         if (latestPayload) {
-          setGlbAssets(latestPayload.assets);
+          const mergedAssets = savedCharacterOverrideMeta
+            ? [
+                savedCharacterOverrideMeta,
+                ...latestPayload.assets.filter((a) => a.id !== INDEXEDDB_PLAYER_ASSET_ID),
+              ]
+            : latestPayload.assets;
+          setGlbAssets(mergedAssets);
           const nextManifest: GlbManifest = {
-            slots: { ...latestPayload.slots },
+            slots: savedCharacterOverrideMeta
+              ? { ...latestPayload.slots, player: glbManifestRef.current.slots.player }
+              : { ...latestPayload.slots },
             placements: latestPayload.placements,
           };
 
@@ -3521,7 +3680,17 @@ export default function App() {
           glbManifestRef.current = nextManifest;
           setGlbManifest(nextManifest);
           setGlbUploadStatus(
-            `Imported ${uploadedAssets.length} of ${items.length} file${items.length === 1 ? '' : 's'} into public/models/.`
+            savedCharacterOverrideMeta
+              ? `Saved ${savedCharacterOverrideMeta.filename || 'character.glb'} in IndexedDB & swapped character.`
+              : `Imported ${uploadedAssets.length} of ${items.length} file${items.length === 1 ? '' : 's'} into public/models/.`
+          );
+        } else if (savedCharacterOverrideMeta) {
+          setGlbAssets((prev) => [
+            savedCharacterOverrideMeta!,
+            ...prev.filter((a) => a.id !== INDEXEDDB_PLAYER_ASSET_ID),
+          ]);
+          setGlbUploadStatus(
+            `Saved ${savedCharacterOverrideMeta.filename || 'character.glb'} in IndexedDB & swapped character.`
           );
         } else {
           setGlbUploadStatus(null);
@@ -3557,6 +3726,10 @@ export default function App() {
 
   const handleGlbDeleteAsset = useCallback(
     async (assetId: string) => {
+      if (assetId === INDEXEDDB_PLAYER_ASSET_ID) {
+        await handleResetCharacterToDefault();
+        return;
+      }
       try {
         const updated = await deleteGlbAsset(assetId);
         clearGlbCache(assetId);
@@ -3585,17 +3758,54 @@ export default function App() {
 
   const handleGlbUpdateSlot = useCallback(
     (slot: GlbCharacterSlot, assignment: GlbSlotAssignment | null) => {
+      if (slot === 'player' && (!assignment || assignment.assetId !== INDEXEDDB_PLAYER_ASSET_ID)) {
+        void clearSavedCharacterGlb();
+        revokeSlotObjectUrl(ACTIVE_CHARACTER_IDB_SLOT);
+        clearGlbCache(INDEXEDDB_PLAYER_ASSET_ID);
+        setCustomCharOverrideName(null);
+      }
       const cur = glbManifestRef.current;
       const nextSlots = { ...cur.slots };
       if (assignment) nextSlots[slot] = assignment;
       else delete nextSlots[slot];
       const nextManifest: GlbManifest = { ...cur, slots: nextSlots };
       commitGlbManifest(nextManifest);
-      if (slot === 'player') engineBridgeRef.current.syncGlbPlayer?.(assignment);
+      if (slot === 'player') engineBridgeRef.current.syncGlbPlayer?.(assignment, { forceReload: true });
       else engineBridgeRef.current.syncGlbNpcRole?.(slot, assignment);
     },
     [commitGlbManifest]
   );
+
+  const handleResetCharacterToDefault = useCallback(async () => {
+    setGlbError(null);
+    setGlbUploadStatus('Resetting character to permanent default Stormtrooper...');
+    try {
+      await clearSavedCharacterGlb();
+      revokeSlotObjectUrl(ACTIVE_CHARACTER_IDB_SLOT);
+      clearGlbCache(INDEXEDDB_PLAYER_ASSET_ID);
+      clearGlbCache(DEFAULT_PLAYER_GLB_ASSET_ID);
+      setCustomCharOverrideName(null);
+      setGlbAssets((prev) => prev.filter((a) => a.id !== INDEXEDDB_PLAYER_ASSET_ID));
+
+      const defaultSlot = DEFAULT_BUNDLED_MANIFEST.slots.player
+        ? {
+            ...DEFAULT_BUNDLED_MANIFEST.slots.player,
+            clipMap: { ...DEFAULT_BUNDLED_MANIFEST.slots.player.clipMap },
+          }
+        : null;
+      const cur = glbManifestRef.current;
+      const nextSlots = { ...cur.slots };
+      if (defaultSlot) nextSlots.player = defaultSlot;
+      else delete nextSlots.player;
+      const nextManifest: GlbManifest = { ...cur, slots: nextSlots };
+      commitGlbManifest(nextManifest);
+      engineBridgeRef.current.syncGlbPlayer?.(defaultSlot, { forceReload: true });
+      setGlbUploadStatus('Reset to default Stormtrooper.');
+    } catch (err) {
+      setGlbUploadStatus(null);
+      setGlbError(err instanceof Error ? err.message : 'Failed to reset default character.');
+    }
+  }, [commitGlbManifest]);
 
   const handleGlbPlaceInCurrentZone = useCallback(
     (assetId: string) => {
@@ -4136,8 +4346,18 @@ export default function App() {
     // BUILD ZONE 1: CANTINA INTERIOR (FFXII GRAND SPICE LOUNGE & MEZZANINE)
     // ------------------------------------------------------------------------
     const cantinaCircles: CircleCollider[] = [];
+    const cantinaActorCircles: CircleCollider[] = [];
     const cantinaBoxes: BoxCollider[] = [];
+    const cantinaGlbBarBoxes: BoxCollider[] = [
+      { minX: -4.4, maxX: 0.4, minZ: -2.6, maxZ: 9.1 },
+    ];
     const cantinaCitizens: CitizenActor[] = [];
+    const cantinaShellGroup = new THREE.Group();
+    cantinaGroup.add(cantinaShellGroup);
+    let hasCustomCantinaGlb = glbManifestRef.current.placements.some(
+      isCantinaShellReplacementPlacement
+    );
+    cantinaShellGroup.visible = !hasCustomCantinaGlb;
 
     const wallMat = new THREE.MeshLambertMaterial({
       map: tex.stoneWallArcade,
@@ -4200,7 +4420,7 @@ export default function App() {
     const cFloor = new THREE.Mesh(cFloorGeo, floorMat);
     cFloor.position.y = -0.1;
     cFloor.receiveShadow = true;
-    cantinaGroup.add(cFloor);
+    cantinaShellGroup.add(cFloor);
 
     const floorCarpet = new THREE.Mesh(
       new THREE.CylinderGeometry(5.8, 5.8, 0.02, 24),
@@ -4210,7 +4430,7 @@ export default function App() {
     );
     floorCarpet.position.y = 0.008;
     floorCarpet.receiveShadow = true;
-    cantinaGroup.add(floorCarpet);
+    cantinaShellGroup.add(floorCarpet);
 
     const cCeiling = new THREE.Mesh(
       applyWorldCylinderUVs(new THREE.CylinderGeometry(15.2, 15.2, 0.4, 8), 15.2, 0.4, TILE_METERS.CEILING),
@@ -4218,13 +4438,13 @@ export default function App() {
     );
     cCeiling.position.y = 7.4;
     cCeiling.rotation.y = Math.PI / 8;
-    cantinaGroup.add(cCeiling);
+    cantinaShellGroup.add(cCeiling);
 
     // Vaulted ceiling cupola ring + 8 arched ceiling ribs meeting overhead
     const cupolaRing = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.16, 8, 24), brassTrimMat);
     cupolaRing.rotation.x = Math.PI / 2;
     cupolaRing.position.y = 6.9;
-    cantinaGroup.add(cupolaRing);
+    cantinaShellGroup.add(cupolaRing);
 
     const ribGeo = applyWorldBoxUVs(
       bakeVerticalAO(new THREE.BoxGeometry(0.45, 0.48, 10.6), -0.24, 0.24, 0.58, 1.04),
@@ -4239,7 +4459,7 @@ export default function App() {
       rib.position.set(Math.sin(rAng) * 7.2, 6.75, Math.cos(rAng) * 7.2);
       rib.rotation.y = rAng;
       rib.rotation.x = 0.09;
-      cantinaGroup.add(rib);
+      cantinaShellGroup.add(rib);
     }
 
     // 8 Octagonal Carved Travertine Walls + Glowing Stained-Glass Lattice Alcoves + Upper Mezzanine
@@ -4262,13 +4482,13 @@ export default function App() {
         wall.position.set(wx, 3.7, wz);
         wall.rotation.y = ang;
         wall.receiveShadow = true;
-        cantinaGroup.add(wall);
+        cantinaShellGroup.add(wall);
 
         // Glowing arched stained-glass windows + tapestry banners on walls
         const bayGroup = new THREE.Group();
         bayGroup.position.set(Math.sin(ang) * 13.78, 0, Math.cos(ang) * 13.78);
         bayGroup.rotation.y = ang + Math.PI;
-        cantinaGroup.add(bayGroup);
+        cantinaShellGroup.add(bayGroup);
 
         for (const sx of [-2.8, 2.8]) {
           // Recessed beveled stone window frames, sills & bronze surrounds
@@ -4320,11 +4540,11 @@ export default function App() {
         );
         const leftSeg = new THREE.Mesh(lGeo, wallMat);
         leftSeg.position.set(-4.0, 3.7, wz);
-        cantinaGroup.add(leftSeg);
+        cantinaShellGroup.add(leftSeg);
 
         const rightSeg = new THREE.Mesh(lGeo, wallMat);
         rightSeg.position.set(4.0, 3.7, wz);
-        cantinaGroup.add(rightSeg);
+        cantinaShellGroup.add(rightSeg);
 
         const lintel = new THREE.Mesh(
           applyWorldBoxUVs(
@@ -4337,31 +4557,31 @@ export default function App() {
           wallMat
         );
         lintel.position.set(0, 5.65, wz);
-        cantinaGroup.add(lintel);
+        cantinaShellGroup.add(lintel);
 
         // Heavy recessed durasteel blast doorway with twin ribbed leaves & golden exterior crack light
         const postL = new THREE.Mesh(new THREE.BoxGeometry(0.46, 3.95, 1.24), darkSteelMat);
         postL.position.set(-1.86, 1.98, wz);
-        cantinaGroup.add(postL);
+        cantinaShellGroup.add(postL);
         const postR = new THREE.Mesh(new THREE.BoxGeometry(0.46, 3.95, 1.24), darkSteelMat);
         postR.position.set(1.86, 1.98, wz);
-        cantinaGroup.add(postR);
+        cantinaShellGroup.add(postR);
         const header = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.42, 1.32), darkSteelMat);
         header.position.set(0, 3.88, wz);
-        cantinaGroup.add(header);
+        cantinaShellGroup.add(header);
         const headerTrim = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.1, 1.38), brassTrimMat);
         headerTrim.position.set(0, 3.68, wz);
-        cantinaGroup.add(headerTrim);
+        cantinaShellGroup.add(headerTrim);
 
         // Twin blast door leaves with dark central seam & horizontal armor ribs
         for (const sx of [-1, 1]) {
           const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.56, 3.62, 0.18), darkSteelMat);
           leaf.position.set(sx * 0.84, 1.81, wz - 0.18);
-          cantinaGroup.add(leaf);
+          cantinaShellGroup.add(leaf);
           for (const ry of [0.85, 1.85, 2.85]) {
             const rib = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.14, 0.24), brassTrimMat);
             rib.position.set(sx * 0.84, ry, wz - 0.16);
-            cantinaGroup.add(rib);
+            cantinaShellGroup.add(rib);
           }
         }
         // Subtle warm desert sunlight seeping through the blast door seam
@@ -4370,18 +4590,18 @@ export default function App() {
           new THREE.MeshBasicMaterial({ color: 0xffd58a, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
         );
         portalGlow.position.set(0, 1.82, wz - 0.08);
-        cantinaGroup.add(portalGlow);
+        cantinaShellGroup.add(portalGlow);
 
         // Side access keypad panel with glowing status lights
         const keypad = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.52, 0.12), darkSteelMat);
         keypad.position.set(2.38, 1.42, wz + 0.5);
-        cantinaGroup.add(keypad);
+        cantinaShellGroup.add(keypad);
         const kpGlow = new THREE.Mesh(
           new THREE.BoxGeometry(0.18, 0.12, 0.04),
           new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
         );
         kpGlow.position.set(2.38, 1.54, wz + 0.56);
-        cantinaGroup.add(kpGlow);
+        cantinaShellGroup.add(kpGlow);
 
         const exitSign = new THREE.Mesh(
           new THREE.BoxGeometry(2.6, 0.75, 0.18),
@@ -4394,7 +4614,7 @@ export default function App() {
           })
         );
         exitSign.position.set(0, 4.48, wz + 0.58);
-        cantinaGroup.add(exitSign);
+        cantinaShellGroup.add(exitSign);
       }
 
       // Carved corner columns with stepped stone plinth bases & brass collar capitals
@@ -4410,7 +4630,7 @@ export default function App() {
       const pillar = new THREE.Mesh(pillarGeo, wallMat);
       pillar.position.set(px, 3.6, pz);
       pillar.castShadow = true;
-      cantinaGroup.add(pillar);
+      cantinaShellGroup.add(pillar);
       const plinth = new THREE.Mesh(
         applyWorldCylinderUVs(
           bakeVerticalAO(new THREE.CylinderGeometry(0.84, 0.94, 0.42, 8), -0.21, 0.21, 0.62, 1.0),
@@ -4422,11 +4642,11 @@ export default function App() {
       );
       plinth.position.set(px, 0.21, pz);
       plinth.receiveShadow = true;
-      cantinaGroup.add(plinth);
+      cantinaShellGroup.add(plinth);
       const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.07, 8, 8), brassTrimMat);
       collarRing.rotation.x = Math.PI / 2;
       collarRing.position.set(px, 3.55, pz);
-      cantinaGroup.add(collarRing);
+      cantinaShellGroup.add(collarRing);
       const capital = new THREE.Mesh(
         applyWorldCylinderUVs(
           bakeVerticalAO(new THREE.CylinderGeometry(0.82, 0.58, 0.42, 8), -0.21, 0.21, 0.72, 1.04),
@@ -4437,7 +4657,7 @@ export default function App() {
         wallMat
       );
       capital.position.set(px, 7.02, pz);
-      cantinaGroup.add(capital);
+      cantinaShellGroup.add(capital);
 
       if (!isExitWall) {
         const mez = new THREE.Mesh(
@@ -4452,13 +4672,13 @@ export default function App() {
         );
         mez.position.set(Math.sin(ang) * 12.4, 3.55, Math.cos(ang) * 12.4);
         mez.rotation.y = ang;
-        cantinaGroup.add(mez);
+        cantinaShellGroup.add(mez);
 
         const bal = buildBalustradeRun(10.2, tex, 0xe07b34);
         bal.scale.setScalar(0.82);
         bal.position.set(Math.sin(ang) * 11.0, 3.72, Math.cos(ang) * 11.0);
         bal.rotation.y = ang;
-        cantinaGroup.add(bal);
+        cantinaShellGroup.add(bal);
       }
     }
 
@@ -4470,32 +4690,32 @@ export default function App() {
     barCounter.position.set(0, 0.58, 0);
     barCounter.castShadow = true;
     barCounter.receiveShadow = true;
-    cantinaGroup.add(barCounter);
-    addGroundContactShadow(cantinaGroup, tex.blobShadow, 3.45, 3.45, 0.52, 0.024);
+    cantinaShellGroup.add(barCounter);
+    addGroundContactShadow(cantinaShellGroup, tex.blobShadow, 3.45, 3.45, 0.52, 0.024);
 
     const barTop = new THREE.Mesh(
       new THREE.CylinderGeometry(3.25, 3.25, 0.14, 16),
       new THREE.MeshPhongMaterial({ color: 0x4f3526, specular: 0x6b4f3a, shininess: 52 })
     );
     barTop.position.set(0, 1.18, 0);
-    cantinaGroup.add(barTop);
+    cantinaShellGroup.add(barTop);
 
     const barGlowStrip = new THREE.Mesh(
       new THREE.CylinderGeometry(3.08, 3.08, 0.08, 16),
       new THREE.MeshBasicMaterial({ color: 0xf5a638 })
     );
     barGlowStrip.position.set(0, 1.04, 0);
-    cantinaGroup.add(barGlowStrip);
+    cantinaShellGroup.add(barGlowStrip);
 
     // Ornate brass bar foot-rail & tiered illuminated liquor spire behind WA-7
     const footRail = new THREE.Mesh(new THREE.TorusGeometry(3.05, 0.045, 8, 24), brassTrimMat);
     footRail.rotation.x = Math.PI / 2;
     footRail.position.y = 0.24;
-    cantinaGroup.add(footRail);
+    cantinaShellGroup.add(footRail);
 
     const spireRack = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.2, 0.2, 8), brassTrimMat);
     spireRack.position.set(0, 1.32, 1.55);
-    cantinaGroup.add(spireRack);
+    cantinaShellGroup.add(spireRack);
 
     // Sculpted Corellian necked glass bottles with metallic caps clustered on bar & rack
     const bottleGeo = new THREE.LatheGeometry(
@@ -4531,11 +4751,11 @@ export default function App() {
       );
       bottle.position.set(bx, by, bz);
       bottle.castShadow = true;
-      cantinaGroup.add(bottle);
+      cantinaShellGroup.add(bottle);
 
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.045, 8), brassTrimMat);
       cap.position.set(bx, by + 0.31, bz);
-      cantinaGroup.add(cap);
+      cantinaShellGroup.add(cap);
     });
 
     // Multi-part Bar Stools with base flange, brass footrest ring, metallic column & crimson cushion
@@ -4546,30 +4766,30 @@ export default function App() {
       const sz = Math.sin(a) * 3.85;
       const stoolBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.05, 12), darkSteelMat);
       stoolBase.position.set(sx, 0.025, sz);
-      cantinaGroup.add(stoolBase);
+      cantinaShellGroup.add(stoolBase);
       const stoolPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.68, 10), darkSteelMat);
       stoolPole.position.set(sx, 0.36, sz);
       stoolPole.castShadow = true;
-      cantinaGroup.add(stoolPole);
+      cantinaShellGroup.add(stoolPole);
       const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.02, 6, 16), brassTrimMat);
       footRing.rotation.x = Math.PI / 2;
       footRing.position.set(sx, 0.28, sz);
-      cantinaGroup.add(footRing);
+      cantinaShellGroup.add(footRing);
       const stoolTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.295, 0.295, 0.045, 12), brassTrimMat);
       stoolTrim.position.set(sx, 0.69, sz);
-      cantinaGroup.add(stoolTrim);
+      cantinaShellGroup.add(stoolTrim);
       const stoolTop = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.29, 0.09, 12), boothPadMat);
       stoolTop.position.set(sx, 0.74, sz);
       stoolTop.castShadow = true;
-      cantinaGroup.add(stoolTop);
-      addGroundContactShadow(cantinaGroup, tex.blobShadow, 0.42, 0.42, 0.48, 0.024).position.set(sx, 0.024, sz);
+      cantinaShellGroup.add(stoolTop);
+      addGroundContactShadow(cantinaShellGroup, tex.blobShadow, 0.42, 0.42, 0.48, 0.024).position.set(sx, 0.024, sz);
     }
     cantinaCircles.push({ x: 0, z: 0, r: 3.45 });
 
     // Spinning Ceiling Fan + Ornate Wrought Brass Chandelier
     const fanHub = new THREE.Group();
     fanHub.position.set(0, 5.75, 0);
-    cantinaGroup.add(fanHub);
+    cantinaShellGroup.add(fanHub);
 
     const fanCore = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.35, 0.55, 12), darkSteelMat);
     fanHub.add(fanCore);
@@ -4587,7 +4807,7 @@ export default function App() {
     // Multi-part ornate brass & frosted-amber hanging chandelier over bar
     const lanternGroup = new THREE.Group();
     lanternGroup.position.set(0, 3.68, 0);
-    cantinaGroup.add(lanternGroup);
+    cantinaShellGroup.add(lanternGroup);
     const suspendRod = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.0, 8), darkSteelMat);
     suspendRod.position.y = 1.05;
     lanternGroup.add(suspendRod);
@@ -4630,7 +4850,7 @@ export default function App() {
     );
     lanternHalo.scale.setScalar(2.4);
     lanternHalo.position.set(0, 3.62, 0);
-    cantinaGroup.add(lanternHalo);
+    cantinaShellGroup.add(lanternHalo);
 
     const barBeam = new THREE.Mesh(
       new THREE.ConeGeometry(2.8, 3.6, 16, 1, true),
@@ -4644,11 +4864,23 @@ export default function App() {
       })
     );
     barBeam.position.set(0, 1.85, 0);
-    cantinaGroup.add(barBeam);
+    cantinaShellGroup.add(barBeam);
 
-    const barLanternLight = new THREE.PointLight(0xffa447, 28, 28, 1.35);
-    barLanternLight.position.set(0, 3.55, 0);
+    const barLanternLight = new THREE.PointLight(0xffa447, 28, 32, 1.35);
+    barLanternLight.position.set(
+      hasCustomCantinaGlb ? -2.0 : 0,
+      hasCustomCantinaGlb ? 2.95 : 3.45,
+      hasCustomCantinaGlb ? 2.0 : 0
+    );
     cantinaGroup.add(barLanternLight);
+
+    const cantinaEntryLight = new THREE.PointLight(0xffb468, hasCustomCantinaGlb ? 18 : 13, 22, 1.4);
+    cantinaEntryLight.position.set(
+      hasCustomCantinaGlb ? -1.5 : 0,
+      hasCustomCantinaGlb ? 2.65 : 3.35,
+      hasCustomCantinaGlb ? -12.0 : -10.8
+    );
+    cantinaGroup.add(cantinaEntryLight);
 
     // Floating golden cantina dust motes
     const cantinaMoteCount = 56;
@@ -4687,7 +4919,7 @@ export default function App() {
       const booth = new THREE.Group();
       booth.position.set(bx, 0, bz);
       booth.rotation.y = rot;
-      cantinaGroup.add(booth);
+      cantinaShellGroup.add(booth);
 
       const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.42, 0.78, 10), darkSteelMat);
       pedestal.position.y = 0.39;
@@ -4790,7 +5022,7 @@ export default function App() {
     );
     cyanSign.position.set(-13.6, 3.6, 0);
     cyanSign.rotation.y = Math.PI / 2;
-    cantinaGroup.add(cyanSign);
+    cantinaShellGroup.add(cyanSign);
 
     const amberSign = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 1.4, 0.18),
@@ -4804,7 +5036,7 @@ export default function App() {
     );
     amberSign.position.set(13.6, 3.6, 0);
     amberSign.rotation.y = -Math.PI / 2;
-    cantinaGroup.add(amberSign);
+    cantinaShellGroup.add(amberSign);
 
     // Glowing Holo-Console
     const holoGroup = new THREE.Group();
@@ -4840,17 +5072,21 @@ export default function App() {
     holoLight.position.set(NPCS.holo_console.pos[0], 1.9, NPCS.holo_console.pos[2]);
     cantinaGroup.add(holoLight);
     cantinaCircles.push({ x: NPCS.holo_console.pos[0], z: NPCS.holo_console.pos[2], r: 1.05 });
+    cantinaActorCircles.push({ x: NPCS.holo_console.pos[0], z: NPCS.holo_console.pos[2], r: 1.05 });
 
     // Cantina NPCs
     const bartenderRig = buildBartenderDroid(tex);
     bartenderRig.group.position.set(...NPCS.bartender_droid.pos);
+    bartenderRig.group.rotation.y = NPCS.bartender_droid.yaw;
     cantinaGroup.add(bartenderRig.group);
+    cantinaActorCircles.push({ x: NPCS.bartender_droid.pos[0], z: NPCS.bartender_droid.pos[2], r: 0.6 });
 
     const hunterRig = buildHoodedHunter(tex);
     hunterRig.group.position.set(...NPCS.hooded_hunter.pos);
     hunterRig.group.rotation.y = NPCS.hooded_hunter.yaw;
     cantinaGroup.add(hunterRig.group);
     cantinaCircles.push({ x: NPCS.hooded_hunter.pos[0], z: NPCS.hooded_hunter.pos[2], r: 0.65 });
+    cantinaActorCircles.push({ x: NPCS.hooded_hunter.pos[0], z: NPCS.hooded_hunter.pos[2], r: 0.65 });
 
     // Lively Cantina Patrons (FFXII human anatomy + dresses/tunics)
     const cantinaPatronDefs: {
@@ -4860,8 +5096,8 @@ export default function App() {
       yaw: number;
       patrol: number;
     }[] = [
-      { variant: 'lady_teal', x: -4.2, z: 3.4, yaw: 0.65, patrol: 1.1 },
-      { variant: 'merchant_sand', x: 4.5, z: 2.2, yaw: -1.1, patrol: 0.8 },
+      { variant: 'lady_teal', x: 2.2, z: 1.2, yaw: -1.1, patrol: 0.85 },
+      { variant: 'merchant_sand', x: 3.2, z: 4.5, yaw: -0.9, patrol: 0.7 },
       { variant: 'noble_teal', x: -5.2, z: -5.8, yaw: 0.4, patrol: 0.0 },
     ];
     cantinaPatronDefs.forEach((p, idx) => {
@@ -4870,6 +5106,7 @@ export default function App() {
       c.group.rotation.y = p.yaw;
       cantinaGroup.add(c.group);
       cantinaCircles.push({ x: p.x, z: p.z, r: 0.55 });
+      cantinaActorCircles.push({ x: p.x, z: p.z, r: 0.55 });
       cantinaCitizens.push({
         ...c,
         homeX: p.x,
@@ -5741,6 +5978,9 @@ export default function App() {
     const glbNpcClones = new Map<CitizenActor, { slot: GlbCharacterSlot; assetId: string; inst: GlbCharacterInstance }>();
     const glbNpcReqSeq: Partial<Record<GlbCharacterSlot, number>> = {};
     const glbStaticInsts = new Map<string, GlbStaticInstance>();
+    const glbPlacementsPending = new Map<string, Promise<GlbStaticInstance | null>>();
+    const glbPlacementsFailed = new Set<string>();
+    let engineDisposed = false;
 
     const attachE11ToNativeHand = (rig: JointedActorRig) => {
       if (!glbE11Tpv || !rig.handWeapon) return;
@@ -5788,7 +6028,10 @@ export default function App() {
       }
     };
 
-    const syncGlbPlayerImpl = async (cfg: GlbSlotAssignment | null) => {
+    const syncGlbPlayerImpl = async (
+      cfg: GlbSlotAssignment | null,
+      opts?: { forceReload?: boolean }
+    ) => {
       glbPlayerSlotCfg = cfg;
       syncAllRemoteGlbAvatars?.();
       const reqId = ++glbPlayerReqSeq;
@@ -5801,12 +6044,23 @@ export default function App() {
         setActorNativeMeshesVisible(playerRig.group, true);
         return;
       }
-      if (glbPlayerInst && glbPlayerInst.group.userData.assetId === cfg.assetId) {
+      const skipReload =
+        !opts?.forceReload &&
+        glbPlayerInst &&
+        (glbPlayerInst.group.userData.assetId === cfg.assetId ||
+          (cfg.assetId === INDEXEDDB_PLAYER_ASSET_ID && glbPlayerInst.group.userData.idbLoaded));
+      if (skipReload && glbPlayerInst) {
         glbPlayerInst.applySlotTransform(cfg);
         glbPlayerInst.applyClipMap(cfg.clipMap || {});
         return;
       }
-      const inst = await createGlbCharacterRigInstance(cfg.assetId, cfg, tex.blobShadow, 1.78);
+      const inst = await createGlbCharacterRigInstance(
+        cfg.assetId,
+        cfg,
+        tex.blobShadow,
+        1.78,
+        { slot: 'player', forceReload: opts?.forceReload }
+      );
       if (reqId !== glbPlayerReqSeq) {
         inst?.dispose();
         return;
@@ -5821,6 +6075,7 @@ export default function App() {
         glbPlayerInst.dispose();
       }
       inst.group.userData.assetId = cfg.assetId;
+      inst.group.userData.idbLoaded = inst.loadedFromIndexedDb;
       glbPlayerInst = inst;
       if (glbE11GlbPlayer) {
         glbPlayerInst.attachWeaponToHand(glbE11GlbPlayer);
@@ -5876,30 +6131,130 @@ export default function App() {
       }
     };
 
+    const refreshCantinaShellMode = (placements: GlbZonePlacement[]) => {
+      const enabledCantinaPlacements = placements.filter(isCantinaShellReplacementPlacement);
+      const customCantinaActive = enabledCantinaPlacements.some((p) => {
+        const inst = glbStaticInsts.get(p.id);
+        if (inst && inst.group.visible) return true;
+        // Keep old Chalmun's shell hidden while the permanent Cantina GLB is still loading
+        if (!glbPlacementsFailed.has(p.id) && glbPlacementsPending.has(p.id)) return true;
+        return false;
+      });
+      hasCustomCantinaGlb = customCantinaActive;
+      cantinaShellGroup.visible = !customCantinaActive;
+      if (customCantinaActive) {
+        barLanternLight.position.set(-2.0, 2.95, 2.0);
+        cantinaEntryLight.position.set(-1.5, 2.65, -12.0);
+        cantinaEntryLight.intensity = 18;
+      } else {
+        barLanternLight.position.set(0, 3.45, 0);
+        cantinaEntryLight.position.set(0, 3.35, -10.8);
+        cantinaEntryLight.intensity = 13;
+      }
+    };
+
     const syncGlbPlacementsImpl = async (placements: GlbZonePlacement[]) => {
+      if (engineDisposed) return;
       const wantedIds = new Set(placements.map((p) => p.id));
       for (const [id, inst] of Array.from(glbStaticInsts.entries())) {
         if (!wantedIds.has(id)) {
           zoneGroupMap[inst.zone as ZoneId]?.remove(inst.group);
           inst.dispose();
           glbStaticInsts.delete(id);
+          glbPlacementsFailed.delete(id);
         }
       }
+      for (const id of Array.from(glbPlacementsFailed)) {
+        if (!wantedIds.has(id)) glbPlacementsFailed.delete(id);
+      }
+
+      // Immediately hide old procedural shell if an enabled Cantina GLB placement is queued
+      if (placements.some((p) => isCantinaShellReplacementPlacement(p) && !glbPlacementsFailed.has(p.id))) {
+        hasCustomCantinaGlb = true;
+        cantinaShellGroup.visible = false;
+      }
+
+      let addedBuilding = false;
       for (const p of placements) {
+        if (engineDisposed) return;
         const gh = getGroundHeight(p.zone as ZoneId, p.x, p.z, p.y);
         const existing = glbStaticInsts.get(p.id);
         if (existing) {
           existing.applyPlacement(p, gh);
           continue;
         }
-        const inst = await createGlbStaticInstance(p, gh);
-        if (!inst) continue;
-        if (!glbManifestRef.current.placements.some((mp) => mp.id === p.id)) {
-          inst.dispose();
+
+        // Deduplicate concurrent mount/manifest calls so a 22MB building GLB is never cloned twice
+        let pending = glbPlacementsPending.get(p.id);
+        if (pending) {
+          const resolved = await pending;
+          if (engineDisposed) return;
+          if (resolved) {
+            const latest = glbManifestRef.current.placements.find((mp) => mp.id === p.id);
+            if (latest) {
+              const latestGh = getGroundHeight(latest.zone as ZoneId, latest.x, latest.z, latest.y);
+              resolved.applyPlacement(latest, latestGh);
+            }
+          }
           continue;
         }
-        zoneGroupMap[p.zone as ZoneId]?.add(inst.group);
-        glbStaticInsts.set(p.id, inst);
+
+        const isCantinaShell = isCantinaShellReplacementPlacement(p);
+        if (isCantinaShell) {
+          console.info(`[CantinaGLB] Loading ${p.label} (${p.assetId})...`);
+        }
+
+        pending = (async () => {
+          try {
+            const created = await createGlbStaticInstance(p, gh);
+            if (!created) {
+              glbPlacementsFailed.add(p.id);
+              console.warn(`[GLBPlacement] Failed to load placement "${p.label}" (${p.assetId})`);
+              if (isCantinaShell) {
+                showToast('Cantina 3D model failed to load — using fallback', 3.0);
+              }
+              return null;
+            }
+            if (engineDisposed || !glbManifestRef.current.placements.some((mp) => mp.id === p.id)) {
+              created.dispose();
+              return null;
+            }
+            glbPlacementsFailed.delete(p.id);
+            const prev = glbStaticInsts.get(p.id);
+            if (prev) {
+              zoneGroupMap[prev.zone as ZoneId]?.remove(prev.group);
+              prev.dispose();
+            }
+            const latest = glbManifestRef.current.placements.find((mp) => mp.id === p.id) ?? p;
+            const latestGh = getGroundHeight(latest.zone as ZoneId, latest.x, latest.z, latest.y);
+            created.applyPlacement(latest, latestGh);
+            zoneGroupMap[latest.zone as ZoneId]?.add(created.group);
+            glbStaticInsts.set(p.id, created);
+            if (isCantinaShell) {
+              addedBuilding = true;
+              console.info(`[CantinaGLB] Loaded ${p.label} into zone "${latest.zone}"`);
+            }
+            return created;
+          } catch (err) {
+            glbPlacementsFailed.add(p.id);
+            console.error(`[GLBPlacement] Error loading "${p.label}" (${p.assetId}):`, err);
+            if (isCantinaShell) {
+              showToast('Cantina 3D model failed to load — using fallback', 3.0);
+            }
+            return null;
+          } finally {
+            glbPlacementsPending.delete(p.id);
+          }
+        })();
+
+        glbPlacementsPending.set(p.id, pending);
+        await pending;
+      }
+
+      if (engineDisposed) return;
+      refreshCantinaShellMode(glbManifestRef.current.placements);
+      if (addedBuilding && renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
       }
     };
     const eChk = enemies[0] ? validateCharacterRig('raider0', enemies[0].rig) : null;
@@ -6046,10 +6401,10 @@ export default function App() {
     };
 
     // Cantina aliens & droids
-    addAlien('cantina', 'bith', 4.9, -2.6, -1.3);
+    addAlien('cantina', 'bith', 3.4, -3.5, -1.3);
     addAlien('cantina', 'rodian', -5.9, 1.8, 1.2);
     addAlien('cantina', 'twilek', 6.1, -4.7, -2.1, 0xb94c4c);
-    addAlien('cantina', 'ithorian', -3.6, 6.4, 2.2);
+    addAlien('cantina', 'ithorian', -5.8, 5.4, 2.2);
     addDroid('cantina', 'astromech_blue', 3.1, -0.5, -0.8, 'astromech');
 
     // Mos Eisley Spaceport droids & aliens
@@ -6079,18 +6434,9 @@ export default function App() {
     // Jundland Wastes probe droid
     addDroid('jundland', 'hover_probe', 8.5, -18.0, -0.6, 'astromech');
 
-    // Batch remaining static zone groups (cantina, jundland, casino, mos_espa, lobby) after all droids/aliens are added
-    const cantinaExclude = new Set<THREE.Object3D>([
-      fanHub,
-      holoPyramid,
-      cantinaMotes,
-      bartenderRig.group,
-      hunterRig.group,
-    ]);
-    cantinaCitizens.forEach((c) => cantinaExclude.add(c.group));
-    zoneDroids.cantina.forEach((d) => cantinaExclude.add(d.group));
-    zoneAliens.cantina.forEach((a) => cantinaExclude.add(a.group));
-    batchStaticGroup(cantinaGroup, cantinaExclude, 2.4);
+    // Batch remaining static zone groups (cantina shell, jundland, casino, mos_espa, lobby) after all droids/aliens are added
+    const cantinaShellExclude = new Set<THREE.Object3D>([fanHub]);
+    batchStaticGroup(cantinaShellGroup, cantinaShellExclude, 2.4);
 
     // Apex Dune Krayt Raid Boss & Ground Telegraph Ring inside Jundland Wastes
     const kraytBossRig = buildKraytBossModel(tex);
@@ -8382,6 +8728,9 @@ export default function App() {
         game.px = save.playerPos[0];
         game.py = save.playerPos[1];
         game.pz = save.playerPos[2];
+        if (targetZone === 'cantina' && hasCustomCantinaGlb) {
+          [game.px, game.pz] = resolveCollisions('cantina', game.px, game.pz);
+        }
         game.playerYaw = save.playerYaw;
         game.camYaw = cameraYawForBodyYaw(game.playerYaw);
       }
@@ -9046,8 +9395,8 @@ export default function App() {
       showToast(enabled ? 'Golden Hour Lighting: ON' : 'Classic Lighting: ON', 1.8);
     };
 
-    engineBridgeRef.current.syncGlbPlayer = (cfg) => {
-      void syncGlbPlayerImpl(cfg);
+    engineBridgeRef.current.syncGlbPlayer = (cfg, opts) => {
+      void syncGlbPlayerImpl(cfg, opts);
     };
     engineBridgeRef.current.syncGlbNpcRole = (slot, cfg) => {
       void syncGlbNpcRoleImpl(slot, cfg);
@@ -10763,14 +11112,21 @@ export default function App() {
       const playerRadius = 0.52;
 
       if (zone === 'cantina') {
-        const maxR = 13.1;
-        const dist = Math.hypot(nx, nz);
-        const inDoorPortal = Math.abs(nx) < 1.35 && nz < -11.5;
-        if (dist > maxR && !inDoorPortal) {
-          nx = (nx / dist) * maxR;
-          nz = (nz / dist) * maxR;
+        if (hasCustomCantinaGlb) {
+          const inDoorPortal = Math.abs(nx) < 1.85 && nz < -15.5;
+          nx = THREE.MathUtils.clamp(nx, -9.5, 8.3);
+          nz = THREE.MathUtils.clamp(nz, inDoorPortal ? -17.6 : -16.4, 17.0);
+          [nx, nz] = applyColliderList(nx, nz, playerRadius, cantinaActorCircles, cantinaGlbBarBoxes);
+        } else {
+          const maxR = 13.1;
+          const dist = Math.hypot(nx, nz);
+          const inDoorPortal = Math.abs(nx) < 1.35 && nz < -11.5;
+          if (dist > maxR && !inDoorPortal) {
+            nx = (nx / dist) * maxR;
+            nz = (nz / dist) * maxR;
+          }
+          [nx, nz] = applyColliderList(nx, nz, playerRadius, cantinaCircles, cantinaBoxes);
         }
-        [nx, nz] = applyColliderList(nx, nz, playerRadius, cantinaCircles, cantinaBoxes);
       } else if (zone === 'player_house') {
         const maxR = PLAYER_HOUSE_RADIUS - 0.72;
         const dist = Math.hypot(nx, nz);
@@ -12867,12 +13223,19 @@ export default function App() {
 
         // Seamless portal triggers (Cantina <-> Spaceport, Casino <-> Spaceport, Jundland <-> Mos Espa, Jundland <-> Jabba's Palace)
         if (game.portalCooldown <= 0 && !game.downed) {
-          if (game.zone === 'cantina' && Math.abs(game.px) < 1.65 && game.pz <= -12.65) {
+          if (
+            game.zone === 'cantina' &&
+            Math.abs(game.px) < (hasCustomCantinaGlb ? 1.85 : 1.65) &&
+            game.pz <= (hasCustomCantinaGlb ? -15.8 : -12.65)
+          ) {
             transitionToZone('spaceport', { spawnPos: [0, 0, 2.8], spawnYaw: Math.PI });
           } else if (game.zone === 'casino' && game.py < 1.8 && Math.abs(game.px) < 2.5 && game.pz <= -27.5) {
             transitionToZone('spaceport', { spawnPos: [16.2, 0, 10.8], spawnYaw: Math.PI + 0.62 });
           } else if (game.zone === 'spaceport' && Math.abs(game.px) < 1.65 && game.pz >= 9.95 && game.pz <= 13.0) {
-            transitionToZone('cantina', { spawnPos: [0, 0, -10.8], spawnYaw: 0 });
+            transitionToZone('cantina', {
+              spawnPos: [0, 0, hasCustomCantinaGlb ? -13.5 : -10.8],
+              spawnYaw: 0,
+            });
           } else if (game.zone === 'spaceport' && Math.abs(game.px) < 4.8 && game.pz <= -63.8) {
             transitionToZone('jundland', {
               spawnPos: [0, 0, 38.0],
@@ -13931,9 +14294,23 @@ export default function App() {
           };
 
           if (game.zone === 'cantina') {
-            const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
-            if (camR > 10.6) pullTowardsPivot(10.6 / camR);
-            _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, 0.65, 5.2);
+            if (hasCustomCantinaGlb) {
+              if (_vDesiredCam.x < -9.2 && Math.abs(_vDesiredCam.x - _vCamPivot.x) > 0.01) {
+                pullTowardsPivot((-9.2 - _vCamPivot.x) / (_vDesiredCam.x - _vCamPivot.x));
+              } else if (_vDesiredCam.x > 8.0 && Math.abs(_vDesiredCam.x - _vCamPivot.x) > 0.01) {
+                pullTowardsPivot((8.0 - _vCamPivot.x) / (_vDesiredCam.x - _vCamPivot.x));
+              }
+              if (_vDesiredCam.z < -16.1 && Math.abs(_vDesiredCam.z - _vCamPivot.z) > 0.01) {
+                pullTowardsPivot((-16.1 - _vCamPivot.z) / (_vDesiredCam.z - _vCamPivot.z));
+              } else if (_vDesiredCam.z > 16.6 && Math.abs(_vDesiredCam.z - _vCamPivot.z) > 0.01) {
+                pullTowardsPivot((16.6 - _vCamPivot.z) / (_vDesiredCam.z - _vCamPivot.z));
+              }
+              _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, 0.55, 3.45);
+            } else {
+              const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
+              if (camR > 10.6) pullTowardsPivot(10.6 / camR);
+              _vDesiredCam.y = THREE.MathUtils.clamp(_vDesiredCam.y, 0.65, 5.2);
+            }
           } else if (game.zone === 'player_house') {
             const maxR = PLAYER_HOUSE_RADIUS - 0.85;
             const camR = Math.hypot(_vDesiredCam.x, _vDesiredCam.z);
@@ -15875,6 +16252,7 @@ export default function App() {
       window.removeEventListener('resize', onResize);
       resizeObserver.disconnect();
 
+      engineDisposed = true;
       mpClient.dispose();
       clearRemoteActors();
       kraytBossRig.dispose();
@@ -15911,6 +16289,7 @@ export default function App() {
         glbPlayerInst.dispose();
         glbPlayerInst = null;
       }
+      revokeAllGlbObjectUrls();
       if (glbE11Tpv) {
         glbE11Tpv.group.parent?.remove(glbE11Tpv.group);
         glbE11Tpv.dispose();
@@ -18795,6 +19174,8 @@ export default function App() {
           onDuplicatePlacement={handleGlbDuplicatePlacement}
           onDeletePlacement={handleGlbDeletePlacement}
           onSnapPlacementToGround={handleGlbSnapGround}
+          customCharacterName={customCharOverrideName}
+          onResetCharacterToDefault={() => void handleResetCharacterToDefault()}
         />
       </div>
     </div>

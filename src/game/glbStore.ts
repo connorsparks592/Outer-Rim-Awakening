@@ -1,3 +1,60 @@
+import {
+  ACTIVE_CHARACTER_IDB_SLOT,
+  clearGlbModel,
+  clearSavedCharacterGlb,
+  loadGlbModel,
+  loadGlbModelRecord,
+  loadSavedCharacterGlbRecord,
+  storeGlbModel,
+  type StoredGlbModelMeta,
+  type StoredGlbModelRecord,
+} from './glbIndexedDb';
+
+export {
+  ACTIVE_CHARACTER_IDB_SLOT,
+  clearGlbModel,
+  clearSavedCharacterGlb,
+  loadGlbModel,
+  loadGlbModelRecord,
+  loadSavedCharacterGlbRecord,
+  storeGlbModel,
+  type StoredGlbModelMeta,
+  type StoredGlbModelRecord,
+};
+
+export const DEFAULT_PLAYER_GLB_ASSET_ID = 'model_ue4_storm_trooper_rigged__game_ready';
+export const INDEXEDDB_PLAYER_ASSET_ID = 'idb_override::stormtrooper';
+export const DEFAULT_CANTINA_GLB_ASSET_ID = 'model_mos_eisley_cantina_star_wars';
+export const DEFAULT_CANTINA_PLACEMENT_ID = 'place_default_mos_eisley_cantina';
+
+/**
+ * Permanent default Stormtrooper .glb URL used on first launch, fresh APK installs,
+ * or after "Reset to Default" when IndexedDB has no saved override.
+ * Paste a direct HTTPS .glb URL here or bundle under public/models/.
+ */
+export const PERMANENT_DEFAULT_STORMTROOPER_URL =
+  './models/ue4_storm_trooper_rigged__game_ready.glb';
+
+export const PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS: readonly string[] = [
+  PERMANENT_DEFAULT_STORMTROOPER_URL,
+  './models/stormtrooper.glb',
+];
+
+export const PERMANENT_DEFAULT_CANTINA_URL = './models/mos_eisley_cantina_star_wars.glb';
+
+export const PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS: readonly string[] = [
+  PERMANENT_DEFAULT_CANTINA_URL,
+];
+
+export function isCantinaShellReplacementPlacement(p: GlbZonePlacement): boolean {
+  if (p.zone !== 'cantina' || p.hidden) return false;
+  return (
+    p.assetId === DEFAULT_CANTINA_GLB_ASSET_ID ||
+    p.id === DEFAULT_CANTINA_PLACEMENT_ID ||
+    /cantina|interior|building/i.test(`${p.label} ${p.assetId}`)
+  );
+}
+
 export type GlbCategory = 'character' | 'prop' | 'building' | 'animation';
 
 export type GlbClipRole =
@@ -261,6 +318,21 @@ export const DEFAULT_BUNDLED_MANIFEST: PermanentModelsPayload = {
       boneNames: [],
       clipNames: [],
     },
+    {
+      id: DEFAULT_CANTINA_GLB_ASSET_ID,
+      name: 'Mos Eisley Cantina',
+      category: 'building',
+      format: 'glb',
+      source: 'bundled',
+      url: './models/mos_eisley_cantina_star_wars.glb',
+      filename: 'mos_eisley_cantina_star_wars.glb',
+      sizeBytes: 23097156,
+      addedAt: 1798306449285,
+      triangles: 0,
+      dimensions: [37.59, 4.96, 20.77],
+      boneNames: [],
+      clipNames: [],
+    },
   ],
   slots: {
     player: {
@@ -290,7 +362,22 @@ export const DEFAULT_BUNDLED_MANIFEST: PermanentModelsPayload = {
       },
     },
   },
-  placements: [],
+  placements: [
+    {
+      id: DEFAULT_CANTINA_PLACEMENT_ID,
+      assetId: DEFAULT_CANTINA_GLB_ASSET_ID,
+      zone: 'cantina',
+      label: 'Mos Eisley Cantina',
+      x: -1.0,
+      y: -0.99,
+      z: 0,
+      yawDeg: 90,
+      scale: 1,
+      collidable: false,
+      groundSnapped: false,
+      hidden: false,
+    },
+  ],
 };
 
 /**
@@ -347,34 +434,43 @@ function normalizeLoadedSlots(
   return slots;
 }
 
+function normalizeLoadedPlacements(rawPlacements?: unknown): GlbZonePlacement[] {
+  if (Array.isArray(rawPlacements)) {
+    return rawPlacements.map((p) => ({ ...(p as GlbZonePlacement) }));
+  }
+  return DEFAULT_BUNDLED_MANIFEST.placements.map((p) => ({ ...p }));
+}
+
 export async function fetchPermanentModels(): Promise<PermanentModelsPayload> {
   // Primary: live Express endpoint reading public/models/ + auto-discovering dropped .glb/.fbx files
   try {
     const res = await fetch('./api/models', { cache: 'no-store' });
-    if (res.ok) {
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && !ct.includes('text/html')) {
       const data = (await res.json()) as Partial<PermanentModelsPayload>;
       const assets = dedupeAssetsById(Array.isArray(data.assets) ? data.assets : []);
       registerAssetUrls(assets);
       return {
         assets: assets.length > 0 ? assets : DEFAULT_BUNDLED_MANIFEST.assets,
         slots: normalizeLoadedSlots(data.slots),
-        placements: Array.isArray(data.placements) ? data.placements : [],
+        placements: normalizeLoadedPlacements(data.placements),
       };
     }
   } catch {
-    // Fallback to static manifest when hosted purely statically
+    // Fallback to static manifest when hosted purely statically or in APK
   }
 
   try {
     const res = await fetch('./models/manifest.json', { cache: 'no-store' });
-    if (res.ok) {
+    const ct = res.headers.get('content-type') || '';
+    if (res.ok && !ct.includes('text/html')) {
       const data = (await res.json()) as Partial<PermanentModelsPayload>;
       const assets = dedupeAssetsById(Array.isArray(data.assets) ? data.assets : []);
       registerAssetUrls(assets);
       return {
         assets: assets.length > 0 ? assets : DEFAULT_BUNDLED_MANIFEST.assets,
         slots: normalizeLoadedSlots(data.slots),
-        placements: Array.isArray(data.placements) ? data.placements : [],
+        placements: normalizeLoadedPlacements(data.placements),
       };
     }
   } catch {
@@ -385,7 +481,7 @@ export async function fetchPermanentModels(): Promise<PermanentModelsPayload> {
   return {
     assets: [...DEFAULT_BUNDLED_MANIFEST.assets],
     slots: normalizeLoadedSlots(DEFAULT_BUNDLED_MANIFEST.slots),
-    placements: [],
+    placements: normalizeLoadedPlacements(DEFAULT_BUNDLED_MANIFEST.placements),
   };
 }
 
@@ -394,51 +490,149 @@ export async function listGlbAssets(): Promise<GlbAssetMeta[]> {
   return payload.assets;
 }
 
+async function readUploadErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const text = await res.text();
+    if (!text) return fallback;
+    try {
+      const parsed = JSON.parse(text) as { error?: string };
+      if (parsed.error) return parsed.error;
+    } catch {
+      // non-JSON response (e.g., proxy HTML)
+    }
+    const clean = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return clean ? `${fallback}: ${clean.slice(0, 140)}` : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function uploadPermanentGlbAsset(
   meta: Omit<GlbAssetMeta, 'id' | 'source' | 'url' | 'addedAt'>,
   filename: string,
-  data: ArrayBuffer
+  data: Blob | ArrayBuffer,
+  onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
 ): Promise<{ asset: GlbAssetMeta; payload: PermanentModelsPayload }> {
-  const encodedMeta = encodeURIComponent(
-    JSON.stringify({
-      name: meta.name,
-      filename,
-      category: meta.category,
-      format: meta.format,
-      triangles: meta.triangles,
-      dimensions: meta.dimensions,
-      boneNames: meta.boneNames,
-      clipNames: meta.clipNames,
-    })
-  );
-  const res = await fetch('./api/models/upload', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      'X-Model-Meta': encodedMeta,
-    },
-    body: data,
-  });
-  if (!res.ok) {
-    let msg = `Upload failed (${res.status})`;
-    try {
-      const errBody = (await res.json()) as { error?: string };
-      if (errBody.error) msg = errBody.error;
-    } catch {
-      // ignore
-    }
-    throw new Error(msg);
-  }
-  const body = (await res.json()) as {
-    asset: GlbAssetMeta;
-    manifest: PermanentModelsPayload;
+  const blob = data instanceof Blob ? data : new Blob([data]);
+  const metaPayload = {
+    name: meta.name,
+    filename,
+    category: meta.category,
+    format: meta.format,
+    triangles: meta.triangles,
+    dimensions: meta.dimensions,
+    boneNames: meta.boneNames,
+    clipNames: meta.clipNames,
   };
+
+  // Use 4 MB chunked uploads for anything > 8 MB so Cloud Run / nginx 32 MB limits never reject large GLBs
+  const CHUNKED_THRESHOLD_BYTES = 8 * 1024 * 1024;
+  const CHUNK_SIZE_BYTES = 4 * 1024 * 1024;
+
+  let body: { asset: GlbAssetMeta; manifest: PermanentModelsPayload };
+
+  if (blob.size <= CHUNKED_THRESHOLD_BYTES) {
+    onProgress?.(25, 0, blob.size);
+    const encodedMeta = encodeURIComponent(JSON.stringify(metaPayload));
+    const res = await fetch('./api/models/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Model-Meta': encodedMeta,
+      },
+      body: blob,
+    });
+    if (!res.ok) {
+      throw new Error(await readUploadErrorMessage(res, `Upload failed (${res.status})`));
+    }
+    onProgress?.(100, blob.size, blob.size);
+    body = (await res.json()) as {
+      asset: GlbAssetMeta;
+      manifest: PermanentModelsPayload;
+    };
+  } else {
+    onProgress?.(0, 0, blob.size);
+    const initRes = await fetch('./api/models/upload/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        totalSize: blob.size,
+        meta: metaPayload,
+      }),
+    });
+    if (!initRes.ok) {
+      throw new Error(await readUploadErrorMessage(initRes, `Upload init failed (${initRes.status})`));
+    }
+    const initJson = (await initRes.json()) as { uploadId?: string };
+    const uploadId = initJson.uploadId;
+    if (!uploadId) {
+      throw new Error('Server did not return an upload session ID.');
+    }
+
+    try {
+      let offset = 0;
+      while (offset < blob.size) {
+        const end = Math.min(blob.size, offset + CHUNK_SIZE_BYTES);
+        const chunk = blob.slice(offset, end);
+        let chunkOk = false;
+        let lastErr: Error | null = null;
+        for (let attempt = 0; attempt < 2 && !chunkOk; attempt++) {
+          try {
+            const chunkRes = await fetch(`./api/models/upload/chunk/${encodeURIComponent(uploadId)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: chunk,
+            });
+            if (!chunkRes.ok) {
+              const errMsg = await readUploadErrorMessage(
+                chunkRes,
+                `Chunk upload failed (${chunkRes.status})`
+              );
+              // Don't retry permanent client rejections (400/404/413)
+              if (chunkRes.status >= 400 && chunkRes.status < 500 && chunkRes.status !== 408 && chunkRes.status !== 429) {
+                throw new Error(errMsg);
+              }
+              lastErr = new Error(errMsg);
+            } else {
+              chunkOk = true;
+            }
+          } catch (err) {
+            lastErr = err instanceof Error ? err : new Error('Chunk network error');
+            if (lastErr.message.includes('Unsupported 3D file') || lastErr.message.includes('Upload session')) {
+              throw lastErr;
+            }
+          }
+        }
+        if (!chunkOk) {
+          throw lastErr || new Error('Chunk upload failed.');
+        }
+        offset = end;
+        onProgress?.(Math.min(99, Math.round((offset / blob.size) * 100)), offset, blob.size);
+      }
+
+      const completeRes = await fetch(`./api/models/upload/complete/${encodeURIComponent(uploadId)}`, {
+        method: 'POST',
+      });
+      if (!completeRes.ok) {
+        throw new Error(await readUploadErrorMessage(completeRes, `Upload finalize failed (${completeRes.status})`));
+      }
+      onProgress?.(100, blob.size, blob.size);
+      body = (await completeRes.json()) as {
+        asset: GlbAssetMeta;
+        manifest: PermanentModelsPayload;
+      };
+    } catch (err) {
+      void fetch(`./api/models/upload/chunk/${encodeURIComponent(uploadId)}`, { method: 'DELETE' }).catch(() => {});
+      throw err;
+    }
+  }
+
   const dedupedAssets = dedupeAssetsById(body.manifest.assets);
   registerAssetUrls(dedupedAssets);
   return { asset: body.asset, payload: { ...body.manifest, assets: dedupedAssets } };
 }
 
-export async function loadGlbArrayBuffer(assetId: string): Promise<ArrayBuffer | null> {
+export async function getGlbAssetUrl(assetId: string): Promise<string | null> {
   let url = assetUrlMap.get(assetId);
   if (!url) {
     const payload = await fetchPermanentModels();
@@ -448,6 +642,11 @@ export async function loadGlbArrayBuffer(assetId: string): Promise<ArrayBuffer |
       url = found?.url || (found?.filename ? `./models/${found.filename}` : undefined);
     }
   }
+  return url ?? null;
+}
+
+export async function loadGlbArrayBuffer(assetId: string): Promise<ArrayBuffer | null> {
+  const url = await getGlbAssetUrl(assetId);
   if (!url) return null;
   const res = await fetch(url);
   if (!res.ok) return null;
@@ -494,7 +693,7 @@ export function loadGlbManifest(): GlbManifest {
           },
         }
       : {},
-    placements: [],
+    placements: DEFAULT_BUNDLED_MANIFEST.placements.map((p) => ({ ...p })),
   };
 }
 
