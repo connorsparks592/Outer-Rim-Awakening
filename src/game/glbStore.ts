@@ -164,10 +164,19 @@ export interface GlbManifest {
   placements: GlbZonePlacement[];
 }
 
+export type CanonicalModelSlot = 'player' | 'blaster' | 'cantina';
+
+export interface PermanentDiskStatus {
+  player: boolean;
+  blaster: boolean;
+  cantina: boolean;
+}
+
 export interface PermanentModelsPayload {
   assets: GlbAssetMeta[];
   slots: Partial<Record<GlbCharacterSlot, GlbSlotAssignment>>;
   placements: GlbZonePlacement[];
+  diskStatus?: PermanentDiskStatus;
 }
 
 export const DEFAULT_BUNDLED_MANIFEST: PermanentModelsPayload = {
@@ -477,6 +486,7 @@ export async function fetchPermanentModels(): Promise<PermanentModelsPayload> {
         assets: assets.length > 0 ? assets : DEFAULT_BUNDLED_MANIFEST.assets,
         slots: normalizeLoadedSlots(data.slots),
         placements: normalizeLoadedPlacements(data.placements),
+        diskStatus: data.diskStatus,
       };
     }
   } catch {
@@ -534,10 +544,11 @@ export async function uploadPermanentGlbAsset(
   meta: Omit<GlbAssetMeta, 'id' | 'source' | 'url' | 'addedAt'>,
   filename: string,
   data: Blob | ArrayBuffer,
-  onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void
-): Promise<{ asset: GlbAssetMeta; payload: PermanentModelsPayload }> {
+  onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void,
+  canonicalSlot?: CanonicalModelSlot
+): Promise<{ asset: GlbAssetMeta; payload: PermanentModelsPayload; diskStatus?: PermanentDiskStatus }> {
   const blob = data instanceof Blob ? data : new Blob([data]);
-  const metaPayload = {
+  const metaPayload: Record<string, unknown> = {
     name: meta.name,
     filename,
     category: meta.category,
@@ -547,12 +558,15 @@ export async function uploadPermanentGlbAsset(
     boneNames: meta.boneNames,
     clipNames: meta.clipNames,
   };
+  if (canonicalSlot) {
+    metaPayload.canonicalSlot = canonicalSlot;
+  }
 
   // Use 4 MB chunked uploads for anything > 8 MB so Cloud Run / nginx 32 MB limits never reject large GLBs
   const CHUNKED_THRESHOLD_BYTES = 8 * 1024 * 1024;
   const CHUNK_SIZE_BYTES = 4 * 1024 * 1024;
 
-  let body: { asset: GlbAssetMeta; manifest: PermanentModelsPayload };
+  let body: { asset: GlbAssetMeta; manifest: PermanentModelsPayload; diskStatus?: PermanentDiskStatus };
 
   if (blob.size <= CHUNKED_THRESHOLD_BYTES) {
     onProgress?.(25, 0, blob.size);
@@ -652,7 +666,11 @@ export async function uploadPermanentGlbAsset(
 
   const dedupedAssets = dedupeAssetsById(body.manifest.assets);
   registerAssetUrls(dedupedAssets);
-  return { asset: body.asset, payload: { ...body.manifest, assets: dedupedAssets } };
+  return {
+    asset: body.asset,
+    payload: { ...body.manifest, assets: dedupedAssets, diskStatus: body.diskStatus },
+    diskStatus: body.diskStatus,
+  };
 }
 
 export async function getGlbAssetUrl(assetId: string): Promise<string | null> {
@@ -697,10 +715,10 @@ export async function deleteGlbAsset(assetId: string): Promise<PermanentModelsPa
   if (!res.ok) {
     throw new Error(`Failed to delete model (${res.status})`);
   }
-  const body = (await res.json()) as { manifest?: PermanentModelsPayload };
+  const body = (await res.json()) as { manifest?: PermanentModelsPayload; diskStatus?: PermanentDiskStatus };
   if (body.manifest) {
     registerAssetUrls(body.manifest.assets);
-    return body.manifest;
+    return { ...body.manifest, diskStatus: body.diskStatus };
   }
   return null;
 }

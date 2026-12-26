@@ -2069,6 +2069,10 @@ export async function createGlbCharacterRigInstance(
 
 let blasterGltfPromise: Promise<ParsedModelBundle | null> | null = null;
 
+export function clearE11BlasterCache(): void {
+  blasterGltfPromise = null;
+}
+
 function createE11MuzzleFlashTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 64;

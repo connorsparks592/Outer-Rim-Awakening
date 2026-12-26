@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   encodeExternalClipRef,
   GLB_CHARACTER_SLOT_LABELS,
+  type CanonicalModelSlot,
   type GlbAssetMeta,
   type GlbCategory,
   type GlbCharacterSlot,
@@ -9,6 +10,7 @@ import {
   type GlbManifest,
   type GlbSlotAssignment,
   type GlbZonePlacement,
+  type PermanentDiskStatus,
 } from '../game/glbStore';
 
 export interface ModelUploadWireTarget {
@@ -37,6 +39,8 @@ export interface ModelManagerModalProps {
   onSnapPlacementToGround: (id: string) => void;
   customCharacterName?: string | null;
   onResetCharacterToDefault?: () => void;
+  diskStatus?: PermanentDiskStatus | null;
+  onUploadCanonical?: (file: File, slot: CanonicalModelSlot) => void;
 }
 
 const CLIP_ROLES: Array<{ key: GlbClipRole; label: string }> = [
@@ -99,6 +103,8 @@ export function ModelManagerModal({
   onSnapPlacementToGround,
   customCharacterName,
   onResetCharacterToDefault,
+  diskStatus,
+  onUploadCanonical,
 }: ModelManagerModalProps) {
   const [tab, setTab] = useState<'library' | 'characters' | 'world'>('library');
   const [uploadCategory, setUploadCategory] = useState<GlbCategory>('character');
@@ -108,6 +114,9 @@ export function ModelManagerModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const animQuickInputRef = useRef<HTMLInputElement | null>(null);
   const animWireInputRef = useRef<HTMLInputElement | null>(null);
+  const playerCanonicalInputRef = useRef<HTMLInputElement | null>(null);
+  const blasterCanonicalInputRef = useRef<HTMLInputElement | null>(null);
+  const cantinaCanonicalInputRef = useRef<HTMLInputElement | null>(null);
 
   const uniqueAssets = useMemo(() => {
     const seen = new Set<string>();
@@ -229,6 +238,98 @@ export function ModelManagerModal({
           {/* TAB 1: LIBRARY */}
           {tab === 'library' && (
             <div className="space-y-3">
+              {onUploadCanonical && (
+                <div className="p-3 border border-emerald-600/70 bg-[#0d1511]/95 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-emerald-200 tracking-wide">
+                      Permanent Game Files (public/models/)
+                    </div>
+                    <div className="text-[10px] font-hud-mono text-emerald-200/75">
+                      {diskStatus
+                        ? 'Saves straight into repo files for GitHub Pages & APK'
+                        : 'Read-only build — upload on Dev App to save permanently'}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {(
+                      [
+                        {
+                          slot: 'player' as const,
+                          label: 'Stormtrooper (Player)',
+                          file: 'ue4_storm_trooper_rigged__game_ready.glb',
+                          saved: diskStatus?.player ?? null,
+                          ref: playerCanonicalInputRef,
+                        },
+                        {
+                          slot: 'blaster' as const,
+                          label: 'E-11 Blaster',
+                          file: 'star_wars_blaster_e-11_free.glb',
+                          saved: diskStatus?.blaster ?? null,
+                          ref: blasterCanonicalInputRef,
+                        },
+                        {
+                          slot: 'cantina' as const,
+                          label: 'Mos Eisley Cantina',
+                          file: 'mos_eisley_cantina_star_wars.glb',
+                          saved: diskStatus?.cantina ?? null,
+                          ref: cantinaCanonicalInputRef,
+                        },
+                      ] as const
+                    ).map((row) => (
+                      <div
+                        key={row.slot}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 border border-emerald-800/60 bg-[#090f0c]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-amber-50 truncate">
+                              {row.label}
+                            </span>
+                            {row.saved === true ? (
+                              <span className="text-[10px] font-hud-mono font-bold uppercase px-1.5 py-0.5 bg-emerald-900/90 border border-emerald-400/80 text-emerald-200">
+                                SAVED
+                              </span>
+                            ) : row.saved === false ? (
+                              <span className="text-[10px] font-hud-mono font-bold uppercase px-1.5 py-0.5 bg-red-950/90 border border-red-400/80 text-red-200">
+                                MISSING
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-hud-mono uppercase px-1.5 py-0.5 bg-zinc-800 border border-zinc-500/70 text-zinc-200">
+                                READ-ONLY
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-hud-mono text-amber-200/55 truncate mt-0.5">
+                            {row.file}
+                          </div>
+                        </div>
+                        <input
+                          ref={row.ref}
+                          type="file"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) onUploadCanonical(f, row.slot);
+                            if (row.ref.current) row.ref.current.value = '';
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => row.ref.current?.click()}
+                          className={`shrink-0 px-2.5 py-1.5 text-[11px] font-bold border disabled:opacity-50 cursor-pointer ${
+                            row.saved === false
+                              ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-300 text-white'
+                              : 'bg-[#172820] hover:bg-emerald-800/80 border-emerald-500/70 text-emerald-100'
+                          }`}
+                        >
+                          {row.saved === true ? 'Replace .glb' : 'Upload .glb'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();

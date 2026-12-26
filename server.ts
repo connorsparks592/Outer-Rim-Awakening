@@ -411,6 +411,60 @@ async function startServer() {
     };
   };
 
+  const CANONICAL_MODEL_TARGETS = {
+    player: {
+      filename: 'ue4_storm_trooper_rigged__game_ready.glb',
+      id: 'model_ue4_storm_trooper_rigged__game_ready',
+      category: 'character' as const,
+      defaultName: 'Stormtrooper (UE4 Rigged)',
+    },
+    blaster: {
+      filename: 'star_wars_blaster_e-11_free.glb',
+      id: 'model_star_wars_blaster_e-11_free',
+      category: 'prop' as const,
+      defaultName: 'Imperial E-11 Blaster',
+    },
+    cantina: {
+      filename: 'mos_eisley_cantina_star_wars.glb',
+      id: 'model_mos_eisley_cantina_star_wars',
+      category: 'building' as const,
+      defaultName: 'Mos Eisley Cantina',
+    },
+  };
+  type CanonicalSlotKey = keyof typeof CANONICAL_MODEL_TARGETS;
+  const DEFAULT_STORMTROOPER_CLIP_MAP: Record<string, string> = {
+    idle: 'Pack Idle',
+    aim: 'Pack Idle Aiming',
+    walk: 'Pack Walk Forward',
+    walk_left: 'Pack Walk Left',
+    walk_right: 'Pack Walk Right',
+    walk_back: 'Pack Run Backward',
+    run: 'Pack Sprint Forward',
+    run_left: 'Pack Sprint Left',
+    run_right: 'Pack Sprint Right',
+    crouch_idle: 'Pack Crouch Idle',
+    crouch_aim: 'Pack Crouch Aim',
+    crouch_walk: 'Pack Crouch Walk',
+    jump: 'Pack Jump Loop',
+    death: 'Pack Death',
+    fire: 'Firing Rifle',
+    start_run: 'Rifle Start Run',
+    walk_to_stop: 'Rifle Walk To Stop',
+    aim_to_down: 'Rifle Aim To Down',
+  };
+  const parseCanonicalSlot = (raw: unknown): CanonicalSlotKey | null => {
+    if (raw === 'player' || raw === 'blaster' || raw === 'cantina') return raw;
+    return null;
+  };
+  const getDiskDefaultStatus = (): { player: boolean; blaster: boolean; cantina: boolean } => {
+    ensureModelsDir();
+    return {
+      player: fs.existsSync(path.join(modelsDir, CANONICAL_MODEL_TARGETS.player.filename)),
+      blaster: fs.existsSync(path.join(modelsDir, CANONICAL_MODEL_TARGETS.blaster.filename)),
+      cantina: fs.existsSync(path.join(modelsDir, CANONICAL_MODEL_TARGETS.cantina.filename)),
+    };
+  };
+
   const commitUploadedModel = (
     metaIn: Record<string, unknown>,
     detectedExt: '.glb' | '.fbx',
@@ -419,13 +473,18 @@ async function startServer() {
     writeDestFile: (destPath: string) => void
   ) => {
     ensureModelsDir();
+    const canonicalSlot = parseCanonicalSlot(metaIn.canonicalSlot);
+    if (canonicalSlot && !isGlb) {
+      throw new Error('Permanent default slots require a valid .glb binary file.');
+    }
+    const canonical = canonicalSlot ? CANONICAL_MODEL_TARGETS[canonicalSlot] : null;
     const requestedName = typeof metaIn.filename === 'string' ? metaIn.filename : `model${detectedExt}`;
-    let filename = safeModelFilename(requestedName, detectedExt);
+    let filename = canonical ? canonical.filename : safeModelFilename(requestedName, detectedExt);
     let dest = resolveSafeModelFile(filename);
     if (!dest) {
       throw new Error('Invalid filename.');
     }
-    if (fs.existsSync(dest)) {
+    if (!canonical && fs.existsSync(dest)) {
       const stem = filename.replace(/\.(glb|fbx)$/i, '');
       const ext = /\.fbx$/i.test(filename) ? '.fbx' : '.glb';
       filename = `${stem}_${Date.now().toString(36).slice(-4)}${ext}`;
@@ -436,18 +495,23 @@ async function startServer() {
     writeDestFile(dest);
 
     const allowedCats = ['character', 'prop', 'building', 'animation'] as const;
-    const cat =
-      typeof metaIn.category === 'string' && (allowedCats as readonly string[]).includes(metaIn.category)
-        ? (metaIn.category as 'character' | 'prop' | 'building' | 'animation')
-        : isGlb
-        ? 'character'
-        : 'animation';
+    const cat = canonical
+      ? canonical.category
+      : typeof metaIn.category === 'string' && (allowedCats as readonly string[]).includes(metaIn.category)
+      ? (metaIn.category as 'character' | 'prop' | 'building' | 'animation')
+      : isGlb
+      ? 'character'
+      : 'animation';
 
     const dimsRaw = Array.isArray(metaIn.dimensions) ? metaIn.dimensions : [1, 1, 1];
     const stemName = filename.replace(/\.(glb|fbx)$/i, '');
     const asset = {
-      id: `model_${stemName}`,
-      name: typeof metaIn.name === 'string' && metaIn.name.trim() ? metaIn.name.trim().slice(0, 80) : stemName,
+      id: canonical ? canonical.id : `model_${stemName}`,
+      name: canonical
+        ? canonical.defaultName
+        : typeof metaIn.name === 'string' && metaIn.name.trim()
+        ? metaIn.name.trim().slice(0, 80)
+        : stemName,
       category: cat,
       format: (isGlb ? 'glb' : 'fbx') as 'glb' | 'fbx',
       source: 'bundled' as const,
@@ -468,8 +532,54 @@ async function startServer() {
       (a) => a.id !== asset.id && path.basename(a.filename || a.url || '') !== filename
     );
     manifest.assets.unshift(asset);
+
+    if (canonicalSlot === 'player') {
+      const hasDefaultPack = asset.clipNames.some((c) => c.toLowerCase() === 'pack idle');
+      const prevSlot =
+        manifest.slots.player && typeof manifest.slots.player === 'object'
+          ? (manifest.slots.player as Record<string, unknown>)
+          : {};
+      const nextClipMap = hasDefaultPack
+        ? { ...DEFAULT_STORMTROOPER_CLIP_MAP }
+        : prevSlot.assetId === asset.id && prevSlot.clipMap && typeof prevSlot.clipMap === 'object'
+        ? (prevSlot.clipMap as Record<string, string>)
+        : {};
+      manifest.slots.player = {
+        assetId: asset.id,
+        scale: typeof prevSlot.scale === 'number' && Number.isFinite(prevSlot.scale) ? prevSlot.scale : 1,
+        yOffset: typeof prevSlot.yOffset === 'number' && Number.isFinite(prevSlot.yOffset) ? prevSlot.yOffset : 0,
+        yawOffsetDeg:
+          typeof prevSlot.yawOffsetDeg === 'number' && Number.isFinite(prevSlot.yawOffsetDeg)
+            ? prevSlot.yawOffsetDeg
+            : 0,
+        clipMap: nextClipMap,
+      };
+    } else if (canonicalSlot === 'cantina') {
+      const hasCantinaPlacement = manifest.placements.some(
+        (p) =>
+          p.id === 'place_default_mos_eisley_cantina' ||
+          p.assetId === CANONICAL_MODEL_TARGETS.cantina.id
+      );
+      if (!hasCantinaPlacement) {
+        manifest.placements.push({
+          id: 'place_default_mos_eisley_cantina',
+          assetId: CANONICAL_MODEL_TARGETS.cantina.id,
+          zone: 'cantina',
+          label: 'Mos Eisley Cantina',
+          x: -1.0,
+          y: -0.99,
+          z: 0,
+          yawDeg: 90,
+          scale: 1,
+          collidable: false,
+          groundSnapped: false,
+          hidden: false,
+        });
+      }
+    }
+
     writeDiskManifest(manifest, filename);
-    return { asset, manifest };
+    return { asset, manifest, diskStatus: getDiskDefaultStatus() };
   };
 
   interface ChunkedUploadSession {
@@ -509,6 +619,9 @@ async function startServer() {
 
   // Serve permanent project models + Three.js Draco glTF decoders cleanly in both dev and production
   app.use('/models', express.static(modelsDir));
+  app.use('/models', (req, res) => {
+    res.status(404).json({ error: `Model file not found: /models${req.path}` });
+  });
   const dracoGltfDir = path.resolve(__dirname, 'node_modules', 'three', 'examples', 'jsm', 'libs', 'draco', 'gltf');
   if (fs.existsSync(dracoGltfDir)) {
     app.use('/draco', express.static(dracoGltfDir));
@@ -516,7 +629,7 @@ async function startServer() {
 
   app.get('/api/models', (_req, res) => {
     try {
-      res.json(readDiskManifest());
+      res.json({ ...readDiskManifest(), diskStatus: getDiskDefaultStatus() });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to read models manifest.' });
     }
@@ -738,7 +851,7 @@ async function startServer() {
       }
       manifest.placements = manifest.placements.filter((p) => (p as { assetId?: string }).assetId !== id);
       writeDiskManifest(manifest);
-      res.json({ ok: true, manifest });
+      res.json({ ok: true, manifest, diskStatus: getDiskDefaultStatus() });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete model.' });
     }

@@ -242,6 +242,7 @@ import {
   storeGlbModel,
   updateGlbAssetCategory,
   uploadPermanentGlbAsset,
+  type CanonicalModelSlot,
   type GlbAssetMeta,
   type GlbCategory,
   type GlbCharacterSlot,
@@ -249,9 +250,11 @@ import {
   type GlbManifest,
   type GlbSlotAssignment,
   type GlbZonePlacement,
+  type PermanentDiskStatus,
   type PermanentModelsPayload,
 } from './game/glbStore';
 import {
+  clearE11BlasterCache,
   clearGlbCache,
   createGlbCharacterRigInstance,
   createGlbStaticInstance,
@@ -2289,6 +2292,7 @@ export default function App() {
   const [glbUploading, setGlbUploading] = useState(false);
   const [glbUploadStatus, setGlbUploadStatus] = useState<string | null>(null);
   const [glbError, setGlbError] = useState<string | null>(null);
+  const [glbDiskStatus, setGlbDiskStatus] = useState<PermanentDiskStatus | null>(null);
   const [customCharOverrideName, setCustomCharOverrideName] = useState<string | null>(null);
   const firstPersonRef = useRef(firstPerson);
   const [touchKnob, setTouchKnob] = useState<{ x: number; y: number; active: boolean }>({
@@ -2505,6 +2509,7 @@ export default function App() {
     syncGlbPlayer?: (cfg: GlbSlotAssignment | null, opts?: { forceReload?: boolean }) => void;
     syncGlbNpcRole?: (slot: GlbCharacterSlot, cfg: GlbSlotAssignment | null) => void;
     syncGlbPlacements?: (placements: GlbZonePlacement[]) => void;
+    reloadBlasterGlb?: () => void;
     getPlayerFrontSpawn?: () => { x: number; y: number; z: number; yawDeg: number; zone: ZoneId };
     takeTaxiTo?: (dest: 'spaceport' | 'jundland' | 'mos_espa') => void;
     fastHopDistrict?: (id: MosEisleyDistrictId) => void;
@@ -3368,6 +3373,8 @@ export default function App() {
         }
 
         setGlbAssets(nextAssets);
+        if (payload.diskStatus) setGlbDiskStatus(payload.diskStatus);
+        else setGlbDiskStatus(null);
         const nextManifest: GlbManifest = {
           slots: nextSlots,
           placements: payload.placements,
@@ -3400,7 +3407,12 @@ export default function App() {
   }, []);
 
   const handleGlbUpload = useCallback(
-    async (inputFiles: File | File[], category: GlbCategory, wireTarget?: ModelUploadWireTarget) => {
+    async (
+      inputFiles: File | File[],
+      category: GlbCategory,
+      wireTarget?: ModelUploadWireTarget,
+      canonicalSlot?: CanonicalModelSlot
+    ) => {
       const files = Array.isArray(inputFiles) ? inputFiles : [inputFiles];
       if (files.length === 0) return;
 
@@ -3461,6 +3473,133 @@ export default function App() {
                 ? 'animation'
                 : category;
 
+            // Canonical permanent game-file upload (Stormtrooper / E-11 Blaster / Mos Eisley Cantina)
+            if (canonicalSlot) {
+              if (info.format !== 'glb') {
+                throw new Error('Please choose a valid .glb binary file for permanent default slots.');
+              }
+              const rawBuffer =
+                item.data instanceof ArrayBuffer ? item.data : await item.data.arrayBuffer();
+              const cleanTitle = item.name.replace(/\.(glb|fbx)$/i, '');
+              const slotCat: GlbCategory =
+                canonicalSlot === 'player'
+                  ? 'character'
+                  : canonicalSlot === 'blaster'
+                  ? 'prop'
+                  : 'building';
+              setGlbUploadStatus(`${prefix}Saving ${item.name} permanently to public/models/...`);
+              try {
+                const res = await uploadPermanentGlbAsset(
+                  {
+                    name: cleanTitle,
+                    category: slotCat,
+                    format: 'glb',
+                    sizeBytes: rawBuffer.byteLength,
+                    triangles: info.triangles,
+                    dimensions: info.dimensions,
+                    boneNames: info.boneNames,
+                    clipNames: info.clipNames,
+                  },
+                  item.name,
+                  rawBuffer,
+                  (pct, loaded, total) => {
+                    const totalMb = (total / (1024 * 1024)).toFixed(1);
+                    const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
+                    setGlbUploadStatus(
+                      total > 8 * 1024 * 1024
+                        ? `${prefix}Saving permanently to public/models/... ${pct}% (${loadedMb} / ${totalMb} MB)`
+                        : `${prefix}Saving permanently to public/models/... ${pct}%`
+                    );
+                  },
+                  canonicalSlot
+                );
+                clearGlbCache(res.asset.id);
+                if (res.diskStatus) setGlbDiskStatus(res.diskStatus);
+                latestPayload = res.payload;
+                uploadedAssets.push({ asset: res.asset, filename: res.asset.filename || item.name });
+
+                if (canonicalSlot === 'player') {
+                  await clearSavedCharacterGlb();
+                  revokeSlotObjectUrl(ACTIVE_CHARACTER_IDB_SLOT);
+                  clearGlbCache(INDEXEDDB_PLAYER_ASSET_ID);
+                  setCustomCharOverrideName(null);
+                  const nextManifest: GlbManifest = {
+                    slots: { ...res.payload.slots },
+                    placements: res.payload.placements,
+                  };
+                  glbManifestRef.current = nextManifest;
+                  setGlbManifest(nextManifest);
+                  engineBridgeRef.current.syncGlbPlayer?.(nextManifest.slots.player ?? null, {
+                    forceReload: true,
+                  });
+                } else if (canonicalSlot === 'blaster') {
+                  clearE11BlasterCache();
+                  engineBridgeRef.current.reloadBlasterGlb?.();
+                } else if (canonicalSlot === 'cantina') {
+                  const nextManifest: GlbManifest = {
+                    slots: { ...res.payload.slots },
+                    placements: res.payload.placements,
+                  };
+                  glbManifestRef.current = nextManifest;
+                  setGlbManifest(nextManifest);
+                  engineBridgeRef.current.syncGlbPlacements?.(nextManifest.placements);
+                }
+                continue;
+              } catch (serverErr) {
+                const msg =
+                  serverErr instanceof Error ? serverErr.message : 'Server upload failed.';
+                if (canonicalSlot === 'player') {
+                  await storeGlbModel(ACTIVE_CHARACTER_IDB_SLOT, rawBuffer, {
+                    filename: item.name,
+                    name: cleanTitle,
+                    format: 'glb',
+                    triangles: info.triangles,
+                    dimensions: info.dimensions,
+                    boneNames: info.boneNames,
+                    clipNames: info.clipNames,
+                  });
+                  clearGlbCache(INDEXEDDB_PLAYER_ASSET_ID);
+                  setCustomCharOverrideName(cleanTitle);
+                  savedCharacterOverrideMeta = {
+                    id: INDEXEDDB_PLAYER_ASSET_ID,
+                    name: `${cleanTitle} (Local Browser Only)`,
+                    category: 'character',
+                    format: 'glb',
+                    source: 'upload',
+                    filename: item.name,
+                    sizeBytes: rawBuffer.byteLength,
+                    addedAt: Date.now(),
+                    triangles: info.triangles,
+                    dimensions: info.dimensions,
+                    boneNames: info.boneNames,
+                    clipNames: info.clipNames,
+                  };
+                  const overridePlayerSlot: GlbSlotAssignment = {
+                    assetId: INDEXEDDB_PLAYER_ASSET_ID,
+                    scale: 1,
+                    yOffset: 0,
+                    yawOffsetDeg: 0,
+                    clipMap: {},
+                  };
+                  const nextManifest: GlbManifest = {
+                    ...glbManifestRef.current,
+                    slots: { ...glbManifestRef.current.slots, player: overridePlayerSlot },
+                  };
+                  glbManifestRef.current = nextManifest;
+                  setGlbManifest(nextManifest);
+                  engineBridgeRef.current.syncGlbPlayer?.(overridePlayerSlot, { forceReload: true });
+                  failedItems.push(
+                    `NOT saved to public/models/ (${msg}). Saved locally on this device only — upload from the Dev App URL to bake it into the game.`
+                  );
+                } else {
+                  failedItems.push(
+                    `NOT saved to public/models/ (${msg}). Open the Dev App URL to upload permanently.`
+                  );
+                }
+                continue;
+              }
+            }
+
             // When uploading a character .glb, persist its binary ArrayBuffer to IndexedDB and swap immediately
             if (effectiveCategory === 'character' && info.format === 'glb') {
               setGlbUploadStatus(`${prefix}Saving ${item.name} to IndexedDB...`);
@@ -3513,7 +3652,7 @@ export default function App() {
               setGlbManifest(nextManifest);
               engineBridgeRef.current.syncGlbPlayer?.(overridePlayerSlot, { forceReload: true });
 
-              // Also mirror to dev server disk library when running with Express backend (ignore if offline/APK)
+              // Also mirror to dev server disk library when running with Express backend
               try {
                 const res = await uploadPermanentGlbAsset(
                   {
@@ -3533,15 +3672,20 @@ export default function App() {
                     const loadedMb = (loaded / (1024 * 1024)).toFixed(1);
                     setGlbUploadStatus(
                       total > 8 * 1024 * 1024
-                        ? `${prefix}Syncing ${item.name}... ${pct}% (${loadedMb} / ${totalMb} MB)`
-                        : `${prefix}Syncing ${item.name}... ${pct}%`
+                        ? `${prefix}Syncing ${item.name} to public/models/... ${pct}% (${loadedMb} / ${totalMb} MB)`
+                        : `${prefix}Syncing ${item.name} to public/models/... ${pct}%`
                     );
                   }
                 );
                 clearGlbCache(res.asset.id);
+                if (res.diskStatus) setGlbDiskStatus(res.diskStatus);
                 latestPayload = res.payload;
-              } catch {
-                // Offline / APK environment has no /api/models/upload backend; IndexedDB persistence already succeeded
+              } catch (serverErr) {
+                const msg =
+                  serverErr instanceof Error ? serverErr.message : 'backend unavailable';
+                failedItems.push(
+                  `${item.name} saved locally on this device ONLY (could not write to public/models/: ${msg})`
+                );
               }
 
               uploadedAssets.push({ asset: savedCharacterOverrideMeta, filename: item.name });
@@ -3572,6 +3716,7 @@ export default function App() {
               }
             );
             clearGlbCache(res.asset.id);
+            if (res.diskStatus) setGlbDiskStatus(res.diskStatus);
             latestPayload = res.payload;
             uploadedAssets.push({ asset: res.asset, filename: item.name });
           } catch (itemErr) {
@@ -3589,6 +3734,7 @@ export default function App() {
               ]
             : latestPayload.assets;
           setGlbAssets(mergedAssets);
+          if (latestPayload.diskStatus) setGlbDiskStatus(latestPayload.diskStatus);
           const nextManifest: GlbManifest = {
             slots: savedCharacterOverrideMeta
               ? { ...latestPayload.slots, player: glbManifestRef.current.slots.player }
@@ -3680,7 +3826,15 @@ export default function App() {
           glbManifestRef.current = nextManifest;
           setGlbManifest(nextManifest);
           setGlbUploadStatus(
-            savedCharacterOverrideMeta
+            canonicalSlot
+              ? `Saved ${
+                  canonicalSlot === 'player'
+                    ? 'Stormtrooper (Player)'
+                    : canonicalSlot === 'blaster'
+                    ? 'E-11 Blaster'
+                    : 'Mos Eisley Cantina'
+                } permanently into public/models/! Ready for GitHub Pages & APK.`
+              : savedCharacterOverrideMeta
               ? `Saved ${savedCharacterOverrideMeta.filename || 'character.glb'} in IndexedDB & swapped character.`
               : `Imported ${uploadedAssets.length} of ${items.length} file${items.length === 1 ? '' : 's'} into public/models/.`
           );
@@ -3735,6 +3889,7 @@ export default function App() {
         clearGlbCache(assetId);
         if (updated) {
           setGlbAssets(updated.assets);
+          if (updated.diskStatus) setGlbDiskStatus(updated.diskStatus);
           const nextManifest: GlbManifest = {
             slots: updated.slots,
             placements: updated.placements,
@@ -6284,11 +6439,17 @@ export default function App() {
     camera.add(fpvBlasterGroup);
 
     // Load permanent Imperial E-11 Blaster GLB and rig it onto 3rd-person hand, rigged GLB rightHand bone & 1st-person viewmodel
-    void (async () => {
+    const reloadBlasterGlbImpl = async (cacheBust = false) => {
+      if (cacheBust) {
+        clearE11BlasterCache();
+      }
+      const url = cacheBust
+        ? `./models/star_wars_blaster_e-11_free.glb?v=${Date.now()}`
+        : './models/star_wars_blaster_e-11_free.glb';
       const [tpv, glbHand, fpv] = await Promise.all([
-        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.62),
-        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.62),
-        loadE11BlasterInstance('./models/star_wars_blaster_e-11_free.glb', 0.72),
+        loadE11BlasterInstance(url, 0.62),
+        loadE11BlasterInstance(url, 0.62),
+        loadE11BlasterInstance(url, 0.72),
       ]);
       if (engineDisposed) {
         tpv?.dispose();
@@ -6298,17 +6459,30 @@ export default function App() {
       }
       if (!tpv && !glbHand && !fpv) {
         console.warn('[E11BlasterGLB] Failed to load E-11 Blaster GLB — keeping procedural blaster');
+        return;
       }
       if (tpv) {
+        if (glbE11Tpv) {
+          glbE11Tpv.group.parent?.remove(glbE11Tpv.group);
+          glbE11Tpv.dispose();
+        }
         glbE11Tpv = tpv;
         attachE11ToNativeHand(playerRig);
       }
       if (glbHand) {
+        if (glbE11GlbPlayer) {
+          glbE11GlbPlayer.group.parent?.remove(glbE11GlbPlayer.group);
+          glbE11GlbPlayer.dispose();
+        }
         glbE11GlbPlayer = glbHand;
         const curGlb = glbPlayerInst as GlbCharacterInstance | null;
         if (curGlb) curGlb.attachWeaponToHand(glbE11GlbPlayer);
       }
       if (fpv) {
+        if (glbE11Fpv) {
+          glbE11Fpv.group.parent?.remove(glbE11Fpv.group);
+          glbE11Fpv.dispose();
+        }
         glbE11Fpv = fpv;
         // Hide procedural DL-18 geometry inside fpvBlasterGroup while keeping the gloved trigger hand
         fpvBlasterGroup.traverse((obj) => {
@@ -6329,7 +6503,8 @@ export default function App() {
         fpv.group.position.set(0.002, -0.075, -0.015);
         fpvBlasterGroup.add(fpv.group);
       }
-    })();
+    };
+    void reloadBlasterGlbImpl(false);
 
     // ------------------------------------------------------------------------
     // POPULATED STAR WARS DROIDS, ALIENS & AMBIENT VOICE EMITTERS (All 5 Zones)
@@ -9416,6 +9591,9 @@ export default function App() {
     };
     engineBridgeRef.current.syncGlbPlacements = (placements) => {
       void syncGlbPlacementsImpl(placements);
+    };
+    engineBridgeRef.current.reloadBlasterGlb = () => {
+      void reloadBlasterGlbImpl(true);
     };
     engineBridgeRef.current.getPlayerFrontSpawn = () => {
       const fx = game.px + Math.sin(game.playerYaw) * 4.5;
@@ -19189,6 +19367,15 @@ export default function App() {
           onSnapPlacementToGround={handleGlbSnapGround}
           customCharacterName={customCharOverrideName}
           onResetCharacterToDefault={() => void handleResetCharacterToDefault()}
+          diskStatus={glbDiskStatus}
+          onUploadCanonical={(file, slot) =>
+            void handleGlbUpload(
+              file,
+              slot === 'player' ? 'character' : slot === 'blaster' ? 'prop' : 'building',
+              undefined,
+              slot
+            )
+          }
         />
       </div>
     </div>
