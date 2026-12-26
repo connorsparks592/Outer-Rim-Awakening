@@ -1389,21 +1389,21 @@ export function buildMosEisleyExpansion(
   const streetTex = createStreetFlagstoneTextures();
   const earthBaseMat = new THREE.MeshLambertMaterial({
     map: tex.cobblestonePaving,
-    color: 0xcc6528,
+    color: 0xc47b42,
   });
   const roadMat = new THREE.MeshLambertMaterial({
     map: streetTex.map,
-    color: 0xf4a862,
+    color: 0xefb276,
   });
   const inlayMat = new THREE.MeshLambertMaterial({
     map: tex.stoneWallArcade,
-    color: 0xe07b34,
+    color: 0xd89552,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
   const curbRingMat = new THREE.MeshLambertMaterial({
-    color: 0xb24f20,
+    color: 0xa85c2c,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,

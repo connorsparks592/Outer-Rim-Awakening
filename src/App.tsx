@@ -261,6 +261,7 @@ import {
   inspectModelFile,
   loadE11BlasterInstance,
   loadMosEisleyBuildingsDecor,
+  loadMosEisleyKitbashDecor,
   loadMosEisleyPackDecor,
   revokeAllGlbObjectUrls,
   revokeSlotObjectUrl,
@@ -269,6 +270,7 @@ import {
   type GlbStaticInstance,
   type MosEisleyBuildingSlotSpec,
   type MosEisleyBuildingsDecor,
+  type MosEisleyKitbashDecor,
   type MosEisleyPackDecor,
 } from './game/glbLoader';
 import { extractModelFilesFromZip, isZipArchiveFile } from './game/modelPackUnzip';
@@ -6123,8 +6125,12 @@ export default function App() {
     batchStaticGroup(spaceportGroup, cityExclude, 2.8, 52);
     // Batch each sector & pass-2 static group individually so draw calls plummet while culling stays intact!
     const emptyExclude = new Set<THREE.Object3D>();
+    const sectorExclude = new Set<THREE.Object3D>([
+      ...eisleyExpansion.details.alleyHouseGroups,
+      ...eisleyExpansion.details.alleyOverheadLines,
+    ]);
     for (const sec of eisleyExpansion.details.sectors) {
-      batchStaticGroup(sec.group, emptyExclude, 2.8);
+      batchStaticGroup(sec.group, sectorExclude, 2.8);
     }
     for (const sg of eisleyExpansion.details.batchableStaticGroups) {
       batchStaticGroup(sg, emptyExclude, 2.8);
@@ -6572,11 +6578,11 @@ export default function App() {
       ];
       const buildingSpecs: MosEisleyBuildingSlotSpec[] = [
         // 5 West Plaza / Cantina Terrace buildings
-        { x: arcadeSpecs[0].x, y: arcadeSpecs[0].y, z: arcadeSpecs[0].z, w: arcadeSpecs[0].w, h: arcadeSpecs[0].h, d: arcadeSpecs[0].d, yaw: 0 },
-        { x: arcadeSpecs[1].x, y: arcadeSpecs[1].y, z: arcadeSpecs[1].z, w: arcadeSpecs[1].w, h: arcadeSpecs[1].h, d: arcadeSpecs[1].d, yaw: Math.PI },
-        { x: arcadeSpecs[2].x, y: arcadeSpecs[2].y, z: arcadeSpecs[2].z, w: arcadeSpecs[2].w, h: arcadeSpecs[2].h, d: arcadeSpecs[2].d, yaw: Math.PI * 0.5 },
+        { x: arcadeSpecs[0].x, y: arcadeSpecs[0].y, z: arcadeSpecs[0].z, w: arcadeSpecs[0].w, h: arcadeSpecs[0].h, d: arcadeSpecs[0].d, yaw: 0, preferCompound: true },
+        { x: arcadeSpecs[1].x, y: arcadeSpecs[1].y, z: arcadeSpecs[1].z, w: arcadeSpecs[1].w, h: arcadeSpecs[1].h, d: arcadeSpecs[1].d, yaw: Math.PI, preferCompound: true },
+        { x: arcadeSpecs[2].x, y: arcadeSpecs[2].y, z: arcadeSpecs[2].z, w: arcadeSpecs[2].w, h: arcadeSpecs[2].h, d: arcadeSpecs[2].d, yaw: Math.PI * 0.5, preferCompound: true },
         { x: arcadeSpecs[3].x, y: arcadeSpecs[3].y, z: arcadeSpecs[3].z, w: arcadeSpecs[3].w, h: arcadeSpecs[3].h, d: arcadeSpecs[3].d, yaw: 0, preferCompound: true },
-        { x: arcadeSpecs[4].x, y: arcadeSpecs[4].y, z: arcadeSpecs[4].z, w: arcadeSpecs[4].w, h: arcadeSpecs[4].h, d: arcadeSpecs[4].d, yaw: -Math.PI * 0.5 },
+        { x: arcadeSpecs[4].x, y: arcadeSpecs[4].y, z: arcadeSpecs[4].z, w: arcadeSpecs[4].w, h: arcadeSpecs[4].h, d: arcadeSpecs[4].d, yaw: -Math.PI * 0.5, preferCompound: true },
         // 13 outer Mos Eisley city blocks
         ...eisleyExpansion.cityBlockSpecs.map((cb, idx) => ({
           x: cb.x,
@@ -6586,7 +6592,7 @@ export default function App() {
           h: cb.h,
           d: cb.d,
           yaw: ((idx % 4) * Math.PI) / 2,
-          preferCompound: idx === 0 || idx === 1 || idx === 3,
+          preferCompound: true,
         })),
       ];
       const bDecor = await loadMosEisleyBuildingsDecor(buildingSpecs);
@@ -6624,6 +6630,50 @@ export default function App() {
         eisleyExpansion.expansion2.hidePropsOverBoxes(replacedBoxes);
       }
       spaceportGroup.add(bDecor.group);
+      if (renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+    })();
+
+    // Load Tatooine Buildings Kitbash GLB: replace all 17 alley houses + add skyline towers, spires, arches, vaporators & tents
+    let mosEisleyKitbashDecor: MosEisleyKitbashDecor | null = null;
+    void (async () => {
+      const kDecor = await loadMosEisleyKitbashDecor(eisleyExpansion.details.alleyHouseSpecs);
+      if (engineDisposed) {
+        kDecor?.dispose();
+        return;
+      }
+      if (!kDecor) return;
+      mosEisleyKitbashDecor = kDecor;
+      const alleyBoxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+      kDecor.replacedAlleyIndices.forEach((idx) => {
+        const g = eisleyExpansion.details.alleyHouseGroups[idx];
+        if (g) g.visible = false;
+        const spec = eisleyExpansion.details.alleyHouseSpecs[idx];
+        if (spec) {
+          const pad = 1.6;
+          alleyBoxes.push({
+            minX: spec.x - spec.w * 0.5 - pad,
+            maxX: spec.x + spec.w * 0.5 + pad,
+            minZ: spec.z - spec.d * 0.5 - pad,
+            maxZ: spec.z + spec.d * 0.5 + pad,
+          });
+        }
+      });
+      if (kDecor.replacedAlleyIndices.length > 0) {
+        eisleyExpansion.details.alleyOverheadLines.forEach((line) => {
+          line.visible = false;
+        });
+        eisleyExpansion.details.alleyWallSigns.forEach((sign) => {
+          sign.visible = false;
+        });
+      }
+      if (alleyBoxes.length > 0) {
+        eisleyExpansion.details.hideDishesOverBoxes(alleyBoxes);
+        eisleyExpansion.expansion2.hidePropsOverBoxes(alleyBoxes);
+      }
+      spaceportGroup.add(kDecor.group);
+      kDecor.colliders.forEach((c) => spaceCircles.push(c));
       if (renderer.shadowMap.enabled) {
         renderer.shadowMap.needsUpdate = true;
       }
@@ -16628,6 +16678,11 @@ export default function App() {
         mosEisleyBuildingsDecor.group.parent?.remove(mosEisleyBuildingsDecor.group);
         mosEisleyBuildingsDecor.dispose();
         mosEisleyBuildingsDecor = null;
+      }
+      if (mosEisleyKitbashDecor) {
+        mosEisleyKitbashDecor.group.parent?.remove(mosEisleyKitbashDecor.group);
+        mosEisleyKitbashDecor.dispose();
+        mosEisleyKitbashDecor = null;
       }
       glbNpcClones.forEach((entry, citizen) => {
         citizen.group.remove(entry.inst.group);

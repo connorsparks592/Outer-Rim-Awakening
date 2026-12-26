@@ -2601,14 +2601,103 @@ export interface MosEisleyBuildingsDecor {
 
 const TATOOINE_HOUSE_V2_URL = './models/mos_eisley_bldg_tatooine_styled_house_v2.glb';
 const TATOOINE_COMPOUND_2_URL = './models/mos_eisley_bldg_tatooine_2.glb';
+const TATOOINE_KITBASH_URL = './models/mos_eisley_bldg_tattoine_buildings_kitbash.glb';
 
 let tatooineHousePromise: Promise<ParsedModelBundle | null> | null = null;
 let tatooineCompoundPromise: Promise<ParsedModelBundle | null> | null = null;
+let tatooineKitbashPromise: Promise<ParsedModelBundle | null> | null = null;
+
+function loadKitbashBundle(): Promise<ParsedModelBundle | null> {
+  if (!tatooineKitbashPromise) {
+    tatooineKitbashPromise = (async () => {
+      await MeshoptDecoder.ready;
+      try {
+        const bundle = await tryLoadModelUrl(TATOOINE_KITBASH_URL);
+        console.info('[MosEisleyKitbashGLB] Loaded kitbash:', resolveModelUrl(TATOOINE_KITBASH_URL));
+        return bundle;
+      } catch (err) {
+        console.warn('[MosEisleyKitbashGLB] Kitbash GLB unavailable:', err);
+        tatooineKitbashPromise = null;
+        return null;
+      }
+    })();
+  }
+  return tatooineKitbashPromise;
+}
+
+interface PreparedTpl {
+  root: THREE.Group;
+  size: THREE.Vector3;
+  center: THREE.Vector3;
+  minY: number;
+}
+
+function buildKitbashTemplate(
+  gltf: ParsedModelBundle,
+  partNames: readonly string[],
+  castShadow: boolean,
+  matCache: Map<string, THREE.Material>,
+  ownedMaterials: Set<THREE.Material>
+): PreparedTpl | null {
+  gltf.scene.updateMatrixWorld(true);
+  const byName = new Map<string, THREE.Object3D>();
+  gltf.scene.traverse((obj) => {
+    if (obj.name && !byName.has(obj.name)) byName.set(obj.name, obj);
+  });
+  const inner = new THREE.Group();
+  let added = 0;
+  for (const name of partNames) {
+    const src = byName.get(name);
+    if (!src) continue;
+    const clone = src.clone(true);
+    clone.matrixAutoUpdate = true;
+    src.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+    clone.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = castShadow;
+      m.receiveShadow = true;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const nextMats = mats.map((raw) => {
+        if (!raw) return raw;
+        const cached = matCache.get(raw.uuid);
+        if (cached) return cached;
+        const mat = raw.clone();
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial) {
+          std.roughness = Math.max(std.roughness ?? 0.85, 0.82);
+          std.metalness = Math.min(std.metalness ?? 0.05, 0.3);
+          if (std.map) std.map.colorSpace = THREE.SRGBColorSpace;
+          std.side = THREE.DoubleSide;
+          std.needsUpdate = true;
+        }
+        matCache.set(raw.uuid, mat);
+        ownedMaterials.add(mat);
+        return mat;
+      });
+      m.material = Array.isArray(m.material) ? nextMats : nextMats[0];
+    });
+    inner.add(clone);
+    added += 1;
+  }
+  if (added === 0) return null;
+  const pivot = new THREE.Group();
+  pivot.add(inner);
+  pivot.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(inner);
+  if (box.isEmpty()) return null;
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  box.getSize(size);
+  box.getCenter(center);
+  inner.position.set(-center.x, -box.min.y, -center.z);
+  return { root: pivot, size, center, minY: box.min.y };
+}
 
 /**
- * Loads the uploaded Mos Eisley Buildings Pack GLBs once and populates every specified
- * city building footprint with grounded, proportioned Tatooine house & compound models.
- * Reuses shared geometries/materials so replacing all 18 city buildings stays fast on mobile.
+ * Loads the uploaded Mos Eisley Buildings Pack GLBs (plus the Tatooine kitbash pack when present)
+ * and populates every specified city building footprint with a varied mix of grounded,
+ * proportioned Tatooine houses and compounds.
  */
 export async function loadMosEisleyBuildingsDecor(
   specs: readonly MosEisleyBuildingSlotSpec[]
@@ -2642,17 +2731,19 @@ export async function loadMosEisleyBuildingsDecor(
     })();
   }
 
-  const [houseGltf, compoundGltf] = await Promise.all([
+  const [houseGltf, compoundGltf, kitbashGltf] = await Promise.all([
     tatooineHousePromise,
     tatooineCompoundPromise,
+    loadKitbashBundle(),
   ]);
-  if (!houseGltf && !compoundGltf) return null;
+  if (!houseGltf && !compoundGltf && !kitbashGltf) return null;
 
   const ownedMaterials = new Set<THREE.Material>();
+  const matCache = new Map<string, THREE.Material>();
   const prepareTemplate = (
     gltf: ParsedModelBundle,
     opts: { castShadow: boolean; skipMeshNames?: ReadonlySet<string> }
-  ): { root: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; minY: number } | null => {
+  ): PreparedTpl | null => {
     const clone = gltf.scene.clone(true);
     const matMap = new Map<string, THREE.Material>();
     clone.traverse((obj) => {
@@ -2711,6 +2802,16 @@ export async function loadMosEisleyBuildingsDecor(
         skipMeshNames: new Set(['Object_8', 'Object_9']),
       })
     : null;
+  const kbHouse1Tpl = kitbashGltf
+    ? buildKitbashTemplate(kitbashGltf, ['SW house 1a', 'SW house 1b'], true, matCache, ownedMaterials)
+    : null;
+  const kbHouse2Tpl = kitbashGltf
+    ? buildKitbashTemplate(kitbashGltf, ['SW house 2'], true, matCache, ownedMaterials)
+    : null;
+
+  const nonCompoundPool = [houseTpl, kbHouse1Tpl, kbHouse2Tpl].filter(
+    (t): t is PreparedTpl => Boolean(t)
+  );
 
   const group = new THREE.Group();
   group.name = 'mos_eisley_buildings_pack';
@@ -2720,15 +2821,18 @@ export async function loadMosEisleyBuildingsDecor(
 
   specs.forEach((spec, idx) => {
     const useCompound = Boolean(spec.preferCompound && compoundTpl);
-    const tpl = useCompound ? compoundTpl! : houseTpl ?? compoundTpl;
+    const tpl = useCompound
+      ? compoundTpl!
+      : nonCompoundPool.length > 0
+      ? nonCompoundPool[idx % nonCompoundPool.length]
+      : compoundTpl;
     if (!tpl) return;
 
     const inst = tpl.root.clone(true);
-    // Align longest axis of the compound/house along the slot's longest XZ dimension
     let yaw = spec.yaw ?? ((idx % 4) * Math.PI) / 2;
     const slotIsWide = spec.w >= spec.d;
     const tplIsWide = tpl.size.x >= tpl.size.z;
-    if (useCompound && slotIsWide !== tplIsWide) {
+    if ((useCompound || tpl === kbHouse1Tpl) && slotIsWide !== tplIsWide) {
       yaw = Math.PI / 2;
     }
 
@@ -2736,12 +2840,11 @@ export async function loadMosEisleyBuildingsDecor(
     const targetW = rotated90 ? spec.d : spec.w;
     const targetD = rotated90 ? spec.w : spec.d;
 
-    const sx = Math.max(0.45, Math.min(2.2, targetW / Math.max(0.1, tpl.size.x)));
-    const sz = Math.max(0.45, Math.min(2.2, targetD / Math.max(0.1, tpl.size.z)));
-    // Keep vertical height naturally proportioned to footprint while matching skyline mass
+    const sx = Math.max(0.45, Math.min(2.6, targetW / Math.max(0.1, tpl.size.x)));
+    const sz = Math.max(0.45, Math.min(2.6, targetD / Math.max(0.1, tpl.size.z)));
     const baseXZ = (sx + sz) * 0.5;
     const desiredSy = spec.h / Math.max(0.1, tpl.size.y);
-    const sy = Math.max(baseXZ * 0.78, Math.min(baseXZ * 1.38, desiredSy));
+    const sy = Math.max(baseXZ * 0.72, Math.min(baseXZ * 1.42, desiredSy));
 
     const wrapper = new THREE.Group();
     inst.scale.set(sx, sy, sz);
@@ -2756,7 +2859,7 @@ export async function loadMosEisleyBuildingsDecor(
   });
 
   console.info(
-    `[MosEisleyBuildingsGLB] Replaced ${replacedIndices.length} city buildings (${houseCount} houses, ${compoundCount} compounds)`
+    `[MosEisleyBuildingsGLB] Replaced ${replacedIndices.length} city buildings (${houseCount} houses across ${nonCompoundPool.length} variants, ${compoundCount} compounds)`
   );
 
   return {
@@ -2764,6 +2867,225 @@ export async function loadMosEisleyBuildingsDecor(
     replacedIndices,
     houseCount,
     compoundCount,
+    dispose: () => {
+      ownedMaterials.forEach((mat) => mat.dispose?.());
+      ownedMaterials.clear();
+    },
+  };
+}
+
+export interface MosEisleyKitbashDecor {
+  group: THREE.Group;
+  replacedAlleyIndices: number[];
+  colliders: Array<{ x: number; z: number; r: number }>;
+  towerCount: number;
+  spireCount: number;
+  archCount: number;
+  tentCount: number;
+  vaporatorCount: number;
+  dispose: () => void;
+}
+
+/**
+ * Populates Mos Eisley with the Tatooine Buildings Kitbash GLB:
+ * - Replaces all 17 procedural alley houses with SW house 1a+1b / SW house 2
+ * - Adds outer skyline towers (SW tower ) and vertical spires (SW structure)
+ * - Adds 3 walkable street archways (swarch_low, 7.75m open span)
+ * - Adds moisture vaporators (vap1_low), market tents (tent2_low + frame), and cargo crates
+ */
+export async function loadMosEisleyKitbashDecor(
+  alleySpecs: ReadonlyArray<{ x: number; z: number; w: number; h: number; d: number; v: number }>
+): Promise<MosEisleyKitbashDecor | null> {
+  const gltf = await loadKitbashBundle();
+  if (!gltf) return null;
+
+  const ownedMaterials = new Set<THREE.Material>();
+  const matCache = new Map<string, THREE.Material>();
+
+  const house1Tpl = buildKitbashTemplate(gltf, ['SW house 1a', 'SW house 1b'], true, matCache, ownedMaterials);
+  const house2Tpl = buildKitbashTemplate(gltf, ['SW house 2'], true, matCache, ownedMaterials);
+  const towerTpl = buildKitbashTemplate(gltf, ['SW tower '], false, matCache, ownedMaterials);
+  const spireTpl = buildKitbashTemplate(gltf, ['SW structure'], false, matCache, ownedMaterials);
+  const archTpl = buildKitbashTemplate(gltf, ['swarch_low'], true, matCache, ownedMaterials);
+  const vapTpl = buildKitbashTemplate(gltf, ['vap1_low'], true, matCache, ownedMaterials);
+  const tentTpl = buildKitbashTemplate(
+    gltf,
+    ['tent2_low', 'props 2_e.001', 'props 2_e.002', 'props 2_e.003', 'props 2_e.004', 'props 2_e.005', 'props 2_e.006'],
+    true,
+    matCache,
+    ownedMaterials
+  );
+  const crate1Tpl = buildKitbashTemplate(gltf, ['Crate1_low'], false, matCache, ownedMaterials);
+  const crate2Tpl = buildKitbashTemplate(gltf, ['crate2_low'], false, matCache, ownedMaterials);
+
+  const root = new THREE.Group();
+  root.name = 'mos_eisley_kitbash_decor';
+  const replacedAlleyIndices: number[] = [];
+  const colliders: Array<{ x: number; z: number; r: number }> = [];
+  let towerCount = 0;
+  let spireCount = 0;
+  let archCount = 0;
+  let tentCount = 0;
+  let vaporatorCount = 0;
+
+  // 1) Replace all 17 procedural Smuggler's Alley houses with fitted kitbash dwellings
+  const alleyPool = [house1Tpl, house2Tpl].filter((t): t is PreparedTpl => Boolean(t));
+  if (alleyPool.length > 0) {
+    alleySpecs.forEach((b, idx) => {
+      const tpl = alleyPool[(b.v + idx) % alleyPool.length];
+      const inst = tpl.root.clone(true);
+      let yaw = ((idx % 4) * Math.PI) / 2;
+      const slotIsWide = b.w >= b.d;
+      const tplIsWide = tpl.size.x >= tpl.size.z;
+      if (slotIsWide !== tplIsWide) yaw = Math.PI / 2;
+      const rotated90 = Math.abs(Math.sin(yaw)) > 0.7;
+      const targetW = rotated90 ? b.d : b.w;
+      const targetD = rotated90 ? b.w : b.d;
+      const sx = Math.max(0.55, Math.min(2.2, targetW / Math.max(0.1, tpl.size.x)));
+      const sz = Math.max(0.55, Math.min(2.2, targetD / Math.max(0.1, tpl.size.z)));
+      const baseXZ = (sx + sz) * 0.5;
+      const desiredSy = b.h / Math.max(0.1, tpl.size.y);
+      const sy = Math.max(baseXZ * 0.78, Math.min(baseXZ * 1.38, desiredSy));
+      const wrap = new THREE.Group();
+      inst.scale.set(sx, sy, sz);
+      wrap.add(inst);
+      wrap.position.set(b.x, 0, b.z);
+      wrap.rotation.y = yaw;
+      root.add(wrap);
+      replacedAlleyIndices.push(idx);
+    });
+  }
+
+  // 2) Outer perimeter skyline towers framing Mos Eisley from every angle (outside walls, no collision needed)
+  if (towerTpl) {
+    [
+      { x: -99, z: -32, yaw: 0.4, scale: 0.78 },
+      { x: 101, z: -32, yaw: -1.1, scale: 0.78 },
+      { x: -99, z: 112, yaw: 1.9, scale: 0.78 },
+      { x: 101, z: 112, yaw: -2.4, scale: 0.78 },
+    ].forEach((tw) => {
+      const inst = towerTpl.root.clone(true);
+      inst.scale.setScalar(tw.scale);
+      inst.position.set(tw.x, 0, tw.z);
+      inst.rotation.y = tw.yaw;
+      root.add(inst);
+      towerCount += 1;
+    });
+  }
+
+  // 3) Tall Tatooine spires punctuating the skyline just beyond outer walls
+  if (spireTpl) {
+    [
+      { x: -94, z: 16, yaw: 0.2, scale: 0.68 },
+      { x: 96, z: 18, yaw: -0.6, scale: 0.68 },
+      { x: -50, z: 110, yaw: 1.2, scale: 0.68 },
+      { x: 50, z: 110, yaw: -0.9, scale: 0.68 },
+    ].forEach((sp) => {
+      const inst = spireTpl.root.clone(true);
+      inst.scale.setScalar(sp.scale);
+      inst.position.set(sp.x, 0, sp.z);
+      inst.rotation.y = sp.yaw;
+      root.add(inst);
+      spireCount += 1;
+    });
+  }
+
+  // 4) Walkable Tatooine street archways spanning main approaches (7.75m clear road opening)
+  if (archTpl) {
+    [
+      { x: 0, z: -14.5, yaw: 0, scale: 1.35 },
+      { x: 0, z: 36.2, yaw: 0, scale: 1.35 },
+      { x: -45.5, z: 66.0, yaw: Math.PI * 0.5, scale: 1.35 },
+    ].forEach((ar) => {
+      const inst = archTpl.root.clone(true);
+      inst.scale.setScalar(ar.scale);
+      inst.position.set(ar.x, 0, ar.z);
+      inst.rotation.y = ar.yaw;
+      root.add(inst);
+      // Small colliders strictly on the left & right masonry piers outside the 7.75m opening
+      const pierOff = 5.45;
+      if (Math.abs(Math.sin(ar.yaw)) < 0.5) {
+        colliders.push({ x: ar.x - pierOff, z: ar.z, r: 1.25 });
+        colliders.push({ x: ar.x + pierOff, z: ar.z, r: 1.25 });
+      } else {
+        colliders.push({ x: ar.x, z: ar.z - pierOff, r: 1.25 });
+        colliders.push({ x: ar.x, z: ar.z + pierOff, r: 1.25 });
+      }
+      archCount += 1;
+    });
+  }
+
+  // 5) Authentic moisture vaporators flanking plaza aprons
+  if (vapTpl) {
+    [
+      { x: -9.2, z: -18.5, yaw: 0.3 },
+      { x: 9.2, z: -18.5, yaw: -0.5 },
+      { x: 12.2, z: 24.5, yaw: 0.8 },
+      { x: -12.8, z: 32.5, yaw: 1.4 },
+      { x: 12.8, z: 32.5, yaw: -1.1 },
+      { x: -12.2, z: 62.5, yaw: 0.2 },
+    ].forEach((vp) => {
+      const inst = vapTpl.root.clone(true);
+      inst.scale.setScalar(1.12);
+      inst.position.set(vp.x, 0, vp.z);
+      inst.rotation.y = vp.yaw;
+      root.add(inst);
+      colliders.push({ x: vp.x, z: vp.z, r: 0.65 });
+      vaporatorCount += 1;
+    });
+  }
+
+  // 6) Shaded Tatooine market tents on open boulevard aprons
+  if (tentTpl) {
+    [
+      { x: -14.2, z: 39.2, yaw: Math.PI * 0.5 },
+      { x: 15.8, z: 38.8, yaw: -Math.PI * 0.5 },
+      { x: -14.8, z: 74.0, yaw: 0.4 },
+      { x: 14.8, z: 74.0, yaw: -0.4 },
+    ].forEach((tn) => {
+      const inst = tentTpl.root.clone(true);
+      inst.scale.setScalar(0.95);
+      inst.position.set(tn.x, 0, tn.z);
+      inst.rotation.y = tn.yaw;
+      root.add(inst);
+      tentCount += 1;
+    });
+  }
+
+  // 7) Star Wars cargo crates tucked alongside vaporators & tents
+  const cratePool = [crate1Tpl, crate2Tpl].filter((t): t is PreparedTpl => Boolean(t));
+  if (cratePool.length > 0) {
+    [
+      { x: -10.3, z: -18.0, yaw: 0.4 },
+      { x: 10.2, z: -18.1, yaw: -0.6 },
+      { x: 13.2, z: 24.1, yaw: 0.9 },
+      { x: -13.9, z: 31.8, yaw: 0.2 },
+      { x: 13.9, z: 31.9, yaw: -0.3 },
+      { x: -13.4, z: 62.2, yaw: 0.7 },
+      { x: -15.6, z: 75.2, yaw: 1.1 },
+      { x: 15.5, z: 75.1, yaw: -0.8 },
+    ].forEach((cr, idx) => {
+      const inst = cratePool[idx % cratePool.length].root.clone(true);
+      inst.scale.setScalar(1.18);
+      inst.position.set(cr.x, 0, cr.z);
+      inst.rotation.y = cr.yaw;
+      root.add(inst);
+    });
+  }
+
+  console.info(
+    `[MosEisleyKitbashGLB] Replaced ${replacedAlleyIndices.length} alley houses; added ${towerCount} towers, ${spireCount} spires, ${archCount} arches, ${vaporatorCount} vaporators, ${tentCount} tents`
+  );
+
+  return {
+    group: root,
+    replacedAlleyIndices,
+    colliders,
+    towerCount,
+    spireCount,
+    archCount,
+    tentCount,
+    vaporatorCount,
     dispose: () => {
       ownedMaterials.forEach((mat) => mat.dispose?.());
       ownedMaterials.clear();

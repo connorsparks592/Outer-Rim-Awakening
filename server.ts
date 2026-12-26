@@ -280,11 +280,9 @@ async function startServer() {
         const dstFile = path.join(distModelsDir, f);
         const srcStat = fs.statSync(srcFile);
         if (!srcStat.isFile()) continue;
-        if (fs.existsSync(dstFile)) {
-          const dstStat = fs.statSync(dstFile);
-          if (dstStat.size === srcStat.size && dstStat.mtimeMs >= srcStat.mtimeMs - 5) continue;
+        if (!fs.existsSync(dstFile) || fs.statSync(dstFile).size !== srcStat.size) {
+          fs.copyFileSync(srcFile, dstFile);
         }
-        fs.copyFileSync(srcFile, dstFile);
       }
     } catch {
       // non-fatal mirror warning ignored
@@ -650,6 +648,7 @@ async function startServer() {
     }
 
     writeDiskManifest(manifest, filename);
+    syncDistModels(filename);
     return { asset, manifest, diskStatus: getDiskDefaultStatus() };
   };
 

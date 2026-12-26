@@ -276,6 +276,10 @@ export interface MosEisleyDetailHandles {
   dynamicExclude: THREE.Object3D[];
   batchableStaticGroups: THREE.Group[];
   signposts: { label: string; x: number; z: number }[];
+  alleyHouseGroups: THREE.Group[];
+  alleyHouseSpecs: Array<{ x: number; z: number; w: number; h: number; d: number; v: number }>;
+  alleyOverheadLines: THREE.Group[];
+  alleyWallSigns: THREE.Mesh[];
   updateSectorCulling: (camX: number, camZ: number, maxDist?: number) => void;
   hideDishesOverBoxes: (boxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>) => void;
 }
@@ -1053,10 +1057,15 @@ export function buildMosEisleyDetails(
     { sector: secEastDocks, x: 83.5, z: 24.5, w: 6.0, h: 6.6, d: 6.8, tint: 0xf29f54, v: 1 },
   ];
 
+  const alleyHouseGroups: THREE.Group[] = [];
+  const alleyHouseSpecs: Array<{ x: number; z: number; w: number; h: number; d: number; v: number }> = [];
   alleyDefs.forEach((b) => {
     const house = buildAlleyHouse(b.w, b.h, b.d, tex, b.v, b.tint);
     house.position.set(b.x, 0, b.z);
     b.sector.add(house);
+    alleyHouseGroups.push(house);
+    alleyHouseSpecs.push({ x: b.x, z: b.z, w: b.w, h: b.h, d: b.d, v: b.v });
+    dynamicExclude.push(house);
     spaceBoxes.push({
       minX: b.x - b.w * 0.51,
       maxX: b.x + b.w * 0.51,
@@ -1066,6 +1075,7 @@ export function buildMosEisleyDetails(
   });
 
   // Overhead laundry lines & tangled power cables anchored between opposing Smuggler's Alley walls
+  const alleyOverheadLines: THREE.Group[] = [];
   [
     { sec: secWestAlleys, p: [-76, 5.4, -1, -60, 5.1, -3], cloth: [0xe07b34, 0xcc6528, 0xf29f54] },
     { sec: secSwQuarter, p: [-78, 5.4, 72, -61, 5.1, 73], cloth: [0x3b635c, 0xb24f20, 0xe07b34] },
@@ -1073,7 +1083,10 @@ export function buildMosEisleyDetails(
     { sec: secSeQuarter, p: [61.2, 5.1, 81.5, 80.2, 5.4, 81.0], cloth: null },
     { sec: secEastDocks, p: [62, 5.3, -15, 80, 5.6, -11], cloth: null },
   ].forEach((ln) => {
-    ln.sec.add(buildOverheadLine(ln.p[0], ln.p[1], ln.p[2], ln.p[3], ln.p[4], ln.p[5], 0.72, ln.cloth));
+    const line = buildOverheadLine(ln.p[0], ln.p[1], ln.p[2], ln.p[3], ln.p[4], ln.p[5], 0.72, ln.cloth);
+    ln.sec.add(line);
+    alleyOverheadLines.push(line);
+    dynamicExclude.push(line);
   });
 
   // --------------------------------------------------------------------------
@@ -1339,13 +1352,14 @@ export function buildMosEisleyDetails(
   // --------------------------------------------------------------------------
   // H. FLICKERING AUREBESH ALLEY SIGNS & DIRECTIONAL SIGNPOSTS
   // --------------------------------------------------------------------------
+  const alleyWallSigns: THREE.Mesh[] = [];
   [
-    { x: -16.2, y: 5.4, z: 5.2, rot: Math.PI * 0.5, tex: tex.aurebeshSignAmber, em: 0xf59e0b, glitchy: false },
-    { x: 16.2, y: 5.4, z: 8.0, rot: -Math.PI * 0.5, tex: tex.aurebeshSignCyan, em: 0x38bdf8, glitchy: true },
-    { x: -57.5, y: 3.9, z: -12.0, rot: 0, tex: tex.aurebeshSignAmber, em: 0xff8c42, glitchy: true },
-    { x: -57.5, y: 3.8, z: 69.5, rot: Math.PI, tex: tex.aurebeshSignCyan, em: 0x2dd4bf, glitchy: true },
-    { x: 58.2, y: 4.0, z: -13.9, rot: 0, tex: tex.aurebeshSignCyan, em: 0x38bdf8, glitchy: false },
-    { x: 56.5, y: 3.9, z: 80.8, rot: Math.PI, tex: tex.aurebeshSignAmber, em: 0xfbbf24, glitchy: true },
+    { x: -16.2, y: 5.4, z: 5.2, rot: Math.PI * 0.5, tex: tex.aurebeshSignAmber, em: 0xf59e0b, glitchy: false, isAlley: false },
+    { x: 16.2, y: 5.4, z: 8.0, rot: -Math.PI * 0.5, tex: tex.aurebeshSignCyan, em: 0x38bdf8, glitchy: true, isAlley: false },
+    { x: -57.5, y: 3.9, z: -12.0, rot: 0, tex: tex.aurebeshSignAmber, em: 0xff8c42, glitchy: true, isAlley: true },
+    { x: -57.5, y: 3.8, z: 69.5, rot: Math.PI, tex: tex.aurebeshSignCyan, em: 0x2dd4bf, glitchy: true, isAlley: true },
+    { x: 58.2, y: 4.0, z: -13.9, rot: 0, tex: tex.aurebeshSignCyan, em: 0x38bdf8, glitchy: false, isAlley: true },
+    { x: 56.5, y: 3.9, z: 80.8, rot: Math.PI, tex: tex.aurebeshSignAmber, em: 0xfbbf24, glitchy: true, isAlley: true },
   ].forEach((sg, idx) => {
     const mat = new THREE.MeshPhongMaterial({
       map: sg.tex,
@@ -1359,6 +1373,7 @@ export function buildMosEisleyDetails(
     mesh.userData.dynamic = true;
     spaceportGroup.add(mesh);
     dynamicExclude.push(mesh);
+    if (sg.isAlley) alleyWallSigns.push(mesh);
     flickerSigns.push({
       mat,
       baseIntensity: 1.05,
@@ -1654,6 +1669,10 @@ export function buildMosEisleyDetails(
     dynamicExclude,
     batchableStaticGroups,
     signposts,
+    alleyHouseGroups,
+    alleyHouseSpecs,
+    alleyOverheadLines,
+    alleyWallSigns,
     updateSectorCulling,
     hideDishesOverBoxes,
   };

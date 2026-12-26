@@ -113,6 +113,25 @@
       ],
       "boneNames": [],
       "clipNames": []
+    },
+    {
+      "id": "model_mos_eisley_bldg_tattoine_buildings_kitbash",
+      "name": "mos eisley bldg tattoine buildings kitbash",
+      "category": "building",
+      "format": "glb",
+      "source": "bundled",
+      "url": "./models/mos_eisley_bldg_tattoine_buildings_kitbash.glb",
+      "filename": "mos_eisley_bldg_tattoine_buildings_kitbash.glb",
+      "sizeBytes": 25365788,
+      "addedAt": 1798323690000,
+      "triangles": 0,
+      "dimensions": [
+        1,
+        1,
+        1
+      ],
+      "boneNames": [],
+      "clipNames": []
     }
   ],
   "slots": {

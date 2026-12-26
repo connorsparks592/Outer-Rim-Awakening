@@ -492,6 +492,7 @@ export function buildMosEisleyExpansion2(
   });
 
   // Spinning industrial exhaust turbines mounted on Garrison, Bay 94 & Bay 95 flanks
+  const fanAnchors: Array<{ x: number; z: number; group: THREE.Group }> = [];
   [
     { x: -14.0, y: 4.5, z: 41.0, yaw: Math.PI, spd: 3.4 },
     { x: 58.2, y: 3.8, z: -13.9, yaw: 0, spd: -2.8 },
@@ -503,6 +504,7 @@ export function buildMosEisleyExpansion2(
     spaceportGroup.add(fan.group);
     dynamicExclude.push(fan.group);
     fans.push({ rotor: fan.rotor, speed: fn.spd });
+    fanAnchors.push({ x: fn.x, z: fn.z, group: fan.group });
   });
 
   // Jawa Scrapyard salvage repulsor turbines & twisted fuselage scrap (outside Sandcrawler bounds!)
@@ -758,6 +760,11 @@ export function buildMosEisleyExpansion2(
     hideMatching(instCisterns, cisternSpots);
     hideMatching(instSolar, solarSpots);
     hideMatching(instChimneys, chimneySpots);
+    for (const fa of fanAnchors) {
+      if (boxes.some((b) => fa.x >= b.minX && fa.x <= b.maxX && fa.z >= b.minZ && fa.z <= b.maxZ)) {
+        fa.group.visible = false;
+      }
+    }
   };
 
   return {
