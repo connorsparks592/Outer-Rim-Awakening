@@ -19,6 +19,8 @@ import {
   PERMANENT_DEFAULT_BLASTER_URL,
   PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS,
   PERMANENT_DEFAULT_CANTINA_URL,
+  PERMANENT_DEFAULT_MOS_EISLEY_PACK_FALLBACK_URLS,
+  PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL,
   PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS,
   PERMANENT_DEFAULT_STORMTROOPER_URL,
   resolveModelUrl,
@@ -177,6 +179,15 @@ test('Permanent Stormtrooper & Cantina defaults are present in bundled manifest'
 
   assert.equal(PERMANENT_DEFAULT_BLASTER_URL, './models/star_wars_blaster_e-11_free.glb');
   assert.ok(PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS.includes(PERMANENT_DEFAULT_BLASTER_URL));
+  assert.equal(
+    PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL,
+    './models/mos_eisley_buildings_props.glb'
+  );
+  assert.ok(
+    PERMANENT_DEFAULT_MOS_EISLEY_PACK_FALLBACK_URLS.includes(
+      PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL
+    )
+  );
   assert.equal(
     resolveModelUrl('./models/ue4_storm_trooper_rigged__game_ready.glb'),
     './models/ue4_storm_trooper_rigged__game_ready.glb'

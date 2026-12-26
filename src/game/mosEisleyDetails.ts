@@ -277,6 +277,7 @@ export interface MosEisleyDetailHandles {
   batchableStaticGroups: THREE.Group[];
   signposts: { label: string; x: number; z: number }[];
   updateSectorCulling: (camX: number, camZ: number, maxDist?: number) => void;
+  hideDishesOverBoxes: (boxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>) => void;
 }
 
 // ============================================================================
@@ -1013,10 +1014,7 @@ export function buildMosEisleyDetails(
     secCantina.add(apron);
   }
 
-  // Overhead draped fabric & cable lines crisscrossing West/East Cantina Lanes
-  secCantina.add(buildOverheadLine(-15.5, 5.3, 3.0, -9.8, 5.1, 5.2, 0.72, [0xb24f20, 0xf29f54, 0x3b635c]));
-  secCantina.add(buildOverheadLine(-15.5, 5.5, 7.2, -10.2, 5.2, 8.8, 0.65, [0xe07b34, 0x8b4513, 0x5c6f68]));
-  secCantina.add(buildOverheadLine(10.2, 5.4, 10.6, 15.8, 5.3, 9.8, 0.68, null));
+  // (Unanchored mid-air Cantina Lane lines removed so nothing floats in open sky above lanes)
 
   // --------------------------------------------------------------------------
   // C. SMUGGLER'S ALLEYS & SWITCHBACKS (WINDING 3.2m–4.2m CORRIDORS)
@@ -1069,7 +1067,6 @@ export function buildMosEisleyDetails(
 
   // Overhead laundry lines & tangled power cables anchored between opposing Smuggler's Alley walls
   [
-    { sec: secWestAlleys, p: [-78, 5.2, -10, -61, 5.5, -13], cloth: [0xb24f20, 0xf29f54, 0x3b635c] },
     { sec: secWestAlleys, p: [-76, 5.4, -1, -60, 5.1, -3], cloth: [0xe07b34, 0xcc6528, 0xf29f54] },
     { sec: secSwQuarter, p: [-78, 5.4, 72, -61, 5.1, 73], cloth: [0x3b635c, 0xb24f20, 0xe07b34] },
     { sec: secSwQuarter, p: [-78, 5.3, 85, -61, 5.0, 84], cloth: [0xe07b34, 0x5c6670] },
@@ -1628,6 +1625,24 @@ export function buildMosEisleyDetails(
     }
   };
 
+  const hideDishesOverBoxes = (
+    boxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>
+  ) => {
+    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    let changed = false;
+    dishSpots.forEach(([x, , z], i) => {
+      const hit = boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+      if (hit) {
+        instDishes.setMatrixAt(i, zeroMat);
+        changed = true;
+      }
+    });
+    if (changed) {
+      instDishes.instanceMatrix.needsUpdate = true;
+      instDishes.computeBoundingSphere();
+    }
+  };
+
   return {
     sectors,
     trafficShips,
@@ -1640,5 +1655,6 @@ export function buildMosEisleyDetails(
     batchableStaticGroups,
     signposts,
     updateSectorCulling,
+    hideDishesOverBoxes,
   };
 }

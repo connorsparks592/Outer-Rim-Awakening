@@ -56,6 +56,63 @@
       ],
       "boneNames": [],
       "clipNames": []
+    },
+    {
+      "id": "model_mos_eisley_buildings_props",
+      "name": "mos eisley buildings props",
+      "category": "building",
+      "format": "glb",
+      "source": "bundled",
+      "url": "./models/mos_eisley_buildings_props.glb",
+      "filename": "mos_eisley_buildings_props.glb",
+      "sizeBytes": 31941624,
+      "addedAt": 1798322670559,
+      "triangles": 0,
+      "dimensions": [
+        1,
+        1,
+        1
+      ],
+      "boneNames": [],
+      "clipNames": []
+    },
+    {
+      "id": "model_mos_eisley_bldg_tatooine_2",
+      "name": "mos eisley bldg tatooine 2",
+      "category": "building",
+      "format": "glb",
+      "source": "bundled",
+      "url": "./models/mos_eisley_bldg_tatooine_2.glb",
+      "filename": "mos_eisley_bldg_tatooine_2.glb",
+      "sizeBytes": 12547908,
+      "addedAt": 1798323079393,
+      "triangles": 0,
+      "dimensions": [
+        1,
+        1,
+        1
+      ],
+      "boneNames": [],
+      "clipNames": []
+    },
+    {
+      "id": "model_mos_eisley_bldg_tatooine_styled_house_v2",
+      "name": "mos eisley bldg tatooine styled house v2",
+      "category": "building",
+      "format": "glb",
+      "source": "bundled",
+      "url": "./models/mos_eisley_bldg_tatooine_styled_house_v2.glb",
+      "filename": "mos_eisley_bldg_tatooine_styled_house_v2.glb",
+      "sizeBytes": 16676132,
+      "addedAt": 1798323083057,
+      "triangles": 0,
+      "dimensions": [
+        1,
+        1,
+        1
+      ],
+      "boneNames": [],
+      "clipNames": []
     }
   ],
   "slots": {

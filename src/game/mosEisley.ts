@@ -1372,6 +1372,18 @@ export function buildMosEisleyExpansion(
   casinoPortalPos: THREE.Vector3;
   details: MosEisleyDetailHandles;
   expansion2: MosEisleyExpansion2Handle;
+  cityBlockGroups: THREE.Group[];
+  cityBlockWallSigns: Array<{ blockIndex: number; group: THREE.Group }>;
+  cityBlockSpecs: Array<{
+    x: number;
+    z: number;
+    w: number;
+    h: number;
+    d: number;
+    tint: number;
+    domes: number;
+    banners: boolean;
+  }>;
 } {
   // Darker compacted earth/courtyard foundation so the bright sandy streets stand out unmistakably!
   const streetTex = createStreetFlagstoneTextures();
@@ -1881,6 +1893,7 @@ export function buildMosEisleyExpansion(
     { x: 24.5, z: 100.3, w: 20.0, h: 7.6, d: 5.4, tint: 0xf29f54, domes: 2, banners: false },
     { x: 69.5, z: 100.3, w: 19.0, h: 7.8, d: 5.4, tint: 0xe07b34, domes: 2, banners: false },
   ];
+  const cityBlockGroups: THREE.Group[] = [];
   cityBlocks.forEach((b) => {
     const bldg = buildArcadeBuilding(b.w, b.h, b.d, tex, {
       wallTint: b.tint,
@@ -1889,6 +1902,7 @@ export function buildMosEisleyExpansion(
     });
     bldg.position.set(b.x, 0, b.z);
     spaceportGroup.add(bldg);
+    cityBlockGroups.push(bldg);
     spaceBoxes.push({
       minX: b.x - b.w * 0.52,
       maxX: b.x + b.w * 0.52,
@@ -2025,11 +2039,12 @@ export function buildMosEisleyExpansion(
   spaceportGroup.add(basinCurb);
 
   // Wall-mounted glowing Aurebesh storefront signs framed in beveled steel
+  const cityBlockWallSigns: Array<{ blockIndex: number; group: THREE.Group }> = [];
   [
-    { x: -33.5, y: 4.3, z: 59.15, rot: 0, mat: tex.aurebeshSignAmber, em: 0xffaa44 },
-    { x: 34.2, y: 4.3, z: 71.75, rot: Math.PI, mat: tex.aurebeshSignCyan, em: 0x38bdf8 },
-    { x: -11.5, y: 4.2, z: 79.65, rot: Math.PI, mat: tex.aurebeshSignAmber, em: 0xf59e0b },
-    { x: 11.5, y: 4.2, z: 79.65, rot: Math.PI, mat: tex.aurebeshSignCyan, em: 0x10b981 },
+    { x: -33.5, y: 4.3, z: 59.15, rot: 0, mat: tex.aurebeshSignAmber, em: 0xffaa44, blockIndex: -1 },
+    { x: 34.2, y: 4.3, z: 71.75, rot: Math.PI, mat: tex.aurebeshSignCyan, em: 0x38bdf8, blockIndex: 6 },
+    { x: -11.5, y: 4.2, z: 79.65, rot: Math.PI, mat: tex.aurebeshSignAmber, em: 0xf59e0b, blockIndex: 7 },
+    { x: 11.5, y: 4.2, z: 79.65, rot: Math.PI, mat: tex.aurebeshSignCyan, em: 0x10b981, blockIndex: 8 },
   ].forEach((sg) => {
     const signGroup = new THREE.Group();
     const frame = new THREE.Mesh(
@@ -2051,6 +2066,9 @@ export function buildMosEisleyExpansion(
     signGroup.position.set(sg.x, sg.y, sg.z);
     signGroup.rotation.y = sg.rot;
     spaceportGroup.add(signGroup);
+    if (sg.blockIndex >= 0) {
+      cityBlockWallSigns.push({ blockIndex: sg.blockIndex, group: signGroup });
+    }
   });
 
   // Decluttered Cargo Crates & Fuel Drum Vignettes spaced cleanly along walls & bays
@@ -2306,6 +2324,15 @@ export function buildMosEisleyExpansion(
     spaceBoxes
   );
   expansion2.dynamicExclude.forEach((o) => details.dynamicExclude.push(o));
+  cityBlockWallSigns.forEach((s) => details.dynamicExclude.push(s.group));
 
-  return { radarDish, casinoPortalPos, details, expansion2 };
+  return {
+    radarDish,
+    casinoPortalPos,
+    details,
+    expansion2,
+    cityBlockGroups,
+    cityBlockWallSigns,
+    cityBlockSpecs: cityBlocks,
+  };
 }

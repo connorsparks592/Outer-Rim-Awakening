@@ -61,6 +61,7 @@ export interface MosEisleyExpansion2Handle {
   sandSheets: SandSheet[];
   heatPlanes: THREE.Mesh[];
   update: (dt: number, elapsed: number, px: number, pz: number) => void;
+  hidePropsOverBoxes: (boxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>) => void;
 }
 
 function buildStratifiedMesaWall(
@@ -733,6 +734,32 @@ export function buildMosEisleyExpansion2(
     }
   };
 
+  const hidePropsOverBoxes = (
+    boxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>
+  ) => {
+    const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    const hideMatching = (
+      mesh: THREE.InstancedMesh,
+      spots: Array<readonly [number, number, number, ...number[]]>
+    ) => {
+      let changed = false;
+      spots.forEach(([x, , z], i) => {
+        const hit = boxes.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ);
+        if (hit) {
+          mesh.setMatrixAt(i, zeroMat);
+          changed = true;
+        }
+      });
+      if (changed) {
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+      }
+    };
+    hideMatching(instCisterns, cisternSpots);
+    hideMatching(instSolar, solarSpots);
+    hideMatching(instChimneys, chimneySpots);
+  };
+
   return {
     dynamicExclude,
     batchableGroups,
@@ -742,5 +769,6 @@ export function buildMosEisleyExpansion2(
     sandSheets,
     heatPlanes,
     update,
+    hidePropsOverBoxes,
   };
 }

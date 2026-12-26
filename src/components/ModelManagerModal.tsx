@@ -40,7 +40,7 @@ export interface ModelManagerModalProps {
   customCharacterName?: string | null;
   onResetCharacterToDefault?: () => void;
   diskStatus?: PermanentDiskStatus | null;
-  onUploadCanonical?: (file: File, slot: CanonicalModelSlot) => void;
+  onUploadCanonical?: (files: File | File[], slot: CanonicalModelSlot) => void;
 }
 
 const CLIP_ROLES: Array<{ key: GlbClipRole; label: string }> = [
@@ -117,6 +117,8 @@ export function ModelManagerModal({
   const playerCanonicalInputRef = useRef<HTMLInputElement | null>(null);
   const blasterCanonicalInputRef = useRef<HTMLInputElement | null>(null);
   const cantinaCanonicalInputRef = useRef<HTMLInputElement | null>(null);
+  const mosEisleyPackInputRef = useRef<HTMLInputElement | null>(null);
+  const mosEisleyBuildingsInputRef = useRef<HTMLInputElement | null>(null);
 
   const uniqueAssets = useMemo(() => {
     const seen = new Set<string>();
@@ -273,8 +275,53 @@ export function ModelManagerModal({
                           file: 'mos_eisley_cantina_star_wars.glb',
                           saved: diskStatus?.cantina ?? null,
                           ref: cantinaCanonicalInputRef,
+                          multiple: false,
+                          uploadLabel: 'Upload .glb',
+                          replaceLabel: 'Replace .glb',
                         },
-                      ] as const
+                        {
+                          slot: 'mos_eisley_pack' as const,
+                          label: 'Mos Eisley Market & Props',
+                          file:
+                            diskStatus?.mosEisleyPackFiles && diskStatus.mosEisleyPackFiles.length > 0
+                              ? `${diskStatus.mosEisleyPackFiles.length} saved: ${diskStatus.mosEisleyPackFiles
+                                  .slice(0, 2)
+                                  .join(', ')}${diskStatus.mosEisleyPackFiles.length > 2 ? '…' : ''}`
+                              : 'mos_eisley_buildings_props.glb (or .zip / multiple .glb)',
+                          saved: diskStatus ? Boolean(diskStatus.mosEisleyPack) : null,
+                          ref: mosEisleyPackInputRef,
+                          multiple: true,
+                          uploadLabel: 'Upload Pack',
+                          replaceLabel: 'Replace Pack',
+                        },
+                        {
+                          slot: 'mos_eisley_buildings' as const,
+                          label: 'Mos Eisley Buildings Pack',
+                          file:
+                            diskStatus?.mosEisleyBuildingsFiles &&
+                            diskStatus.mosEisleyBuildingsFiles.length > 0
+                              ? `${diskStatus.mosEisleyBuildingsFiles.length} saved: ${diskStatus.mosEisleyBuildingsFiles
+                                  .slice(0, 2)
+                                  .join(', ')}${
+                                  diskStatus.mosEisleyBuildingsFiles.length > 2 ? '…' : ''
+                                }`
+                              : 'mos_eisley_buildings.glb (or .zip / multiple .glb)',
+                          saved: diskStatus ? Boolean(diskStatus.mosEisleyBuildings) : null,
+                          ref: mosEisleyBuildingsInputRef,
+                          multiple: true,
+                          uploadLabel: 'Upload Pack',
+                          replaceLabel: 'Replace Pack',
+                        },
+                      ] as Array<{
+                        slot: CanonicalModelSlot;
+                        label: string;
+                        file: string;
+                        saved: boolean | null;
+                        ref: React.RefObject<HTMLInputElement | null>;
+                        multiple?: boolean;
+                        uploadLabel?: string;
+                        replaceLabel?: string;
+                      }>
                     ).map((row) => (
                       <div
                         key={row.slot}
@@ -306,10 +353,13 @@ export function ModelManagerModal({
                         <input
                           ref={row.ref}
                           type="file"
+                          multiple={Boolean(row.multiple)}
                           className="hidden"
                           onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) onUploadCanonical(f, row.slot);
+                            const selected = e.target.files ? Array.from(e.target.files) : [];
+                            if (selected.length > 0) {
+                              onUploadCanonical(row.multiple ? selected : selected[0], row.slot);
+                            }
                             if (row.ref.current) row.ref.current.value = '';
                           }}
                         />
@@ -323,7 +373,9 @@ export function ModelManagerModal({
                               : 'bg-[#172820] hover:bg-emerald-800/80 border-emerald-500/70 text-emerald-100'
                           }`}
                         >
-                          {row.saved === true ? 'Replace .glb' : 'Upload .glb'}
+                          {row.saved === true
+                            ? row.replaceLabel || 'Replace .glb'
+                            : row.uploadLabel || 'Upload .glb'}
                         </button>
                       </div>
                     ))}

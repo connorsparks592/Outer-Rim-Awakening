@@ -52,6 +52,18 @@ export const PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS: readonly string[] = [
   PERMANENT_DEFAULT_BLASTER_URL,
 ];
 
+export const PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL = './models/mos_eisley_buildings_props.glb';
+
+export const PERMANENT_DEFAULT_MOS_EISLEY_PACK_FALLBACK_URLS: readonly string[] = [
+  PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL,
+];
+
+export const PERMANENT_DEFAULT_MOS_EISLEY_BUILDINGS_URL = './models/mos_eisley_buildings.glb';
+
+export const PERMANENT_DEFAULT_MOS_EISLEY_BUILDINGS_FALLBACK_URLS: readonly string[] = [
+  PERMANENT_DEFAULT_MOS_EISLEY_BUILDINGS_URL,
+];
+
 /**
  * Resolves a relative ./models/... URL safely against document.baseURI so GitHub Pages
  * subpaths and Capacitor Android WebViews always fetch the bundled asset reliably.
@@ -164,12 +176,21 @@ export interface GlbManifest {
   placements: GlbZonePlacement[];
 }
 
-export type CanonicalModelSlot = 'player' | 'blaster' | 'cantina';
+export type CanonicalModelSlot =
+  | 'player'
+  | 'blaster'
+  | 'cantina'
+  | 'mos_eisley_pack'
+  | 'mos_eisley_buildings';
 
 export interface PermanentDiskStatus {
   player: boolean;
   blaster: boolean;
   cantina: boolean;
+  mosEisleyPack?: boolean;
+  mosEisleyPackFiles?: string[];
+  mosEisleyBuildings?: boolean;
+  mosEisleyBuildingsFiles?: string[];
 }
 
 export interface PermanentModelsPayload {
@@ -545,7 +566,8 @@ export async function uploadPermanentGlbAsset(
   filename: string,
   data: Blob | ArrayBuffer,
   onProgress?: (pct: number, loadedBytes: number, totalBytes: number) => void,
-  canonicalSlot?: CanonicalModelSlot
+  canonicalSlot?: CanonicalModelSlot,
+  packGroup?: 'mos_eisley_pack' | 'mos_eisley_buildings'
 ): Promise<{ asset: GlbAssetMeta; payload: PermanentModelsPayload; diskStatus?: PermanentDiskStatus }> {
   const blob = data instanceof Blob ? data : new Blob([data]);
   const metaPayload: Record<string, unknown> = {
@@ -560,6 +582,9 @@ export async function uploadPermanentGlbAsset(
   };
   if (canonicalSlot) {
     metaPayload.canonicalSlot = canonicalSlot;
+  }
+  if (packGroup) {
+    metaPayload.packGroup = packGroup;
   }
 
   // Use 4 MB chunked uploads for anything > 8 MB so Cloud Run / nginx 32 MB limits never reject large GLBs

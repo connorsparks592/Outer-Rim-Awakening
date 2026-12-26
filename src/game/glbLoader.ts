@@ -16,6 +16,8 @@ import {
   PERMANENT_DEFAULT_BLASTER_FALLBACK_URLS,
   PERMANENT_DEFAULT_BLASTER_URL,
   PERMANENT_DEFAULT_CANTINA_FALLBACK_URLS,
+  PERMANENT_DEFAULT_MOS_EISLEY_PACK_FALLBACK_URLS,
+  PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL,
   PERMANENT_DEFAULT_STORMTROOPER_FALLBACK_URLS,
   PERMANENT_DEFAULT_STORMTROOPER_URL,
   resolveModelUrl,
@@ -2293,4 +2295,478 @@ export async function createGlbStaticInstance(
 
   inst.applyPlacement(placement, groundHeight);
   return inst;
+}
+
+export interface MosEisleyPackStallSpec {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+export interface MosEisleyPackDecor {
+  group: THREE.Group;
+  pillarColliders: Array<{ x: number; z: number; r: number }>;
+  propColliders: Array<{ x: number; z: number; r: number }>;
+  stallCount: number;
+  pillarCount: number;
+  propCount: number;
+  dispose: () => void;
+}
+
+let mosEisleyPackPromise: Promise<ParsedModelBundle | null> | null = null;
+
+/**
+ * Loads the uploaded Mos Eisley Buildings & Props GLB pack once, extracts its clean
+ * low/mid-poly market canopy stalls, sandstone tower pillars, barrels, crates, tables,
+ * and chairs (skipping heavy chains/food/sand backdrop planes), and places them cleanly
+ * across Mos Eisley Spaceport with exact ground seating.
+ */
+export async function loadMosEisleyPackDecor(
+  stallSpecs: readonly MosEisleyPackStallSpec[],
+  url = PERMANENT_DEFAULT_MOS_EISLEY_PACK_URL
+): Promise<MosEisleyPackDecor | null> {
+  if (!mosEisleyPackPromise) {
+    mosEisleyPackPromise = (async (): Promise<ParsedModelBundle | null> => {
+      await MeshoptDecoder.ready;
+      const candidates = Array.from(
+        new Set([url, ...PERMANENT_DEFAULT_MOS_EISLEY_PACK_FALLBACK_URLS].filter(Boolean))
+      );
+      let lastErr: unknown = null;
+      for (const candidate of candidates) {
+        try {
+          const bundle = await tryLoadModelUrl(candidate);
+          console.info('[MosEisleyPackGLB] Loaded from', resolveModelUrl(candidate));
+          return bundle;
+        } catch (err) {
+          lastErr = err;
+          console.warn('[MosEisleyPackGLB] Candidate failed:', candidate, err);
+        }
+      }
+      console.warn('[MosEisleyPackGLB] Mos Eisley Buildings & Props pack not available:', lastErr);
+      mosEisleyPackPromise = null;
+      return null;
+    })();
+  }
+  const gltf = await mosEisleyPackPromise;
+  if (!gltf) return null;
+
+  gltf.scene.updateMatrixWorld(true);
+  const byName = new Map<string, THREE.Object3D>();
+  gltf.scene.traverse((obj) => {
+    if (obj.name && !byName.has(obj.name)) {
+      byName.set(obj.name, obj);
+    }
+  });
+
+  // Normalize shared materials once so all instanced stalls, pillars & props share shaders/textures cleanly
+  const ownedMaterials = new Set<THREE.Material>();
+  const matCloneMap = new Map<string, THREE.Material>();
+  const makePreparedClone = (src: THREE.Object3D, castShadow: boolean): THREE.Object3D => {
+    const clone = src.clone(true);
+    clone.matrixAutoUpdate = true;
+    clone.updateMatrixWorld(true);
+    // Preserve full world transform relative to gltf.scene (handles Sketchfab cm/Z-up wrappers)
+    src.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+    clone.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = castShadow;
+      m.receiveShadow = true;
+      const rawMats = Array.isArray(m.material) ? m.material : [m.material];
+      const nextMats = rawMats.map((raw) => {
+        if (!raw) return raw;
+        const cached = matCloneMap.get(raw.uuid);
+        if (cached) return cached;
+        const mat = raw.clone();
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial) {
+          std.roughness = Math.max(std.roughness ?? 0.85, 0.78);
+          std.metalness = Math.min(std.metalness ?? 0.1, 0.45);
+          if (std.map) {
+            std.map.colorSpace = THREE.SRGBColorSpace;
+          }
+          std.side = THREE.DoubleSide;
+          std.needsUpdate = true;
+        }
+        matCloneMap.set(raw.uuid, mat);
+        ownedMaterials.add(mat);
+        return mat;
+      });
+      m.material = Array.isArray(m.material) ? nextMats : nextMats[0];
+    });
+    return clone;
+  };
+
+  // Assemble a grounded sub-group from one or more RootNode sibling names (preserving relative alignment)
+  const buildGroundedAssembly = (
+    partNames: readonly string[],
+    targetScale: number,
+    castShadow: boolean
+  ): THREE.Group | null => {
+    const wrapper = new THREE.Group();
+    const inner = new THREE.Group();
+    let added = 0;
+    for (const partName of partNames) {
+      const src = byName.get(partName);
+      if (!src) continue;
+      inner.add(makePreparedClone(src, castShadow));
+      added += 1;
+    }
+    if (added === 0) return null;
+    wrapper.add(inner);
+    wrapper.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(inner);
+    if (box.isEmpty()) return null;
+    const ctr = new THREE.Vector3();
+    box.getCenter(ctr);
+    // Keep XZ centered and ground minY exactly to 0, then convert cm -> m * hero scale
+    inner.position.set(-ctr.x, -box.min.y, -ctr.z);
+    wrapper.scale.setScalar(targetScale);
+    return wrapper;
+  };
+
+  // Check if pack uses centimeter scale (e.g. Sketchfab FBX export) so hero sizes match meters cleanly
+  const samplePales = byName.get('pales') ?? byName.get('base.003') ?? byName.get('barrel1');
+  let cmToMeters = 0.01;
+  if (samplePales) {
+    const sb = new THREE.Box3().setFromObject(samplePales);
+    const ssz = new THREE.Vector3();
+    sb.getSize(ssz);
+    if (ssz.y < 15) cmToMeters = 1.0;
+  }
+
+  const root = new THREE.Group();
+  root.name = 'mos_eisley_pack_decor';
+  const pillarColliders: Array<{ x: number; z: number; r: number }> = [];
+  const propColliders: Array<{ x: number; z: number; r: number }> = [];
+  let stallCount = 0;
+  let pillarCount = 0;
+  let propCount = 0;
+
+  // 1) Replace all 5 Mos Eisley Bazaar Market Stalls with the GLB canopy stalls + dressed props
+  const stallDefs = [
+    ['pales', 'cloth'],
+    ['pales.001', 'cloth.001'],
+  ] as const;
+  stallSpecs.forEach((spec, idx) => {
+    const parts = stallDefs[idx % stallDefs.length];
+    const stallGroup = new THREE.Group();
+    const canopy = buildGroundedAssembly(parts, cmToMeters * 1.35, true);
+    if (!canopy) return;
+    stallGroup.add(canopy);
+
+    // Add lightweight authentic market counter/crate/barrel props inside the canopy footprint
+    const counter = buildGroundedAssembly(
+      idx % 2 === 0 ? ['small table'] : ['table.001'],
+      cmToMeters * 1.15,
+      false
+    );
+    if (counter) {
+      counter.position.set(0, 0, 0.25);
+      stallGroup.add(counter);
+    }
+    const barrel = buildGroundedAssembly(
+      idx % 2 === 0 ? ['barrel1'] : ['barrel3'],
+      cmToMeters * 1.35,
+      false
+    );
+    if (barrel) {
+      barrel.position.set(1.35, 0, 0.55);
+      stallGroup.add(barrel);
+    }
+    const crate = buildGroundedAssembly(['box'], cmToMeters * 1.25, false);
+    if (crate) {
+      crate.position.set(-1.35, 0, 0.52);
+      crate.rotation.y = 0.28;
+      stallGroup.add(crate);
+    }
+    const bowl = buildGroundedAssembly(['big bowl'], cmToMeters * 1.1, false);
+    if (bowl) {
+      bowl.position.set(-0.65, 0, 1.05);
+      stallGroup.add(bowl);
+    }
+
+    stallGroup.position.set(spec.x, 0, spec.z);
+    stallGroup.rotation.y = spec.yaw;
+    root.add(stallGroup);
+    stallCount += 1;
+  });
+
+  // 2) Weathered Sandstone Tower Pillars flanking Central Plaza & Bazaar approaches
+  const pillarPlacements: Array<{
+    part: 'base.001' | 'base.003';
+    x: number;
+    z: number;
+    yaw: number;
+    scale: number;
+  }> = [
+    { part: 'base.003', x: -6.8, z: -19.2, yaw: 0.0, scale: 1.55 },
+    { part: 'base.001', x: 6.8, z: -19.2, yaw: Math.PI, scale: 1.55 },
+    { part: 'base.001', x: -7.4, z: 8.8, yaw: 0.4, scale: 1.4 },
+    { part: 'base.003', x: 12.2, z: -3.5, yaw: -0.5, scale: 1.48 },
+    { part: 'base.003', x: -13.2, z: -8.0, yaw: Math.PI / 2, scale: 1.42 },
+    { part: 'base.001', x: -13.2, z: 3.8, yaw: Math.PI / 2, scale: 1.42 },
+  ];
+  for (const pp of pillarPlacements) {
+    const pillar = buildGroundedAssembly([pp.part], cmToMeters * pp.scale, true);
+    if (!pillar) continue;
+    pillar.position.set(pp.x, 0, pp.z);
+    pillar.rotation.y = pp.yaw;
+    root.add(pillar);
+    pillarColliders.push({ x: pp.x, z: pp.z, r: 0.78 });
+    pillarCount += 1;
+  }
+
+  // 3) Grounded Street Prop Clusters (barrels, crates, spacer tables & chairs) tucked along plaza walls
+  const propPlacements: Array<{
+    part: string;
+    x: number;
+    z: number;
+    yaw: number;
+    scale: number;
+    r?: number;
+  }> = [
+    // Near Cantina front plaza left & right aprons (keeps spawn & doorway clear!)
+    { part: 'barrel1', x: -6.4, z: 4.8, yaw: 0.4, scale: 1.42, r: 0.38 },
+    { part: 'barrel2', x: -7.1, z: 4.3, yaw: 1.1, scale: 1.38 },
+    { part: 'box', x: 6.6, z: 4.6, yaw: -0.35, scale: 1.35, r: 0.62 },
+    { part: 'barrel4', x: 7.4, z: 5.1, yaw: 0.9, scale: 1.4 },
+    // West Bazaar outer corridor clusters
+    { part: 'barrel3', x: -9.8, z: -8.4, yaw: 0.2, scale: 1.4 },
+    { part: 'barrel4.001', x: -10.5, z: -7.7, yaw: 0.85, scale: 1.35 },
+    { part: 'box', x: -9.9, z: -17.2, yaw: 0.18, scale: 1.38, r: 0.62 },
+    { part: 'tub', x: -10.6, z: -16.4, yaw: 0.5, scale: 1.28 },
+    // Spacer outdoor seating nook (East Plaza shade)
+    { part: 'table.001', x: 7.8, z: -1.8, yaw: 0.15, scale: 1.35, r: 0.5 },
+    { part: 'right chair', x: 8.6, z: -2.0, yaw: -Math.PI * 0.52, scale: 1.05 },
+    { part: 'right chair.001', x: 7.0, z: -1.7, yaw: Math.PI * 0.48, scale: 1.05 },
+    // North boulevard flanking props toward Dune Gate
+    { part: 'box', x: -5.6, z: -17.5, yaw: 0.5, scale: 1.35, r: 0.6 },
+    { part: 'barrel1', x: -4.9, z: -17.9, yaw: 0.2, scale: 1.38 },
+    { part: 'barrel3', x: 5.4, z: -17.4, yaw: 1.2, scale: 1.42 },
+    { part: 'barrel2', x: 6.1, z: -17.0, yaw: -0.4, scale: 1.38 },
+    // Southwest Gate Market cluster
+    { part: 'box', x: -15.4, z: 24.4, yaw: 0.35, scale: 1.4, r: 0.62 },
+    { part: 'barrel4', x: -14.8, z: 25.1, yaw: 0.9, scale: 1.4 },
+    { part: 'small table', x: -19.2, z: 24.0, yaw: Math.PI * 0.5, scale: 1.18 },
+  ];
+  for (const pr of propPlacements) {
+    const obj = buildGroundedAssembly([pr.part], cmToMeters * pr.scale, false);
+    if (!obj) continue;
+    obj.position.set(pr.x, 0, pr.z);
+    obj.rotation.y = pr.yaw;
+    root.add(obj);
+    if (pr.r) propColliders.push({ x: pr.x, z: pr.z, r: pr.r });
+    propCount += 1;
+  }
+
+  console.info(
+    `[MosEisleyPackGLB] Placed ${stallCount} market stalls, ${pillarCount} sandstone pillars, ${propCount} street props`
+  );
+
+  const dispose = () => {
+    ownedMaterials.forEach((mat) => mat.dispose?.());
+    ownedMaterials.clear();
+  };
+
+  return {
+    group: root,
+    pillarColliders,
+    propColliders,
+    stallCount,
+    pillarCount,
+    propCount,
+    dispose,
+  };
+}
+
+export interface MosEisleyBuildingSlotSpec {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  yaw?: number;
+  preferCompound?: boolean;
+}
+
+export interface MosEisleyBuildingsDecor {
+  group: THREE.Group;
+  replacedIndices: number[];
+  houseCount: number;
+  compoundCount: number;
+  dispose: () => void;
+}
+
+const TATOOINE_HOUSE_V2_URL = './models/mos_eisley_bldg_tatooine_styled_house_v2.glb';
+const TATOOINE_COMPOUND_2_URL = './models/mos_eisley_bldg_tatooine_2.glb';
+
+let tatooineHousePromise: Promise<ParsedModelBundle | null> | null = null;
+let tatooineCompoundPromise: Promise<ParsedModelBundle | null> | null = null;
+
+/**
+ * Loads the uploaded Mos Eisley Buildings Pack GLBs once and populates every specified
+ * city building footprint with grounded, proportioned Tatooine house & compound models.
+ * Reuses shared geometries/materials so replacing all 18 city buildings stays fast on mobile.
+ */
+export async function loadMosEisleyBuildingsDecor(
+  specs: readonly MosEisleyBuildingSlotSpec[]
+): Promise<MosEisleyBuildingsDecor | null> {
+  if (!tatooineHousePromise) {
+    tatooineHousePromise = (async () => {
+      await MeshoptDecoder.ready;
+      try {
+        const bundle = await tryLoadModelUrl(TATOOINE_HOUSE_V2_URL);
+        console.info('[MosEisleyBuildingsGLB] Loaded house:', resolveModelUrl(TATOOINE_HOUSE_V2_URL));
+        return bundle;
+      } catch (err) {
+        console.warn('[MosEisleyBuildingsGLB] House GLB unavailable:', err);
+        tatooineHousePromise = null;
+        return null;
+      }
+    })();
+  }
+  if (!tatooineCompoundPromise) {
+    tatooineCompoundPromise = (async () => {
+      await MeshoptDecoder.ready;
+      try {
+        const bundle = await tryLoadModelUrl(TATOOINE_COMPOUND_2_URL);
+        console.info('[MosEisleyBuildingsGLB] Loaded compound:', resolveModelUrl(TATOOINE_COMPOUND_2_URL));
+        return bundle;
+      } catch (err) {
+        console.warn('[MosEisleyBuildingsGLB] Compound GLB unavailable:', err);
+        tatooineCompoundPromise = null;
+        return null;
+      }
+    })();
+  }
+
+  const [houseGltf, compoundGltf] = await Promise.all([
+    tatooineHousePromise,
+    tatooineCompoundPromise,
+  ]);
+  if (!houseGltf && !compoundGltf) return null;
+
+  const ownedMaterials = new Set<THREE.Material>();
+  const prepareTemplate = (
+    gltf: ParsedModelBundle,
+    opts: { castShadow: boolean; skipMeshNames?: ReadonlySet<string> }
+  ): { root: THREE.Group; size: THREE.Vector3; center: THREE.Vector3; minY: number } | null => {
+    const clone = gltf.scene.clone(true);
+    const matMap = new Map<string, THREE.Material>();
+    clone.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (opts.skipMeshNames && (opts.skipMeshNames.has(m.name) || opts.skipMeshNames.has(m.parent?.name || ''))) {
+        m.visible = false;
+        return;
+      }
+      m.castShadow = opts.castShadow;
+      m.receiveShadow = true;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      const nextMats = mats.map((raw) => {
+        if (!raw) return raw;
+        const hit = matMap.get(raw.uuid);
+        if (hit) return hit;
+        const mat = raw.clone();
+        const std = mat as THREE.MeshStandardMaterial;
+        if (std.isMeshStandardMaterial) {
+          std.roughness = Math.max(std.roughness ?? 0.85, 0.82);
+          std.metalness = Math.min(std.metalness ?? 0.05, 0.25);
+          if (std.map) std.map.colorSpace = THREE.SRGBColorSpace;
+          std.side = THREE.DoubleSide;
+          std.needsUpdate = true;
+        }
+        matMap.set(raw.uuid, mat);
+        ownedMaterials.add(mat);
+        return mat;
+      });
+      m.material = Array.isArray(m.material) ? nextMats : nextMats[0];
+    });
+    clone.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    clone.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh && m.visible) {
+        box.expandByObject(m);
+      }
+    });
+    if (box.isEmpty()) return null;
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const pivot = new THREE.Group();
+    clone.position.set(-center.x, -box.min.y, -center.z);
+    pivot.add(clone);
+    return { root: pivot, size, center, minY: box.min.y };
+  };
+
+  // Styled house v2 is ultra-light (3,812 tris); compound skips 87k-tri Object_8/Object_9 micro-towers for mobile smoothness
+  const houseTpl = houseGltf ? prepareTemplate(houseGltf, { castShadow: true }) : null;
+  const compoundTpl = compoundGltf
+    ? prepareTemplate(compoundGltf, {
+        castShadow: false,
+        skipMeshNames: new Set(['Object_8', 'Object_9']),
+      })
+    : null;
+
+  const group = new THREE.Group();
+  group.name = 'mos_eisley_buildings_pack';
+  const replacedIndices: number[] = [];
+  let houseCount = 0;
+  let compoundCount = 0;
+
+  specs.forEach((spec, idx) => {
+    const useCompound = Boolean(spec.preferCompound && compoundTpl);
+    const tpl = useCompound ? compoundTpl! : houseTpl ?? compoundTpl;
+    if (!tpl) return;
+
+    const inst = tpl.root.clone(true);
+    // Align longest axis of the compound/house along the slot's longest XZ dimension
+    let yaw = spec.yaw ?? ((idx % 4) * Math.PI) / 2;
+    const slotIsWide = spec.w >= spec.d;
+    const tplIsWide = tpl.size.x >= tpl.size.z;
+    if (useCompound && slotIsWide !== tplIsWide) {
+      yaw = Math.PI / 2;
+    }
+
+    const rotated90 = Math.abs(Math.sin(yaw)) > 0.7;
+    const targetW = rotated90 ? spec.d : spec.w;
+    const targetD = rotated90 ? spec.w : spec.d;
+
+    const sx = Math.max(0.45, Math.min(2.2, targetW / Math.max(0.1, tpl.size.x)));
+    const sz = Math.max(0.45, Math.min(2.2, targetD / Math.max(0.1, tpl.size.z)));
+    // Keep vertical height naturally proportioned to footprint while matching skyline mass
+    const baseXZ = (sx + sz) * 0.5;
+    const desiredSy = spec.h / Math.max(0.1, tpl.size.y);
+    const sy = Math.max(baseXZ * 0.78, Math.min(baseXZ * 1.38, desiredSy));
+
+    const wrapper = new THREE.Group();
+    inst.scale.set(sx, sy, sz);
+    wrapper.add(inst);
+    wrapper.position.set(spec.x, spec.y, spec.z);
+    wrapper.rotation.y = yaw;
+    group.add(wrapper);
+
+    replacedIndices.push(idx);
+    if (useCompound) compoundCount += 1;
+    else houseCount += 1;
+  });
+
+  console.info(
+    `[MosEisleyBuildingsGLB] Replaced ${replacedIndices.length} city buildings (${houseCount} houses, ${compoundCount} compounds)`
+  );
+
+  return {
+    group,
+    replacedIndices,
+    houseCount,
+    compoundCount,
+    dispose: () => {
+      ownedMaterials.forEach((mat) => mat.dispose?.());
+      ownedMaterials.clear();
+    },
+  };
 }

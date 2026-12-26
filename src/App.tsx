@@ -260,11 +260,16 @@ import {
   createGlbStaticInstance,
   inspectModelFile,
   loadE11BlasterInstance,
+  loadMosEisleyBuildingsDecor,
+  loadMosEisleyPackDecor,
   revokeAllGlbObjectUrls,
   revokeSlotObjectUrl,
   type GlbBlasterInstance,
   type GlbCharacterInstance,
   type GlbStaticInstance,
+  type MosEisleyBuildingSlotSpec,
+  type MosEisleyBuildingsDecor,
+  type MosEisleyPackDecor,
 } from './game/glbLoader';
 import { extractModelFilesFromZip, isZipArchiveFile } from './game/modelPackUnzip';
 import { SatMapModal } from './components/SatMapModal';
@@ -3473,18 +3478,27 @@ export default function App() {
                 ? 'animation'
                 : category;
 
-            // Canonical permanent game-file upload (Stormtrooper / E-11 Blaster / Mos Eisley Cantina)
+            // Canonical permanent game-file upload (Stormtrooper / E-11 Blaster / Cantina / Market & Props / Buildings Pack)
             if (canonicalSlot) {
-              if (info.format !== 'glb') {
+              const isPropsPackSlot = canonicalSlot === 'mos_eisley_pack';
+              const isBuildingsPackSlot = canonicalSlot === 'mos_eisley_buildings';
+              const isPackSlot = isPropsPackSlot || isBuildingsPackSlot;
+              const isMultiPackUpload = isPackSlot && (items.length > 1 || info.format !== 'glb');
+              if (!isPackSlot && info.format !== 'glb') {
                 throw new Error('Please choose a valid .glb binary file for permanent default slots.');
               }
               const rawBuffer =
                 item.data instanceof ArrayBuffer ? item.data : await item.data.arrayBuffer();
               const cleanTitle = item.name.replace(/\.(glb|fbx)$/i, '');
+              const looksLikeProp = /crate|barrel|lamp|light|vaporator|table|chair|stool|stall|antenna|dish|droid|speeder|sign|debris|junk|prop|cargo|box|pipe|vent|tarp|banner|rock|boulder|pot|jar|canister/i.test(
+                item.name
+              );
               const slotCat: GlbCategory =
                 canonicalSlot === 'player'
                   ? 'character'
                   : canonicalSlot === 'blaster'
+                  ? 'prop'
+                  : isPropsPackSlot && looksLikeProp
                   ? 'prop'
                   : 'building';
               setGlbUploadStatus(`${prefix}Saving ${item.name} permanently to public/models/...`);
@@ -3493,7 +3507,7 @@ export default function App() {
                   {
                     name: cleanTitle,
                     category: slotCat,
-                    format: 'glb',
+                    format: info.format,
                     sizeBytes: rawBuffer.byteLength,
                     triangles: info.triangles,
                     dimensions: info.dimensions,
@@ -3511,7 +3525,12 @@ export default function App() {
                         : `${prefix}Saving permanently to public/models/... ${pct}%`
                     );
                   },
-                  canonicalSlot
+                  isMultiPackUpload ? undefined : canonicalSlot,
+                  isMultiPackUpload
+                    ? isBuildingsPackSlot
+                      ? 'mos_eisley_buildings'
+                      : 'mos_eisley_pack'
+                    : undefined
                 );
                 clearGlbCache(res.asset.id);
                 if (res.diskStatus) setGlbDiskStatus(res.diskStatus);
@@ -3827,13 +3846,21 @@ export default function App() {
           setGlbManifest(nextManifest);
           setGlbUploadStatus(
             canonicalSlot
-              ? `Saved ${
-                  canonicalSlot === 'player'
-                    ? 'Stormtrooper (Player)'
-                    : canonicalSlot === 'blaster'
-                    ? 'E-11 Blaster'
-                    : 'Mos Eisley Cantina'
-                } permanently into public/models/! Ready for GitHub Pages & APK.`
+              ? canonicalSlot === 'mos_eisley_buildings'
+                ? `Saved Mos Eisley Buildings Pack (${uploadedAssets.length} file${
+                    uploadedAssets.length === 1 ? '' : 's'
+                  }) permanently into public/models/! Ready to replace city buildings.`
+                : canonicalSlot === 'mos_eisley_pack'
+                ? `Saved Mos Eisley Market & Props Pack (${uploadedAssets.length} file${
+                    uploadedAssets.length === 1 ? '' : 's'
+                  }) permanently into public/models/!`
+                : `Saved ${
+                    canonicalSlot === 'player'
+                      ? 'Stormtrooper (Player)'
+                      : canonicalSlot === 'blaster'
+                      ? 'E-11 Blaster'
+                      : 'Mos Eisley Cantina'
+                  } permanently into public/models/! Ready for GitHub Pages & APK.`
               : savedCharacterOverrideMeta
               ? `Saved ${savedCharacterOverrideMeta.filename || 'character.glb'} in IndexedDB & swapped character.`
               : `Imported ${uploadedAssets.length} of ${items.length} file${items.length === 1 ? '' : 's'} into public/models/.`
@@ -5563,6 +5590,7 @@ export default function App() {
       { x: -35.8, y: 0.0, z: -10.0, w: 10.0, h: 10.5, d: 13.0, tint: 0xe07b34, domes: 2, banners: true },
       { x: -23.8, y: 0.0, z: 22.8, w: 9.6, h: 7.2, d: 8.8, tint: 0xf29f54, domes: 1, banners: false },
     ];
+    const arcadeBuildingGroups: THREE.Group[] = [];
     arcadeSpecs.forEach((b) => {
       const bGroup = buildArcadeBuilding(b.w, b.h, b.d, tex, {
         wallTint: b.tint,
@@ -5571,6 +5599,7 @@ export default function App() {
       });
       bGroup.position.set(b.x, b.y, b.z);
       spaceportGroup.add(bGroup);
+      arcadeBuildingGroups.push(bGroup);
       spaceBoxes.push({
         minX: b.x - b.w / 2 - 0.5,
         maxX: b.x + b.w / 2 + 0.5,
@@ -5614,17 +5643,21 @@ export default function App() {
     });
 
     // Bustling Mos Eisley Bazaar Market Stalls with striped canopies & glowing spice jars
-    [
+    // (replaced automatically with GLB canopy stalls when mos_eisley_buildings_props.glb loads)
+    const mosEisleyStallSpecs = [
       { x: -11.4, z: -13.8, yaw: Math.PI * 0.46, col: 0xb24f20 },
       { x: -11.4, z: -2.2, yaw: Math.PI * 0.52, col: 0xe07b34 },
       { x: -17.4, z: 26.2, yaw: Math.PI * 0.58, col: 0x3b635c },
       { x: 9.8, z: 4.0, yaw: -Math.PI * 0.52, col: 0xcc6528 },
       { x: 8.0, z: 8.6, yaw: -Math.PI * 0.45, col: 0x9c4820 },
-    ].forEach((s) => {
+    ];
+    const proceduralMarketStalls: THREE.Group[] = [];
+    mosEisleyStallSpecs.forEach((s) => {
       const stall = buildMarketStall(tex, s.col);
       stall.position.set(s.x, 0, s.z);
       stall.rotation.y = s.yaw;
       spaceportGroup.add(stall);
+      proceduralMarketStalls.push(stall);
       spaceCircles.push({ x: s.x, z: s.z, r: 1.5 });
     });
 
@@ -6072,6 +6105,9 @@ export default function App() {
     Object.values(zoneDroids).forEach((arr) => arr.forEach((d) => cityExclude.add(d.group)));
     Object.values(zoneAliens).forEach((arr) => arr.forEach((a) => cityExclude.add(a.group)));
     enemies.forEach((e) => cityExclude.add(e.rig.group));
+    proceduralMarketStalls.forEach((s) => cityExclude.add(s));
+    arcadeBuildingGroups.forEach((b) => cityExclude.add(b));
+    eisleyExpansion.cityBlockGroups.forEach((b) => cityExclude.add(b));
     crates.forEach((c) => cityExclude.add(c.mesh));
     vaporatorVanes.forEach((v) => cityExclude.add(v));
     skySkiffs.forEach((sk) => {
@@ -6505,6 +6541,93 @@ export default function App() {
       }
     };
     void reloadBlasterGlbImpl(false);
+
+    // Load permanent Mos Eisley Buildings & Props GLB pack: replace bazaar stalls & dress plaza with sandstone pillars, crates, barrels & seating
+    let mosEisleyPackDecor: MosEisleyPackDecor | null = null;
+    void (async () => {
+      const decor = await loadMosEisleyPackDecor(mosEisleyStallSpecs);
+      if (engineDisposed) {
+        decor?.dispose();
+        return;
+      }
+      if (!decor) return;
+      mosEisleyPackDecor = decor;
+      proceduralMarketStalls.forEach((s) => {
+        s.visible = false;
+      });
+      spaceportGroup.add(decor.group);
+      decor.pillarColliders.forEach((c) => spaceCircles.push(c));
+      decor.propColliders.forEach((c) => spaceCircles.push(c));
+      if (renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+    })();
+
+    // Load permanent Mos Eisley Buildings Pack GLBs: replace all 5 terrace arcade buildings + all 13 city blocks
+    let mosEisleyBuildingsDecor: MosEisleyBuildingsDecor | null = null;
+    void (async () => {
+      const proceduralTargets: THREE.Group[] = [
+        ...arcadeBuildingGroups,
+        ...eisleyExpansion.cityBlockGroups,
+      ];
+      const buildingSpecs: MosEisleyBuildingSlotSpec[] = [
+        // 5 West Plaza / Cantina Terrace buildings
+        { x: arcadeSpecs[0].x, y: arcadeSpecs[0].y, z: arcadeSpecs[0].z, w: arcadeSpecs[0].w, h: arcadeSpecs[0].h, d: arcadeSpecs[0].d, yaw: 0 },
+        { x: arcadeSpecs[1].x, y: arcadeSpecs[1].y, z: arcadeSpecs[1].z, w: arcadeSpecs[1].w, h: arcadeSpecs[1].h, d: arcadeSpecs[1].d, yaw: Math.PI },
+        { x: arcadeSpecs[2].x, y: arcadeSpecs[2].y, z: arcadeSpecs[2].z, w: arcadeSpecs[2].w, h: arcadeSpecs[2].h, d: arcadeSpecs[2].d, yaw: Math.PI * 0.5 },
+        { x: arcadeSpecs[3].x, y: arcadeSpecs[3].y, z: arcadeSpecs[3].z, w: arcadeSpecs[3].w, h: arcadeSpecs[3].h, d: arcadeSpecs[3].d, yaw: 0, preferCompound: true },
+        { x: arcadeSpecs[4].x, y: arcadeSpecs[4].y, z: arcadeSpecs[4].z, w: arcadeSpecs[4].w, h: arcadeSpecs[4].h, d: arcadeSpecs[4].d, yaw: -Math.PI * 0.5 },
+        // 13 outer Mos Eisley city blocks
+        ...eisleyExpansion.cityBlockSpecs.map((cb, idx) => ({
+          x: cb.x,
+          y: 0,
+          z: cb.z,
+          w: cb.w,
+          h: cb.h,
+          d: cb.d,
+          yaw: ((idx % 4) * Math.PI) / 2,
+          preferCompound: idx === 0 || idx === 1 || idx === 3,
+        })),
+      ];
+      const bDecor = await loadMosEisleyBuildingsDecor(buildingSpecs);
+      if (engineDisposed) {
+        bDecor?.dispose();
+        return;
+      }
+      if (!bDecor) return;
+      mosEisleyBuildingsDecor = bDecor;
+      const replacedBoxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }> = [];
+      const replacedCityIndices = new Set<number>();
+      bDecor.replacedIndices.forEach((idx) => {
+        if (proceduralTargets[idx]) proceduralTargets[idx].visible = false;
+        const spec = buildingSpecs[idx];
+        if (spec) {
+          const pad = 1.4;
+          replacedBoxes.push({
+            minX: spec.x - spec.w * 0.5 - pad,
+            maxX: spec.x + spec.w * 0.5 + pad,
+            minZ: spec.z - spec.d * 0.5 - pad,
+            maxZ: spec.z + spec.d * 0.5 + pad,
+          });
+        }
+        if (idx >= arcadeBuildingGroups.length) {
+          replacedCityIndices.add(idx - arcadeBuildingGroups.length);
+        }
+      });
+      eisleyExpansion.cityBlockWallSigns.forEach(({ blockIndex, group }) => {
+        if (replacedCityIndices.has(blockIndex)) {
+          group.visible = false;
+        }
+      });
+      if (replacedBoxes.length > 0) {
+        eisleyExpansion.details.hideDishesOverBoxes(replacedBoxes);
+        eisleyExpansion.expansion2.hidePropsOverBoxes(replacedBoxes);
+      }
+      spaceportGroup.add(bDecor.group);
+      if (renderer.shadowMap.enabled) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+    })();
 
     // ------------------------------------------------------------------------
     // POPULATED STAR WARS DROIDS, ALIENS & AMBIENT VOICE EMITTERS (All 5 Zones)
@@ -16496,6 +16619,16 @@ export default function App() {
         glbE11Fpv.dispose();
         glbE11Fpv = null;
       }
+      if (mosEisleyPackDecor) {
+        mosEisleyPackDecor.group.parent?.remove(mosEisleyPackDecor.group);
+        mosEisleyPackDecor.dispose();
+        mosEisleyPackDecor = null;
+      }
+      if (mosEisleyBuildingsDecor) {
+        mosEisleyBuildingsDecor.group.parent?.remove(mosEisleyBuildingsDecor.group);
+        mosEisleyBuildingsDecor.dispose();
+        mosEisleyBuildingsDecor = null;
+      }
       glbNpcClones.forEach((entry, citizen) => {
         citizen.group.remove(entry.inst.group);
         entry.inst.dispose();
@@ -19368,9 +19501,9 @@ export default function App() {
           customCharacterName={customCharOverrideName}
           onResetCharacterToDefault={() => void handleResetCharacterToDefault()}
           diskStatus={glbDiskStatus}
-          onUploadCanonical={(file, slot) =>
+          onUploadCanonical={(files, slot) =>
             void handleGlbUpload(
-              file,
+              files,
               slot === 'player' ? 'character' : slot === 'blaster' ? 'prop' : 'building',
               undefined,
               slot

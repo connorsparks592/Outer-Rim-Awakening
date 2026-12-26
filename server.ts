@@ -345,7 +345,7 @@ async function startServer() {
       const isFbx = /\.fbx$/i.test(file);
       const baseName = file.replace(/\.(glb|fbx)$/i, '');
       const isCharName = /trooper|character|rigged|player|npc|droid/i.test(baseName);
-      const isBuildingName = /cantina|palace|building|interior|arena|spaceport/i.test(baseName);
+      const isBuildingName = /cantina|palace|building|bldg|house|compound|interior|arena|spaceport/i.test(baseName);
       assets.push({
         id: `model_${baseName}`,
         name: baseName.replace(/[_-]+/g, ' '),
@@ -430,6 +430,18 @@ async function startServer() {
       category: 'building' as const,
       defaultName: 'Mos Eisley Cantina',
     },
+    mos_eisley_pack: {
+      filename: 'mos_eisley_buildings_props.glb',
+      id: 'model_mos_eisley_buildings_props',
+      category: 'building' as const,
+      defaultName: 'Mos Eisley Market & Props Pack',
+    },
+    mos_eisley_buildings: {
+      filename: 'mos_eisley_buildings.glb',
+      id: 'model_mos_eisley_buildings',
+      category: 'building' as const,
+      defaultName: 'Mos Eisley Buildings Pack',
+    },
   };
   type CanonicalSlotKey = keyof typeof CANONICAL_MODEL_TARGETS;
   const DEFAULT_STORMTROOPER_CLIP_MAP: Record<string, string> = {
@@ -453,15 +465,60 @@ async function startServer() {
     aim_to_down: 'Rifle Aim To Down',
   };
   const parseCanonicalSlot = (raw: unknown): CanonicalSlotKey | null => {
-    if (raw === 'player' || raw === 'blaster' || raw === 'cantina') return raw;
+    if (
+      raw === 'player' ||
+      raw === 'blaster' ||
+      raw === 'cantina' ||
+      raw === 'mos_eisley_pack' ||
+      raw === 'mos_eisley_buildings'
+    ) {
+      return raw;
+    }
     return null;
   };
-  const getDiskDefaultStatus = (): { player: boolean; blaster: boolean; cantina: boolean } => {
+  const getMosEisleyPackFiles = (): string[] => {
     ensureModelsDir();
+    return fs
+      .readdirSync(modelsDir)
+      .filter(
+        (f) =>
+          isModelExt(f) &&
+          (f === CANONICAL_MODEL_TARGETS.mos_eisley_pack.filename || f.startsWith('mos_eisley_pack_'))
+      )
+      .sort();
+  };
+  const getMosEisleyBuildingsFiles = (): string[] => {
+    ensureModelsDir();
+    return fs
+      .readdirSync(modelsDir)
+      .filter(
+        (f) =>
+          isModelExt(f) &&
+          (f === CANONICAL_MODEL_TARGETS.mos_eisley_buildings.filename ||
+            f.startsWith('mos_eisley_bldg_'))
+      )
+      .sort();
+  };
+  const getDiskDefaultStatus = (): {
+    player: boolean;
+    blaster: boolean;
+    cantina: boolean;
+    mosEisleyPack: boolean;
+    mosEisleyPackFiles: string[];
+    mosEisleyBuildings: boolean;
+    mosEisleyBuildingsFiles: string[];
+  } => {
+    ensureModelsDir();
+    const mosEisleyPackFiles = getMosEisleyPackFiles();
+    const mosEisleyBuildingsFiles = getMosEisleyBuildingsFiles();
     return {
       player: fs.existsSync(path.join(modelsDir, CANONICAL_MODEL_TARGETS.player.filename)),
       blaster: fs.existsSync(path.join(modelsDir, CANONICAL_MODEL_TARGETS.blaster.filename)),
       cantina: fs.existsSync(path.join(modelsDir, CANONICAL_MODEL_TARGETS.cantina.filename)),
+      mosEisleyPack: mosEisleyPackFiles.length > 0,
+      mosEisleyPackFiles,
+      mosEisleyBuildings: mosEisleyBuildingsFiles.length > 0,
+      mosEisleyBuildingsFiles,
     };
   };
 
@@ -477,14 +534,28 @@ async function startServer() {
     if (canonicalSlot && !isGlb) {
       throw new Error('Permanent default slots require a valid .glb binary file.');
     }
+    const isMosEisleyPackMember = metaIn.packGroup === 'mos_eisley_pack';
+    const isMosEisleyBuildingMember = metaIn.packGroup === 'mos_eisley_buildings';
+    const isAnyPackMember = isMosEisleyPackMember || isMosEisleyBuildingMember;
     const canonical = canonicalSlot ? CANONICAL_MODEL_TARGETS[canonicalSlot] : null;
     const requestedName = typeof metaIn.filename === 'string' ? metaIn.filename : `model${detectedExt}`;
-    let filename = canonical ? canonical.filename : safeModelFilename(requestedName, detectedExt);
+    let filename = canonical
+      ? canonical.filename
+      : safeModelFilename(requestedName, detectedExt);
+    if (!canonical && isMosEisleyPackMember && !filename.startsWith('mos_eisley_pack_')) {
+      const stem = filename.replace(/\.(glb|fbx)$/i, '').slice(0, 48);
+      const ext = /\.fbx$/i.test(filename) ? '.fbx' : '.glb';
+      filename = `mos_eisley_pack_${stem}${ext}`;
+    } else if (!canonical && isMosEisleyBuildingMember && !filename.startsWith('mos_eisley_bldg_')) {
+      const stem = filename.replace(/\.(glb|fbx)$/i, '').slice(0, 48);
+      const ext = /\.fbx$/i.test(filename) ? '.fbx' : '.glb';
+      filename = `mos_eisley_bldg_${stem}${ext}`;
+    }
     let dest = resolveSafeModelFile(filename);
     if (!dest) {
       throw new Error('Invalid filename.');
     }
-    if (!canonical && fs.existsSync(dest)) {
+    if (!canonical && !isAnyPackMember && fs.existsSync(dest)) {
       const stem = filename.replace(/\.(glb|fbx)$/i, '');
       const ext = /\.fbx$/i.test(filename) ? '.fbx' : '.glb';
       filename = `${stem}_${Date.now().toString(36).slice(-4)}${ext}`;
